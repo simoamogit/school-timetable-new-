@@ -14,6 +14,8 @@ function createMockDb() {
     change_log: [],
     share_tokens: [],
     vacations: [],
+    materials: [],
+    packed_items: [],
   };
   const seq = {
     users: 1,
@@ -24,6 +26,8 @@ function createMockDb() {
     change_log: 1,
     share_tokens: 1,
     vacations: 1,
+    materials: 1,
+    packed_items: 1,
   };
 
   async function query(rawSql, params = []) {
@@ -386,6 +390,79 @@ function createMockDb() {
       return { rows: [] };
     }
 
+    // --- MATERIALS ---
+    if (upper.includes('FROM MATERIALS WHERE USER_ID=$1')) {
+      const rows = tables.materials
+        .filter(m => m.user_id == params[0])
+        .map(r => ({ ...r }))
+        .sort((a, b) => a.subject.localeCompare(b.subject) || a.id - b.id);
+      return { rows };
+    }
+    if (upper.startsWith('INSERT INTO MATERIALS')) {
+      const [user_id, subject, item, day, hour] = params;
+      const id = seq.materials++;
+      tables.materials.push({
+        id,
+        user_id: Number(user_id),
+        subject: String(subject).trim(),
+        item: String(item).trim(),
+        day: day || null,
+        hour: hour !== null && hour !== undefined && hour !== '' ? Number(hour) : null,
+        created_at: new Date().toISOString(),
+      });
+      return { rows: [{ id }] };
+    }
+    if (upper.startsWith('DELETE FROM MATERIALS WHERE ID=$1 AND USER_ID=$2')) {
+      const [id, user_id] = params;
+      const removed = [];
+      tables.materials = tables.materials.filter(m => {
+        const match = m.id == id && m.user_id == user_id;
+        if (match) removed.push({ ...m });
+        return !match;
+      });
+      tables.packed_items = tables.packed_items.filter(p => !(p.material_id == id && p.user_id == user_id));
+      return { rows: removed };
+    }
+    if (upper.startsWith('DELETE FROM MATERIALS WHERE USER_ID=$1')) {
+      tables.materials = tables.materials.filter(m => m.user_id != params[0]);
+      tables.packed_items = tables.packed_items.filter(p => p.user_id != params[0]);
+      return { rows: [] };
+    }
+
+    // --- PACKED_ITEMS ---
+    if (upper.includes('FROM PACKED_ITEMS WHERE USER_ID=$1')) {
+      return { rows: tables.packed_items.filter(p => p.user_id == params[0]).map(r => ({ ...r })) };
+    }
+    if (upper.startsWith('INSERT INTO PACKED_ITEMS')) {
+      const [user_id, material_id, pack_date, packed] = params;
+      const existing = tables.packed_items.find(
+        p => p.user_id == user_id && p.material_id == material_id && p.pack_date === pack_date
+      );
+      if (existing) {
+        existing.packed = !!packed;
+      } else {
+        tables.packed_items.push({
+          id: seq.packed_items++,
+          user_id: Number(user_id),
+          material_id: Number(material_id),
+          pack_date,
+          packed: !!packed,
+        });
+      }
+      return { rows: [] };
+    }
+    if (upper.startsWith('DELETE FROM PACKED_ITEMS WHERE USER_ID=$1 AND PACK_DATE < $2')) {
+      const [user_id, beforeDate] = params;
+      tables.packed_items = tables.packed_items.filter(
+        p => !(p.user_id == user_id && p.pack_date < beforeDate)
+      );
+      return { rows: [] };
+    }
+    if (upper.startsWith('DELETE FROM PACKED_ITEMS WHERE USER_ID=$1')) {
+      tables.packed_items = tables.packed_items.filter(p => p.user_id != params[0]);
+      return { rows: [] };
+    }
+
     return { rows: [] };
   }
 
@@ -503,12 +580,14 @@ async function initDB() {
         `ALTER TABLE notes ADD COLUMN IF NOT EXISTS done BOOLEAN DEFAULT FALSE`,
         `UPDATE notes SET kind='note' WHERE kind IS NULL`,
         `CREATE TABLE IF NOT EXISTS vacations (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), name TEXT NOT NULL, start_date TEXT NOT NULL, end_date TEXT NOT NULL, color TEXT DEFAULT '#7c3aed', created_at TIMESTAMPTZ DEFAULT NOW())`,
+        `CREATE TABLE IF NOT EXISTS materials (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), subject TEXT NOT NULL, item TEXT NOT NULL, day TEXT, hour INTEGER, created_at TIMESTAMPTZ DEFAULT NOW())`,
+        `CREATE TABLE IF NOT EXISTS packed_items (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), material_id INTEGER NOT NULL REFERENCES materials(id) ON DELETE CASCADE, pack_date TEXT NOT NULL, packed BOOLEAN NOT NULL DEFAULT TRUE, UNIQUE(user_id, material_id, pack_date))`,
       ];
       for (const m of migrations) {
         try { await client.query(m); } catch (_) { /* già presente */ }
       }
 
-      for (const t of ['users', 'user_settings', 'slots', 'notes', 'substitutions', 'change_log', 'share_tokens', 'vacations']) {
+      for (const t of ['users', 'user_settings', 'slots', 'notes', 'substitutions', 'change_log', 'share_tokens', 'vacations', 'materials', 'packed_items']) {
         try { await client.query(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`); } catch (_) { /* tabella assente */ }
       }
 

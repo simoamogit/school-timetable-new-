@@ -1,6 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { getContrastText } from '../constants/colors.js';
 import { addDays, dayName, toIso, TASK_KINDS, isTask } from '../utils/dates.js';
+import BackpackCard from '../components/BackpackCard.jsx';
+import { buildPackingListForDay, getMaterialsForSlot } from '../utils/materials.js';
 
 function hourLabel(h) {
   const startH = 7 + h;
@@ -9,7 +11,8 @@ function hourLabel(h) {
 
 // Vista di un singolo giorno: mode='today' (oggi) oppure 'tomorrow' (domani).
 export default function DayView({ mode = 'tomorrow', settings, slots, notes, substitutions, vacations = [],
-  isLocked, onOpenCell, extraHours = 0, onToggleTask, onExpand }) {
+  hiddenHours = [], materials = [], packedItems = [], isLocked, onOpenCell, extraHours = 0,
+  onToggleTask, onTogglePack, onOpenBackpack, onExpand }) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 60000);
@@ -38,6 +41,28 @@ export default function DayView({ mode = 'tomorrow', settings, slots, notes, sub
     .filter(s => s.day === name && s.sub_date === iso && s.hour <= hour && (s.hour_to || s.hour) >= hour);
 
   const dateLabel = date.toLocaleDateString('it-IT', { day: '2-digit', month: 'long', year: 'numeric' }).toUpperCase();
+
+  const packing = useMemo(() => buildPackingListForDay({
+    dateIso: iso,
+    dayName: name,
+    settings,
+    slots,
+    substitutions,
+    vacations,
+    hiddenHours,
+    materials,
+    packedItems,
+    extraHours,
+  }), [iso, name, settings, slots, substitutions, vacations, hiddenHours, materials, packedItems, extraHours]);
+
+  const packedIdSet = useMemo(() => new Set(
+    packedItems.filter(p => p.pack_date === iso && p.packed).map(p => Number(p.material_id))
+  ), [packedItems, iso]);
+
+  const resetPackForDay = async (dateIso, items) => {
+    if (!onTogglePack) return;
+    await Promise.all(items.filter(i => i.packed).map(i => onTogglePack(i.id, dateIso, false)));
+  };
 
   return (
     <div style={{ padding: '24px 16px', maxWidth: 560, margin: '0 auto', paddingBottom: 100 }}>
@@ -76,6 +101,38 @@ export default function DayView({ mode = 'tomorrow', settings, slots, notes, sub
           <div style={{ fontSize: 13, color: 'var(--text3)' }}>{name} non è tra i giorni scolastici.</div>
         </div>
       ) : (
+        <>
+          {!activeVacation && packing.total > 0 && onTogglePack && (
+            <BackpackCard
+              title={`PREPARA LA CARTELLA · ${isToday ? 'OGGI' : 'DOMANI'}`}
+              dateIso={iso}
+              packing={packing}
+              onTogglePack={onTogglePack}
+              onResetPack={resetPackForDay}
+              onOpenManage={onOpenBackpack}
+              compact
+            />
+          )}
+          {!activeVacation && materials.length === 0 && onOpenBackpack && (
+            <button
+              type="button"
+              onClick={onOpenBackpack}
+              style={{
+                width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+                background: 'var(--surface-container-low)', color: 'var(--text2)',
+                border: '1px dashed var(--outline-variant)', borderRadius: 'var(--radius-md)',
+                padding: '10px 14px', marginBottom: 16, textAlign: 'left', cursor: 'pointer',
+              }}
+            >
+              <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                <span className="icon" style={{ fontSize: 18, color: 'var(--primary)' }}>backpack</span>
+                <span>Hai materiale da non scordare (es. camice, scarpe)?</span>
+              </span>
+              <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary)', flexShrink: 0 }}>
+                Configura →
+              </span>
+            </button>
+          )}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {hours.map(hour => {
             const slot = getSlot(hour);
@@ -84,7 +141,10 @@ export default function DayView({ mode = 'tomorrow', settings, slots, notes, sub
             const hasSub = !!latestSub;
             const isFree = slot?.slot_type === 'free';
             const isEmpty = !slot?.subject && !isFree;
-            const canExpand = !!onExpand && (cellNotes.length > 0 || hasSub);
+            const cellMats = !isEmpty && !isFree && !hasSub && slot?.subject
+              ? getMaterialsForSlot({ subject: slot.subject, day: name, hour, materials })
+              : [];
+            const canExpand = !!onExpand && (cellNotes.length > 0 || hasSub || cellMats.length > 0);
             const isCurrent = isToday && !activeVacation && nowHour === 7 + hour;
 
             const cardBg = hasSub ? 'var(--warning-container)'
@@ -150,6 +210,28 @@ export default function DayView({ mode = 'tomorrow', settings, slots, notes, sub
                     <div style={{ paddingLeft: 4 }}>
                       <div style={{ fontSize: 14, fontWeight: 600 }}>{slot.subject}</div>
                       <div style={{ fontSize: 11, color: 'var(--text3)', fontFamily: 'var(--mono)', marginTop: 1 }}>{hourLabel(hour)}</div>
+                      {cellMats.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
+                          {cellMats.map(m => {
+                            const isPacked = packedIdSet.has(Number(m.id));
+                            return (
+                              <span key={m.id} style={{
+                                display: 'inline-flex', alignItems: 'center', gap: 4,
+                                fontSize: 11, fontWeight: 600,
+                                padding: '2px 7px', borderRadius: 'var(--radius-full)',
+                                background: isPacked ? 'var(--success-container)' : 'var(--surface-container-lowest)',
+                                color: isPacked ? 'var(--on-success-container)' : 'var(--text)',
+                                textDecoration: isPacked ? 'line-through' : 'none',
+                              }}>
+                                <span className="icon" style={{ fontSize: 12 }}>
+                                  {isPacked ? 'check' : 'backpack'}
+                                </span>
+                                {m.item}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -184,6 +266,7 @@ export default function DayView({ mode = 'tomorrow', settings, slots, notes, sub
             );
           })}
         </div>
+        </>
       )}
     </div>
   );

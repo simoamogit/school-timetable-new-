@@ -45,6 +45,7 @@ async function cleanupExpired(userId) {
     [userId, isoDaysAgo(30)]
   );
   await pool.query(`DELETE FROM substitutions WHERE user_id=$1 AND sub_date < $2`, [userId, today]);
+  await pool.query(`DELETE FROM packed_items WHERE user_id=$1 AND pack_date < $2`, [userId, isoDaysAgo(14)]);
 }
 
 // =====================
@@ -66,12 +67,13 @@ router.get('/view/:token', rateLimit({ max: 60 }), async (req, res) => {
     const owner = t.rows[0];
     if (!owner) return res.status(404).json({ error: 'Link non valido o scaduto' });
     await cleanupExpired(owner.id);
-    const [sR, slR, nR, subR, vacR] = await Promise.all([
+    const [sR, slR, nR, subR, vacR, matR] = await Promise.all([
       pool.query('SELECT * FROM user_settings WHERE user_id=$1', [owner.id]),
       pool.query('SELECT day, hour, subject, color, slot_type FROM slots WHERE user_id=$1', [owner.id]),
       pool.query('SELECT id, day, hour, content, note_date, kind, done FROM notes WHERE user_id=$1 ORDER BY created_at DESC', [owner.id]),
       pool.query('SELECT id, day, hour, hour_to, substitute, sub_date, note FROM substitutions WHERE user_id=$1 ORDER BY sub_date DESC', [owner.id]),
       pool.query('SELECT name, start_date, end_date, color FROM vacations WHERE user_id=$1 ORDER BY start_date', [owner.id]),
+      pool.query('SELECT id, subject, item, day, hour FROM materials WHERE user_id=$1 ORDER BY subject, id', [owner.id]),
     ]);
     const s = sR.rows[0];
     res.json({
@@ -82,7 +84,7 @@ router.get('/view/:token', rateLimit({ max: 60 }), async (req, res) => {
         hoursPerDay: s?.hours_per_day || 6,
         hiddenHours: JSON.parse(s?.hidden_hours || '[]'),
       },
-      slots: slR.rows, notes: nR.rows, substitutions: subR.rows, vacations: vacR.rows,
+      slots: slR.rows, notes: nR.rows, substitutions: subR.rows, vacations: vacR.rows, materials: matR.rows,
     });
   } catch (e) { console.error(e); res.status(500).json({ error: 'Errore server' }); }
 });
@@ -96,12 +98,14 @@ router.use(auth);
 router.get('/all', async (req, res) => {
   try {
     await cleanupExpired(req.user.id);
-    const [sR, slR, nR, subR, vacR] = await Promise.all([
+    const [sR, slR, nR, subR, vacR, matR, packR] = await Promise.all([
       pool.query('SELECT * FROM user_settings WHERE user_id=$1', [req.user.id]),
       pool.query('SELECT * FROM slots WHERE user_id=$1', [req.user.id]),
       pool.query('SELECT * FROM notes WHERE user_id=$1 ORDER BY created_at DESC', [req.user.id]),
       pool.query('SELECT * FROM substitutions WHERE user_id=$1 ORDER BY sub_date DESC', [req.user.id]),
-      pool.query('SELECT * FROM vacations WHERE user_id=$1 ORDER BY start_date', [req.user.id])
+      pool.query('SELECT * FROM vacations WHERE user_id=$1 ORDER BY start_date', [req.user.id]),
+      pool.query('SELECT * FROM materials WHERE user_id=$1 ORDER BY subject, id', [req.user.id]),
+      pool.query('SELECT material_id, pack_date, packed FROM packed_items WHERE user_id=$1', [req.user.id])
     ]);
     const s = sR.rows[0];
     res.json({
@@ -117,7 +121,9 @@ router.get('/all', async (req, res) => {
       slots: slR.rows,
       notes: nR.rows,
       substitutions: subR.rows,
-      vacations: vacR.rows
+      vacations: vacR.rows,
+      materials: matR.rows,
+      packedItems: packR.rows
     });
   } catch (e) { console.error(e); res.status(500).json({ error: 'Errore server' }); }
 });
@@ -393,25 +399,26 @@ router.delete('/share', async (req, res) => {
 // --- EXPORT / IMPORT ---
 router.get('/export', async (req, res) => {
   try {
-    const [sR, slR, nR, subR, vacR] = await Promise.all([
+    const [sR, slR, nR, subR, vacR, matR] = await Promise.all([
       pool.query('SELECT * FROM user_settings WHERE user_id=$1', [req.user.id]),
       pool.query('SELECT day, hour, subject, color, slot_type FROM slots WHERE user_id=$1', [req.user.id]),
       pool.query('SELECT day, hour, content, note_date, kind, done FROM notes WHERE user_id=$1', [req.user.id]),
       pool.query('SELECT day, hour, hour_to, substitute, sub_date, note FROM substitutions WHERE user_id=$1', [req.user.id]),
-      pool.query('SELECT name, start_date, end_date, color FROM vacations WHERE user_id=$1 ORDER BY start_date', [req.user.id])
+      pool.query('SELECT name, start_date, end_date, color FROM vacations WHERE user_id=$1 ORDER BY start_date', [req.user.id]),
+      pool.query('SELECT subject, item, day, hour FROM materials WHERE user_id=$1 ORDER BY subject, id', [req.user.id])
     ]);
     const s = sR.rows[0];
     res.json({
-      version: 4,
+      version: 5,
       exportedAt: new Date().toISOString(),
       settings: { schoolDays: JSON.parse(s?.school_days || '[]'), hoursPerDay: s?.hours_per_day || 6 },
-      slots: slR.rows, notes: nR.rows, substitutions: subR.rows, vacations: vacR.rows
+      slots: slR.rows, notes: nR.rows, substitutions: subR.rows, vacations: vacR.rows, materials: matR.rows
     });
   } catch (e) { res.status(500).json({ error: 'Errore export' }); }
 });
 
 router.post('/import', async (req, res) => {
-  const { settings, slots, notes, substitutions, vacations } = req.body;
+  const { settings, slots, notes, substitutions, vacations, materials } = req.body;
   if (!settings || !Array.isArray(slots) || !Array.isArray(notes) || !Array.isArray(substitutions))
     return res.status(400).json({ error: 'Formato non valido' });
   const client = await pool.connect();
@@ -423,6 +430,7 @@ router.post('/import', async (req, res) => {
     await client.query('DELETE FROM notes WHERE user_id=$1', [req.user.id]);
     await client.query('DELETE FROM substitutions WHERE user_id=$1', [req.user.id]);
     await client.query('DELETE FROM vacations WHERE user_id=$1', [req.user.id]);
+    await client.query('DELETE FROM materials WHERE user_id=$1', [req.user.id]);
     for (const s of slots)
       await client.query('INSERT INTO slots (user_id,day,hour,subject,color,slot_type) VALUES ($1,$2,$3,$4,$5,$6)',
         [req.user.id, s.day, s.hour, s.subject, s.color, s.slot_type || 'subject']);
@@ -436,6 +444,11 @@ router.post('/import', async (req, res) => {
       for (const v of vacations)
         await client.query('INSERT INTO vacations (user_id,name,start_date,end_date,color) VALUES ($1,$2,$3,$4,$5)',
           [req.user.id, v.name, v.start_date, v.end_date, v.color || '#7c3aed']);
+    }
+    if (Array.isArray(materials)) {
+      for (const m of materials)
+        await client.query('INSERT INTO materials (user_id,subject,item,day,hour) VALUES ($1,$2,$3,$4,$5)',
+          [req.user.id, m.subject, m.item, m.day || null, m.hour || null]);
     }
     await client.query('COMMIT');
     res.json({ ok: true });
@@ -523,6 +536,57 @@ router.put('/vacations/:id', async (req, res) => {
 router.delete('/vacations/:id', async (req, res) => {
   try {
     await pool.query('DELETE FROM vacations WHERE id=$1 AND user_id=$2', [req.params.id, req.user.id]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: 'Errore server' }); }
+});
+
+// --- MATERIALS ("Materiale da portare / Zaino") ---
+router.get('/materials', async (req, res) => {
+  try {
+    const r = await pool.query('SELECT * FROM materials WHERE user_id=$1 ORDER BY subject, id', [req.user.id]);
+    res.json(r.rows);
+  } catch (e) { res.status(500).json({ error: 'Errore server' }); }
+});
+
+router.post('/materials', async (req, res) => {
+  const subject = String(req.body.subject || '').trim();
+  const item = String(req.body.item || '').trim();
+  const day = req.body.day ? String(req.body.day).trim() : null;
+  const hour = req.body.hour !== null && req.body.hour !== undefined && req.body.hour !== ''
+    ? Number(req.body.hour) : null;
+  if (!subject || !item) return res.status(400).json({ error: 'Materia e materiale obbligatori' });
+  try {
+    const r = await pool.query(
+      'INSERT INTO materials (user_id, subject, item, day, hour) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+      [req.user.id, subject, item, day, hour]
+    );
+    await logChange(req.user.id, 'material_added', { subject, item, day, hour });
+    res.json({ id: r.rows[0].id });
+  } catch (e) { res.status(500).json({ error: 'Errore server' }); }
+});
+
+router.delete('/materials/:id', async (req, res) => {
+  try {
+    const r = await pool.query(
+      'DELETE FROM materials WHERE id=$1 AND user_id=$2 RETURNING *',
+      [req.params.id, req.user.id]
+    );
+    if (r.rows[0]) {
+      await logChange(req.user.id, 'material_deleted', { subject: r.rows[0].subject, item: r.rows[0].item });
+    }
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: 'Errore server' }); }
+});
+
+router.post('/materials/pack', async (req, res) => {
+  const { materialId, packDate, packed } = req.body;
+  if (!materialId || !packDate) return res.status(400).json({ error: 'Dati mancanti' });
+  try {
+    await pool.query(
+      `INSERT INTO packed_items (user_id, material_id, pack_date, packed) VALUES ($1,$2,$3,$4)
+       ON CONFLICT (user_id, material_id, pack_date) DO UPDATE SET packed=EXCLUDED.packed`,
+      [req.user.id, Number(materialId), String(packDate), !!packed]
+    );
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: 'Errore server' }); }
 });

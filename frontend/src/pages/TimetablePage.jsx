@@ -1,10 +1,12 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { Fragment, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import api from '../api/index.js';
 import DayView from './DayView.jsx';
 import StatsPage from './StatsPage.jsx';
+import BackpackPage from './BackpackPage.jsx';
 import QuickAddModal from '../components/QuickAddModal.jsx';
 import DetailsModal from '../components/DetailsModal.jsx';
 import { todayIso, autoDayView, isSmallScreen, TASK_KINDS, isTask } from '../utils/dates.js';
+import { getMaterialsForSlot, MATERIAL_SUGGESTIONS } from '../utils/materials.js';
 import DatePicker from '../components/DatePicker.jsx';
 import LoadingIndicator from '../components/LoadingIndicator.jsx';
 import TextField from '../components/TextField.jsx';
@@ -78,7 +80,7 @@ function ClockWidget() {
 }
 
 // ─── TimetableCell ────────────────────────────────────────────────────────────
-function TimetableCell({ day, hour, slot, cellNotes, cellSubs, isLocked, isDragOver, isDragging,
+function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [], isLocked, isDragOver, isDragging,
   vacation, onExpand, onClick, onDragStart, onDragOver, onDragLeave, onDrop }) {
   const isEmpty = !slot?.subject && slot?.slot_type !== 'free';
   const isFree = slot?.slot_type === 'free';
@@ -147,12 +149,28 @@ function TimetableCell({ day, hour, slot, cellNotes, cellSubs, isLocked, isDragO
         ) : isEmpty ? (
           <Icon name={isLocked ? 'lock' : 'add'} size={16} style={{ color: 'var(--outline)' }} />
         ) : (
-          <span style={{
-            fontSize: 11, fontWeight: 600, color: getContrastText(slot.color), lineHeight: 1.2, textAlign: 'center',
-            maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', padding: '0 4px',
-          }}>
-            {slot.subject}
-          </span>
+          <>
+            <span style={{
+              fontSize: 11, fontWeight: 600, color: getContrastText(slot.color), lineHeight: 1.2, textAlign: 'center',
+              maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', padding: '0 4px',
+            }}>
+              {slot.subject}
+            </span>
+            {cellMaterials.length > 0 && (
+              <span
+                title={`Materiale: ${cellMaterials.map(m => m.item).join(', ')}`}
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 2, marginTop: 3,
+                  padding: '1px 6px', borderRadius: 'var(--radius-full)',
+                  background: 'rgba(0,0,0,0.12)', color: getContrastText(slot.color),
+                  fontSize: 9, fontWeight: 700, fontFamily: 'var(--mono)',
+                }}
+              >
+                <Icon name="backpack" size={10} />
+                {cellMaterials.length}
+              </span>
+            )}
+          </>
         )}
       </div>
 
@@ -318,8 +336,9 @@ function VacationModal({ onClose, onSave, existing }) {
 }
 
 // ─── CellModal ────────────────────────────────────────────────────────────────
-function CellModal({ cell, hours, isLocked, notes, substitutions, initialTab,
-  onClose, onSave, onDelete, onAddNote, onEditNote, onDeleteNote, onToggleTask, onAddSub, onEditSub, onDeleteSub }) {
+function CellModal({ cell, hours, isLocked, notes, substitutions, materials = [], initialTab,
+  onClose, onSave, onDelete, onAddNote, onEditNote, onDeleteNote, onToggleTask,
+  onAddSub, onEditSub, onDeleteSub, onAddMaterial, onDeleteMaterial }) {
   const confirmDialog = useConfirm();
 
   const [tab, setTab] = useState(initialTab || (isLocked ? 'notes' : 'edit'));
@@ -343,6 +362,14 @@ function CellModal({ cell, hours, isLocked, notes, substitutions, initialTab,
   const [editingSubId, setEditingSubId] = useState(null);
   const [editSub, setEditSub] = useState({});
 
+  const [matItem, setMatItem] = useState('');
+  const [matScope, setMatScope] = useState('subject'); // 'subject' | 'slot'
+
+  const cellMaterials = useMemo(() => {
+    if (!cell.subject || cell.slot_type === 'free') return [];
+    return getMaterialsForSlot({ subject: cell.subject, day: cell.day, hour: cell.hour, materials });
+  }, [cell, materials]);
+
   const cellNotes = notes
     .filter(n => n.day === cell.day && n.hour === cell.hour)
     .sort((a, b) => {
@@ -355,6 +382,18 @@ function CellModal({ cell, hours, isLocked, notes, substitutions, initialTab,
   const cellSubs = substitutions
     .filter(s => s.day === cell.day && s.hour === cell.hour)
     .sort((a, b) => new Date(a.sub_date) - new Date(b.sub_date));
+
+  const addMat = async () => {
+    const subj = String(cell.subject || '').trim();
+    if (!subj || !matItem.trim()) return;
+    await onAddMaterial({
+      subject: subj,
+      item: matItem.trim(),
+      day: matScope === 'slot' ? cell.day : null,
+      hour: matScope === 'slot' ? cell.hour : null,
+    });
+    setMatItem('');
+  };
 
   const saveSlot = () => { onSave({ day: cell.day, hour: cell.hour, subject, color, slot_type: slotType }); onClose(); };
 
@@ -400,6 +439,7 @@ function CellModal({ cell, hours, isLocked, notes, substitutions, initialTab,
   const tabs = [
     ...(isLocked ? [] : [{ id: 'edit', label: 'Materia', icon: 'edit' }]),
     { id: 'notes', label: `Note e compiti${cellNotes.length ? ` (${cellNotes.length})` : ''}`, icon: 'sticky_note_2' },
+    { id: 'materials', label: `Materiale${cellMaterials.length ? ` (${cellMaterials.length})` : ''}`, icon: 'backpack' },
     { id: 'subs', label: `Supplenze${cellSubs.length ? ` (${cellSubs.length})` : ''}`, icon: 'swap_horiz' }
   ];
 
@@ -657,6 +697,95 @@ function CellModal({ cell, hours, isLocked, notes, substitutions, initialTab,
               }
             </div>
           )}
+
+          {tab === 'materials' && (
+            <div>
+              {!cell.subject || slotType === 'free' ? (
+                <div className="empty-state">
+                  Imposta prima una materia in questa cella per associare il materiale da portare.
+                </div>
+              ) : (
+                <>
+                  <div className="form-group">
+                    <label className="label" htmlFor="cm-mat-item">Materiale da portare per {cell.subject}</label>
+                    <input
+                      id="cm-mat-item"
+                      placeholder="es. Camice, Scarpe di cambio..."
+                      value={matItem}
+                      onChange={e => setMatItem(e.target.value)}
+                      onKeyDown={e => e.key === 'Enter' && addMat()}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 'var(--space-150)' }}>
+                    {MATERIAL_SUGGESTIONS.slice(0, 6).map(sug => (
+                      <button
+                        key={sug}
+                        type="button"
+                        className={`chip${matItem.trim().toLowerCase() === sug.toLowerCase() ? ' selected' : ''}`}
+                        style={{ padding: '4px 10px', fontSize: 11 }}
+                        onClick={() => setMatItem(sug)}
+                      >
+                        + {sug}
+                      </button>
+                    ))}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, marginBottom: 'var(--space-150)' }}>
+                    <button
+                      type="button"
+                      className={matScope === 'subject' ? 'btn-tonal' : 'btn-ghost'}
+                      style={{ flex: 1, padding: '8px 10px', fontSize: 12 }}
+                      onClick={() => setMatScope('subject')}
+                    >
+                      Ogni {cell.subject}
+                    </button>
+                    <button
+                      type="button"
+                      className={matScope === 'slot' ? 'btn-tonal' : 'btn-ghost'}
+                      style={{ flex: 1, padding: '8px 10px', fontSize: 12 }}
+                      onClick={() => setMatScope('slot')}
+                    >
+                      Solo {cell.day} · {cell.hour}ª ora
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={addMat}
+                    disabled={!matItem.trim()}
+                    style={{ width: '100%', marginBottom: 'var(--space-200)', padding: 12 }}
+                  >
+                    Aggiungi materiale
+                  </button>
+
+                  {cellMaterials.length === 0 ? (
+                    <div className="empty-state">Nessun materiale impostato per {cell.subject}.</div>
+                  ) : (
+                    cellMaterials.map(m => (
+                      <div key={m.id} className="note-card">
+                        <div className="note-card-header" style={{ width: '100%', alignItems: 'center' }}>
+                          <div style={{ flex: 1 }}>
+                            <p style={{ fontWeight: 600 }}>{m.item}</p>
+                            <span className="meta">
+                              {m.day ? `Solo ${m.day}${m.hour ? ` · ${m.hour}ª ora` : ''}` : `Ogni lezione di ${m.subject}`}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            onClick={() => onDeleteMaterial(m.id)}
+                            aria-label={`Elimina ${m.item}`}
+                            style={{ color: 'var(--danger)', minWidth: 32, minHeight: 32 }}
+                          >
+                            <Icon name="delete" size={16} />
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </>
+              )}
+            </div>
+          )}
         </div>
 
         <div style={{ padding: '12px 20px calc(12px + env(safe-area-inset-bottom,0px))', borderTop: '1px solid var(--outline-variant)', flexShrink: 0 }}>
@@ -709,6 +838,8 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
       case 'note_added': return `Nota aggiunta · ${details.day} ora ${details.hour}`;
       case 'note_deleted': return `Nota eliminata · ${details.day} ora ${details.hour}`;
       case 'sub_added': return `Supplenza: ${details.substitute} · ${details.day} (${new Date(details.sub_date).toLocaleDateString('it-IT')})`;
+      case 'material_added': return `Zaino: "${details.item}" aggiunto per ${details.subject}`;
+      case 'material_deleted': return `Zaino: "${details.item}" rimosso da ${details.subject}`;
       case 'timetable_reset': return 'Orario riconfigurato: tutte le materie sono state cancellate';
       default: return action;
     }
@@ -1054,6 +1185,8 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
   const [avatarColor, setAvatarColor] = useState(SUBJECT_COLORS[0]);
   const [shareToken, setShareToken] = useState(null);
   const [vacations, setVacations] = useState([]);
+  const [materials, setMaterials] = useState([]);
+  const [packedItems, setPackedItems] = useState([]);
   const weekDates = useMemo(() => getWeekDates(), []);
   const getVacationForDay = useCallback((dayName) => {
     const date = weekDates[dayName];
@@ -1090,7 +1223,7 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
   const load = useCallback(async () => {
     try {
       const res = await api.get('/timetable/all');
-      const { settings: s, slots: sl, notes: n, substitutions: sub, vacations: vac } = res.data;
+      const { settings: s, slots: sl, notes: n, substitutions: sub, vacations: vac, materials: mat, packedItems: pack } = res.data;
       setSettings(s);
       setIsLocked(s.locked || false);
       setHiddenHours(s.hiddenHours || []);
@@ -1099,6 +1232,8 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
       setNotes(n);
       setSubstitutions(sub);
       setVacations(vac || []);
+      setMaterials(mat || []);
+      setPackedItems(pack || []);
       localStorage.setItem('timetable_cache', JSON.stringify(res.data));
       api.get('/timetable/share').then(r => setShareToken(r.data.token)).catch(() => { });
     } catch (e) {
@@ -1113,6 +1248,8 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
           setSlots(data.slots);
           setNotes(data.notes);
           setSubstitutions(data.substitutions);
+          setMaterials(data.materials || []);
+          setPackedItems(data.packedItems || []);
         } catch (_) { }
       }
     } finally { setLoading(false); }
@@ -1230,6 +1367,33 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
       setVacations(prev => prev.filter(v => v.id !== id));
       showSnackbar('Vacanza eliminata');
     } catch { showSnackbar('Errore'); }
+  };
+
+  const handleAddMaterial = async (data) => {
+    const res = await api.post('/timetable/materials', data);
+    setMaterials(prev => [...prev, { ...data, id: res.data.id }]);
+    showSnackbar(`"${data.item}" aggiunto allo zaino`);
+  };
+
+  const handleDeleteMaterial = async (id) => {
+    await api.delete(`/timetable/materials/${id}`);
+    setMaterials(prev => prev.filter(m => m.id !== id));
+    setPackedItems(prev => prev.filter(p => Number(p.material_id) !== Number(id)));
+    showSnackbar('Materiale rimosso');
+  };
+
+  const handleTogglePack = async (materialId, packDate, packed) => {
+    setPackedItems(prev => {
+      const idx = prev.findIndex(p => Number(p.material_id) === Number(materialId) && p.pack_date === packDate);
+      const next = { material_id: Number(materialId), pack_date: packDate, packed };
+      return idx >= 0 ? prev.map((p, i) => i === idx ? next : p) : [...prev, next];
+    });
+    try {
+      await api.post('/timetable/materials/pack', { materialId, packDate, packed });
+    } catch {
+      showSnackbar('Errore nel salvataggio');
+      load();
+    }
   };
 
   const toggleLock = async () => {
@@ -1361,6 +1525,7 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
               { v: 'week', l: 'Settimana', icon: 'calendar_view_week' },
               { v: 'today', l: 'Oggi', icon: 'today' },
               { v: 'tomorrow', l: 'Domani', icon: 'event' },
+              { v: 'backpack', l: 'Zaino', icon: 'backpack' },
               { v: 'stats', l: 'Statistiche', icon: 'bar_chart' },
             ].map(opt => (
               <button key={opt.v} className={`hdr-btn view${view === opt.v ? ' active' : ''}`}
@@ -1404,11 +1569,30 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
           notes={notes}
           substitutions={substitutions}
           vacations={vacations}
+          hiddenHours={hiddenHours}
+          materials={materials}
+          packedItems={packedItems}
           isLocked={isLocked}
           onOpenCell={openCell}
           extraHours={extraHours}
           onToggleTask={handleToggleTask}
+          onTogglePack={handleTogglePack}
+          onOpenBackpack={() => chooseView('backpack')}
           onExpand={(day, hour, iso) => setDetails({ day, hour, iso })}
+        />
+      ) : view === 'backpack' ? (
+        <BackpackPage
+          settings={settings}
+          slots={slots}
+          substitutions={substitutions}
+          vacations={vacations}
+          hiddenHours={hiddenHours}
+          materials={materials}
+          packedItems={packedItems}
+          extraHours={extraHours}
+          onAddMaterial={handleAddMaterial}
+          onDeleteMaterial={handleDeleteMaterial}
+          onTogglePack={handleTogglePack}
         />
       ) : view === 'stats' ? (
         <StatsPage
@@ -1483,8 +1667,8 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
             })}
 
             {hours.map(hour => (
-              <>
-                <div key={`h${hour}`}
+              <Fragment key={hour}>
+                <div
                   style={{
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
                     background: 'var(--surface-container-low)',
@@ -1513,6 +1697,9 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
                   const cellSubs = substitutions.filter(s =>
                     s.day === day && s.hour <= hour && (s.hour_to || s.hour) >= hour
                   );
+                  const cellMaterials = slot?.slot_type !== 'free' && slot?.subject
+                    ? getMaterialsForSlot({ subject: slot.subject, day, hour, materials })
+                    : [];
                   const isOver = dragOver?.day === day && dragOver?.hour === hour;
                   const isDragging = dragFrom?.day === day && dragFrom?.hour === hour;
 
@@ -1523,6 +1710,7 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
                       slot={slot}
                       cellNotes={cellNotes}
                       cellSubs={cellSubs}
+                      cellMaterials={cellMaterials}
                       isLocked={isLocked}
                       isDragOver={isOver}
                       isDragging={isDragging}
@@ -1539,7 +1727,7 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
                     />
                   );
                 })}
-              </>
+              </Fragment>
             ))}
           </div>
         </div>
@@ -1566,6 +1754,12 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
               Aggiungi {TASK_KINDS[k].label.toLowerCase()}
             </button>
           ))}
+          <button className="fab-menu-item" onClick={() => { setFabOpen(false); chooseView('backpack'); }}>
+            <span className="icon-circle">
+              <Icon name="backpack" size={18} />
+            </span>
+            Prepara lo zaino
+          </button>
           {maxHour < 10 && (
             <button className="fab-menu-item" onClick={addExtraHour}>
               <span className="icon-circle"><Icon name="add" size={18} /></span>
@@ -1587,7 +1781,7 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
       {details && (
         <DetailsModal
           day={details.day} hour={details.hour} iso={details.iso}
-          slots={slots} notes={notes} substitutions={substitutions}
+          slots={slots} notes={notes} substitutions={substitutions} materials={materials}
           onClose={() => setDetails(null)}
           onToggleTask={handleToggleTask}
           onEdit={() => { const { day, hour } = details; setDetails(null); openCell(day, hour); }}
@@ -1612,6 +1806,7 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
           isLocked={isLocked}
           notes={notes}
           substitutions={substitutions}
+          materials={materials}
           initialTab={modalInitialTab}
           onClose={() => { setSelectedCell(null); setModalInitialTab(null); }}
           onSave={handleSave}
@@ -1623,6 +1818,8 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
           onAddSub={handleAddSub}
           onEditSub={handleEditSub}
           onDeleteSub={handleDeleteSub}
+          onAddMaterial={handleAddMaterial}
+          onDeleteMaterial={handleDeleteMaterial}
         />
       )}
 

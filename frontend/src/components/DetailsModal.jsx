@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { addDays, fromIso, toIso, todayIso, TASK_KINDS, isTask } from '../utils/dates.js';
+import { getMaterialsForSlot } from '../utils/materials.js';
 
 function whenLabel(iso) {
   if (!iso) return null;
@@ -12,13 +13,16 @@ const dateText = iso => fromIso(iso).toLocaleDateString('it-IT', { weekday: 'lon
 
 // Vista ingrandita di tutto ciò che riguarda una cella (o una cella in una data precisa):
 // supplenze, verifiche, compiti e note, con testo grande e leggibile a colpo d'occhio.
-export default function DetailsModal({ day, hour, iso = null, slots, notes, substitutions, onClose, onToggleTask, onEdit }) {
+export default function DetailsModal({ day, hour, iso = null, slots, notes, substitutions, materials = [], onClose, onToggleTask, onEdit }) {
   const slot = slots.find(s => s.day === day && s.hour === hour);
   const title = slot?.slot_type === 'free' ? 'Ora libera' : slot?.subject || 'Cella vuota';
 
-  const { subs, tasks, plain, done } = useMemo(() => {
+  const { subs, tasks, plain, done, cellMaterials } = useMemo(() => {
     const byDate = (a, b) => (a.note_date || '9999').localeCompare(b.note_date || '9999');
     const cellNotes = notes.filter(n => n.day === day && n.hour === hour && (!iso || !n.note_date || n.note_date === iso));
+    const mats = slot?.slot_type !== 'free' && slot?.subject
+      ? getMaterialsForSlot({ subject: slot.subject, day, hour, materials })
+      : [];
     return {
       subs: substitutions
         .filter(s => s.day === day && s.hour <= hour && (s.hour_to || s.hour) >= hour && (!iso || s.sub_date === iso))
@@ -27,10 +31,11 @@ export default function DetailsModal({ day, hour, iso = null, slots, notes, subs
         .sort((a, b) => byDate(a, b) || (a.kind === 'test' ? -1 : 1)),
       plain: cellNotes.filter(n => !isTask(n)).sort(byDate),
       done: cellNotes.filter(n => isTask(n) && n.done).sort(byDate),
+      cellMaterials: mats,
     };
-  }, [notes, substitutions, day, hour, iso]);
+  }, [notes, substitutions, materials, slot, day, hour, iso]);
 
-  const empty = !subs.length && !tasks.length && !plain.length && !done.length;
+  const empty = !subs.length && !tasks.length && !plain.length && !done.length && !cellMaterials.length;
   const sectionLabel = (t) => (
     <div style={{ fontFamily: 'var(--mono)', fontSize: 11, letterSpacing: '0.12em', color: 'var(--text3)',
       fontWeight: 600, margin: '22px 0 10px' }}>{t}</div>
@@ -113,6 +118,23 @@ export default function DetailsModal({ day, hour, iso = null, slots, notes, subs
               {n.note_date && <div style={{ fontSize: 14, marginTop: 6, color: 'var(--text3)', textTransform: 'capitalize' }}>{dateText(n.note_date)}</div>}
             </div>
           ))}
+        </>}
+
+        {cellMaterials.length > 0 && <>
+          {sectionLabel('MATERIALE DA PORTARE')}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+            {cellMaterials.map(m => (
+              <div key={m.id} style={{
+                display: 'inline-flex', alignItems: 'center', gap: 8,
+                padding: '10px 14px', borderRadius: 'var(--radius-md)',
+                background: 'var(--secondary-container)', color: 'var(--on-secondary-container)',
+                fontSize: 15, fontWeight: 500,
+              }}>
+                <span className="icon" style={{ fontSize: 18 }}>backpack</span>
+                <span>{m.item}</span>
+              </div>
+            ))}
+          </div>
         </>}
 
         {done.length > 0 && <>{sectionLabel('COMPLETATI')}{done.map(taskRow)}</>}

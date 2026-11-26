@@ -1,0 +1,151 @@
+// Pure helpers for subject materials ("materiale da portare") and daily backpack checklist.
+
+export const MATERIAL_SUGGESTIONS = [
+  'Camice',
+  'Scarpe di cambio',
+  'Tuta',
+  'Calcolatrice',
+  'Dizionario',
+  'Compasso e squadre',
+  'Libro di testo',
+  'Quaderno',
+  'Chiavetta USB',
+  'Colori / Album',
+];
+
+export function normalizeSubject(subject) {
+  return String(subject || '').trim().toLowerCase();
+}
+
+/**
+ * Returns unique subjects present in the timetable slots, sorted alphabetically,
+ * preserving the first color seen for each subject.
+ */
+export function getUniqueSubjects(slots = []) {
+  const map = new Map();
+  for (const s of slots) {
+    if (s?.slot_type === 'free') continue;
+    const name = String(s?.subject || '').trim();
+    if (!name) continue;
+    const key = normalizeSubject(name);
+    if (!map.has(key)) {
+      map.set(key, { subject: name, color: s.color || '#435CC8' });
+    }
+  }
+  return [...map.values()].sort((a, b) => a.subject.localeCompare(b.subject, 'it'));
+}
+
+/**
+ * Returns all materials required for a given slot (subject, day, hour).
+ * A material matches if:
+ * - its normalized subject matches the slot subject, AND
+ * - either material.day is empty/null (applies to every lesson of that subject),
+ *   OR material.day === day AND (material.hour == null || Number(material.hour) === Number(hour)).
+ */
+export function getMaterialsForSlot({ subject, day, hour, materials = [] }) {
+  const subjKey = normalizeSubject(subject);
+  if (!subjKey) return [];
+
+  return materials.filter(m => {
+    if (normalizeSubject(m.subject) !== subjKey) return false;
+    if (!m.day) return true;
+    if (m.day !== day) return false;
+    if (m.hour !== null && m.hour !== undefined && m.hour !== '') {
+      return Number(m.hour) === Number(hour);
+    }
+    return true;
+  });
+}
+
+/**
+ * Builds the deduplicated packing checklist for a specific calendar date.
+ * - Skips the whole day if it falls inside a vacation or is not a school day.
+ * - Skips hidden hours, empty/free slots, and hours covered by a substitution.
+ * - Deduplicates identical material items appearing in multiple hours of the same day.
+ */
+export function buildPackingListForDay({
+  dateIso,
+  dayName,
+  settings,
+  slots = [],
+  substitutions = [],
+  vacations = [],
+  hiddenHours = [],
+  materials = [],
+  packedItems = [],
+  extraHours = 0,
+}) {
+  const schoolDays = settings?.schoolDays || [];
+  const isSchoolDay = schoolDays.includes(dayName);
+  const vacation = vacations.find(v => dateIso >= v.start_date && dateIso <= v.end_date) || null;
+
+  if (!isSchoolDay || vacation) {
+    return {
+      isSchoolDay,
+      vacation,
+      items: [],
+      total: 0,
+      packedCount: 0,
+      allPacked: false,
+    };
+  }
+
+  const hoursPerDay = settings?.hoursPerDay || 6;
+  const maxHour = Math.min(hoursPerDay + extraHours, 10);
+  const packedSet = new Set(
+    packedItems
+      .filter(p => p.pack_date === dateIso && p.packed)
+      .map(p => Number(p.material_id))
+  );
+
+  const byMaterialId = new Map();
+
+  for (let hour = 1; hour <= maxHour; hour++) {
+    if (hiddenHours.includes(hour)) continue;
+    const slot = slots.find(s => s.day === dayName && Number(s.hour) === hour);
+    if (!slot || slot.slot_type === 'free' || !String(slot.subject || '').trim()) continue;
+
+    // If a substitution replaces this hour on this exact date, skip the regular subject's gear.
+    const hasSub = substitutions.some(
+      s => s.day === dayName && s.sub_date === dateIso && Number(s.hour) <= hour && Number(s.hour_to || s.hour) >= hour
+    );
+    if (hasSub) continue;
+
+    const matched = getMaterialsForSlot({
+      subject: slot.subject,
+      day: dayName,
+      hour,
+      materials,
+    });
+
+    for (const m of matched) {
+      const existing = byMaterialId.get(m.id);
+      if (existing) {
+        if (!existing.hours.includes(hour)) existing.hours.push(hour);
+      } else {
+        byMaterialId.set(m.id, {
+          ...m,
+          subjectDisplay: slot.subject.trim(),
+          color: slot.color || '#435CC8',
+          hours: [hour],
+          packed: packedSet.has(Number(m.id)),
+        });
+      }
+    }
+  }
+
+  const items = [...byMaterialId.values()].sort(
+    (a, b) => a.hours[0] - b.hours[0] || a.item.localeCompare(b.item, 'it')
+  );
+  const total = items.length;
+  const packedCount = items.filter(i => i.packed).length;
+
+  return {
+    isSchoolDay,
+    vacation: null,
+    items,
+    total,
+    packedCount,
+    allPacked: total > 0 && packedCount === total,
+  };
+}
