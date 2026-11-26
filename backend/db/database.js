@@ -1,109 +1,524 @@
 const { Pool } = require('pg');
 
-// SSL attivo per qualunque database remoto (Supabase lo richiede anche in locale);
-// disattivato solo per un Postgres su localhost. Si può forzare con DATABASE_SSL=true|false.
+// ============================================================================
+// In-memory mock fallback when DATABASE_URL is not configured or unreachable
+// (e.g., AI Studio container without Cloud SQL provisioned).
+// ============================================================================
+function createMockDb() {
+  const tables = {
+    users: [],
+    user_settings: [],
+    slots: [],
+    notes: [],
+    substitutions: [],
+    change_log: [],
+    share_tokens: [],
+    vacations: [],
+  };
+  const seq = {
+    users: 1,
+    user_settings: 1,
+    slots: 1,
+    notes: 1,
+    substitutions: 1,
+    change_log: 1,
+    share_tokens: 1,
+    vacations: 1,
+  };
+
+  async function query(rawSql, params = []) {
+    const sql = rawSql.replace(/\s+/g, ' ').trim();
+    const upper = sql.toUpperCase();
+
+    if (upper === 'BEGIN' || upper === 'COMMIT' || upper === 'ROLLBACK') {
+      return { rows: [] };
+    }
+
+    // --- USERS ---
+    if (upper.startsWith('INSERT INTO USERS')) {
+      const [username, email, password] = params;
+      if (tables.users.some(u => u.username === username || u.email === email)) {
+        const err = new Error('duplicate key value violates unique constraint');
+        err.code = '23505';
+        throw err;
+      }
+      const id = seq.users++;
+      tables.users.push({ id, username, email, password, created_at: new Date().toISOString() });
+      return { rows: [{ id }] };
+    }
+    if (upper.startsWith('SELECT * FROM USERS WHERE EMAIL')) {
+      return { rows: tables.users.filter(u => u.email === params[0]).map(r => ({ ...r })) };
+    }
+
+    // --- USER_SETTINGS ---
+    if (upper.startsWith('INSERT INTO USER_SETTINGS')) {
+      const [user_id] = params;
+      const id = seq.user_settings++;
+      tables.user_settings.push({
+        id,
+        user_id: Number(user_id),
+        school_days: '[]',
+        hours_per_day: 6,
+        setup_complete: 0,
+        locked: 0,
+        theme: 'dark',
+        avatar_color: '#2563eb',
+        hidden_hours: '[]',
+      });
+      return { rows: [{ id }] };
+    }
+    if (upper.includes('FROM USER_SETTINGS WHERE USER_ID')) {
+      return { rows: tables.user_settings.filter(s => s.user_id == params[0]).map(r => ({ ...r })) };
+    }
+    if (upper.startsWith('UPDATE USER_SETTINGS SET SCHOOL_DAYS=$1, HOURS_PER_DAY=$2, SETUP_COMPLETE=1')) {
+      const [school_days, hours_per_day, user_id] = params;
+      tables.user_settings.forEach(s => {
+        if (s.user_id == user_id) {
+          s.school_days = school_days;
+          s.hours_per_day = Number(hours_per_day);
+          s.setup_complete = 1;
+        }
+      });
+      return { rows: [] };
+    }
+    if (upper.startsWith("UPDATE USER_SETTINGS SET SETUP_COMPLETE=0, SCHOOL_DAYS='[]', HOURS_PER_DAY=6")) {
+      const [user_id] = params;
+      tables.user_settings.forEach(s => {
+        if (s.user_id == user_id) {
+          s.setup_complete = 0;
+          s.school_days = '[]';
+          s.hours_per_day = 6;
+        }
+      });
+      return { rows: [] };
+    }
+    if (upper.startsWith('UPDATE USER_SETTINGS SET LOCKED=')) {
+      const [locked, user_id] = params;
+      tables.user_settings.forEach(s => { if (s.user_id == user_id) s.locked = Number(locked); });
+      return { rows: [] };
+    }
+    if (upper.startsWith('UPDATE USER_SETTINGS SET THEME=')) {
+      const [theme, user_id] = params;
+      tables.user_settings.forEach(s => { if (s.user_id == user_id) s.theme = theme; });
+      return { rows: [] };
+    }
+    if (upper.startsWith('UPDATE USER_SETTINGS SET HIDDEN_HOURS=')) {
+      const [hidden_hours, user_id] = params;
+      tables.user_settings.forEach(s => { if (s.user_id == user_id) s.hidden_hours = hidden_hours; });
+      return { rows: [] };
+    }
+    if (upper.startsWith('UPDATE USER_SETTINGS SET AVATAR_COLOR=')) {
+      const [avatar_color, user_id] = params;
+      tables.user_settings.forEach(s => { if (s.user_id == user_id) s.avatar_color = avatar_color; });
+      return { rows: [] };
+    }
+
+    // --- SLOTS ---
+    if (upper.includes('FROM SLOTS WHERE USER_ID=$1 AND DAY=$2 AND HOUR=$3')) {
+      const [user_id, day, hour] = params;
+      return {
+        rows: tables.slots
+          .filter(s => s.user_id == user_id && s.day === day && s.hour == hour)
+          .map(r => ({ ...r })),
+      };
+    }
+    if (upper.includes('FROM SLOTS WHERE USER_ID=$1')) {
+      return { rows: tables.slots.filter(s => s.user_id == params[0]).map(r => ({ ...r })) };
+    }
+    if (upper.startsWith('INSERT INTO SLOTS')) {
+      const [user_id, day, hour, subject, color, slot_type] = params;
+      const existing = tables.slots.find(s => s.user_id == user_id && s.day === day && s.hour == hour);
+      if (existing) {
+        existing.subject = subject;
+        existing.color = color;
+        existing.slot_type = slot_type;
+      } else {
+        tables.slots.push({
+          id: seq.slots++,
+          user_id: Number(user_id),
+          day,
+          hour: Number(hour),
+          subject,
+          color,
+          slot_type,
+        });
+      }
+      return { rows: [] };
+    }
+    if (upper.startsWith('DELETE FROM SLOTS WHERE USER_ID=$1 AND DAY=$2 AND HOUR=$3')) {
+      const [user_id, day, hour] = params;
+      const removed = [];
+      tables.slots = tables.slots.filter(s => {
+        const match = s.user_id == user_id && s.day === day && s.hour == hour;
+        if (match) removed.push({ ...s });
+        return !match;
+      });
+      return { rows: removed };
+    }
+    if (upper.startsWith('DELETE FROM SLOTS WHERE USER_ID=$1')) {
+      tables.slots = tables.slots.filter(s => s.user_id != params[0]);
+      return { rows: [] };
+    }
+
+    // --- NOTES ---
+    if (upper.includes('FROM NOTES WHERE USER_ID=$1')) {
+      let rows = tables.notes.filter(n => n.user_id == params[0]).map(r => ({ ...r }));
+      if (upper.includes('ORDER BY CREATED_AT DESC')) {
+        rows.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+      }
+      return { rows };
+    }
+    if (upper.startsWith('INSERT INTO NOTES')) {
+      const [user_id, day, hour, content, note_date, kind, done] = params;
+      const id = seq.notes++;
+      tables.notes.push({
+        id,
+        user_id: Number(user_id),
+        day,
+        hour: Number(hour),
+        content,
+        note_date: note_date || null,
+        kind: kind || 'note',
+        done: done === undefined ? false : !!done,
+        created_at: new Date().toISOString(),
+      });
+      return { rows: [{ id }] };
+    }
+    if (upper.startsWith('UPDATE NOTES SET CONTENT=$1')) {
+      const [content, note_date, kind, id, user_id] = params;
+      tables.notes.forEach(n => {
+        if (n.id == id && n.user_id == user_id) {
+          n.content = content;
+          n.note_date = note_date || null;
+          if (kind !== null && kind !== undefined) n.kind = kind;
+        }
+      });
+      return { rows: [] };
+    }
+    if (upper.startsWith('UPDATE NOTES SET DONE=$1')) {
+      const [done, id, user_id] = params;
+      const updated = [];
+      tables.notes.forEach(n => {
+        if (n.id == id && n.user_id == user_id) {
+          n.done = !!done;
+          updated.push({ day: n.day, hour: n.hour, kind: n.kind, content: n.content });
+        }
+      });
+      return { rows: updated };
+    }
+    if (upper.startsWith('DELETE FROM NOTES WHERE ID=$1 AND USER_ID=$2')) {
+      const [id, user_id] = params;
+      const removed = [];
+      tables.notes = tables.notes.filter(n => {
+        const match = n.id == id && n.user_id == user_id;
+        if (match) removed.push({ ...n });
+        return !match;
+      });
+      return { rows: removed };
+    }
+    if (upper.includes("COALESCE(KIND,'NOTE')='NOTE'")) {
+      const [user_id, beforeDate] = params;
+      tables.notes = tables.notes.filter(
+        n => !(n.user_id == user_id && n.note_date != null && n.note_date < beforeDate && (n.kind || 'note') === 'note')
+      );
+      return { rows: [] };
+    }
+    if (upper.includes("COALESCE(KIND,'NOTE')<>'NOTE'")) {
+      const [user_id, beforeDate] = params;
+      tables.notes = tables.notes.filter(
+        n => !(n.user_id == user_id && n.note_date != null && n.note_date < beforeDate && (n.kind || 'note') !== 'note' && !!n.done)
+      );
+      return { rows: [] };
+    }
+    if (upper.startsWith('DELETE FROM NOTES WHERE USER_ID=$1')) {
+      tables.notes = tables.notes.filter(n => n.user_id != params[0]);
+      return { rows: [] };
+    }
+
+    // --- SUBSTITUTIONS ---
+    if (upper.includes('FROM SUBSTITUTIONS WHERE USER_ID=$1')) {
+      let rows = tables.substitutions.filter(s => s.user_id == params[0]).map(r => ({ ...r }));
+      if (upper.includes('ORDER BY SUB_DATE DESC')) {
+        rows.sort((a, b) => String(b.sub_date).localeCompare(String(a.sub_date)));
+      }
+      return { rows };
+    }
+    if (upper.startsWith('INSERT INTO SUBSTITUTIONS')) {
+      const [user_id, day, hour, hour_to, substitute, sub_date, note] = params;
+      const id = seq.substitutions++;
+      tables.substitutions.push({
+        id,
+        user_id: Number(user_id),
+        day,
+        hour: Number(hour),
+        hour_to: Number(hour_to || hour),
+        substitute,
+        sub_date,
+        note: note || '',
+      });
+      return { rows: [{ id }] };
+    }
+    if (upper.startsWith('UPDATE SUBSTITUTIONS SET SUBSTITUTE=$1')) {
+      const [substitute, hour, hour_to, sub_date, note, id, user_id] = params;
+      tables.substitutions.forEach(s => {
+        if (s.id == id && s.user_id == user_id) {
+          s.substitute = substitute;
+          s.hour = Number(hour);
+          s.hour_to = Number(hour_to || hour);
+          s.sub_date = sub_date;
+          s.note = note || '';
+        }
+      });
+      return { rows: [] };
+    }
+    if (upper.startsWith('DELETE FROM SUBSTITUTIONS WHERE ID=$1 AND USER_ID=$2')) {
+      const [id, user_id] = params;
+      tables.substitutions = tables.substitutions.filter(s => !(s.id == id && s.user_id == user_id));
+      return { rows: [] };
+    }
+    if (upper.startsWith('DELETE FROM SUBSTITUTIONS WHERE USER_ID=$1 AND SUB_DATE < $2')) {
+      const [user_id, beforeDate] = params;
+      tables.substitutions = tables.substitutions.filter(
+        s => !(s.user_id == user_id && s.sub_date < beforeDate)
+      );
+      return { rows: [] };
+    }
+    if (upper.startsWith('DELETE FROM SUBSTITUTIONS WHERE USER_ID=$1')) {
+      tables.substitutions = tables.substitutions.filter(s => s.user_id != params[0]);
+      return { rows: [] };
+    }
+
+    // --- CHANGE_LOG ---
+    if (upper.startsWith('INSERT INTO CHANGE_LOG')) {
+      const [user_id, action, details] = params;
+      let parsed = details;
+      if (typeof details === 'string') {
+        try { parsed = JSON.parse(details); } catch (_) { parsed = details; }
+      }
+      tables.change_log.push({
+        id: seq.change_log++,
+        user_id: Number(user_id),
+        action,
+        details: parsed,
+        created_at: new Date().toISOString(),
+      });
+      return { rows: [] };
+    }
+    if (upper.includes('FROM CHANGE_LOG WHERE USER_ID=$1')) {
+      const rows = tables.change_log
+        .filter(c => c.user_id == params[0])
+        .map(r => ({ ...r }))
+        .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+        .slice(0, 60);
+      return { rows };
+    }
+
+    // --- SHARE_TOKENS ---
+    if (upper.includes('FROM SHARE_TOKENS ST JOIN USERS U')) {
+      const st = tables.share_tokens.find(t => t.token === params[0]);
+      if (!st) return { rows: [] };
+      const u = tables.users.find(user => user.id == st.user_id);
+      return { rows: u ? [{ id: u.id, username: u.username }] : [] };
+    }
+    if (upper.includes('FROM SHARE_TOKENS WHERE USER_ID=$1')) {
+      return { rows: tables.share_tokens.filter(t => t.user_id == params[0]).map(r => ({ ...r })) };
+    }
+    if (upper.includes('FROM SHARE_TOKENS WHERE TOKEN=$1')) {
+      return { rows: tables.share_tokens.filter(t => t.token === params[0]).map(r => ({ ...r })) };
+    }
+    if (upper.startsWith('INSERT INTO SHARE_TOKENS')) {
+      const [user_id, token] = params;
+      const id = seq.share_tokens++;
+      tables.share_tokens.push({
+        id,
+        user_id: Number(user_id),
+        token,
+        created_at: new Date().toISOString(),
+      });
+      return { rows: [{ id }] };
+    }
+    if (upper.startsWith('DELETE FROM SHARE_TOKENS WHERE USER_ID=$1')) {
+      tables.share_tokens = tables.share_tokens.filter(t => t.user_id != params[0]);
+      return { rows: [] };
+    }
+
+    // --- VACATIONS ---
+    if (upper.includes('FROM VACATIONS WHERE USER_ID=$1')) {
+      const rows = tables.vacations.filter(v => v.user_id == params[0]).map(r => ({ ...r }));
+      if (upper.includes('ORDER BY START_DATE')) {
+        rows.sort((a, b) => String(a.start_date).localeCompare(String(b.start_date)));
+      }
+      return { rows };
+    }
+    if (upper.startsWith('INSERT INTO VACATIONS')) {
+      const [user_id, name, start_date, end_date, color] = params;
+      const id = seq.vacations++;
+      tables.vacations.push({
+        id,
+        user_id: Number(user_id),
+        name,
+        start_date,
+        end_date,
+        color: color || '#7c3aed',
+        created_at: new Date().toISOString(),
+      });
+      return { rows: [{ id }] };
+    }
+    if (upper.startsWith('UPDATE VACATIONS SET NAME=$1')) {
+      const [name, start_date, end_date, color, id, user_id] = params;
+      tables.vacations.forEach(v => {
+        if (v.id == id && v.user_id == user_id) {
+          v.name = name;
+          v.start_date = start_date;
+          v.end_date = end_date;
+          v.color = color;
+        }
+      });
+      return { rows: [] };
+    }
+    if (upper.startsWith('DELETE FROM VACATIONS WHERE ID=$1 AND USER_ID=$2')) {
+      const [id, user_id] = params;
+      tables.vacations = tables.vacations.filter(v => !(v.id == id && v.user_id == user_id));
+      return { rows: [] };
+    }
+    if (upper.startsWith('DELETE FROM VACATIONS WHERE USER_ID=$1')) {
+      tables.vacations = tables.vacations.filter(v => v.user_id != params[0]);
+      return { rows: [] };
+    }
+
+    return { rows: [] };
+  }
+
+  return {
+    query,
+    connect: async () => ({
+      query,
+      release: () => {},
+    }),
+  };
+}
+
 const dbUrl = process.env.DATABASE_URL || '';
 const isLocalDb = /@(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(dbUrl);
 const useSsl = process.env.DATABASE_SSL
   ? process.env.DATABASE_SSL === 'true'
   : !isLocalDb;
 
-const pool = new Pool({
-  connectionString: dbUrl,
-  ssl: useSsl ? { rejectUnauthorized: false } : false,
-  family: 4
-});
+let realPool = null;
+let mockDb = createMockDb();
+let usingMock = !dbUrl;
+
+if (dbUrl) {
+  realPool = new Pool({
+    connectionString: dbUrl,
+    ssl: useSsl ? { rejectUnauthorized: false } : false,
+    family: 4,
+    connectionTimeoutMillis: 3000,
+  });
+} else {
+  console.warn('⚠️  DATABASE_URL non impostata — database in memoria attivo (i dati si azzerano al riavvio).');
+}
+
+const pool = {
+  query: (...args) => (usingMock || !realPool ? mockDb.query(...args) : realPool.query(...args)),
+  connect: (...args) => (usingMock || !realPool ? mockDb.connect(...args) : realPool.connect(...args)),
+};
 
 async function initDB() {
-  const client = await pool.connect();
+  if (!realPool || usingMock) {
+    console.log('✅ Database in memoria inizializzato');
+    return;
+  }
+
   try {
-    await client.query(`
-      CREATE TABLE IF NOT EXISTS users (
-        id SERIAL PRIMARY KEY,
-        username TEXT UNIQUE NOT NULL,
-        email TEXT UNIQUE NOT NULL,
-        password TEXT NOT NULL,
-        created_at TIMESTAMPTZ DEFAULT NOW()
-      );
-      CREATE TABLE IF NOT EXISTS user_settings (
-        id SERIAL PRIMARY KEY,
-        user_id INTEGER UNIQUE NOT NULL REFERENCES users(id),
-        school_days TEXT NOT NULL DEFAULT '[]',
-        hours_per_day INTEGER NOT NULL DEFAULT 6,
-        setup_complete INTEGER NOT NULL DEFAULT 0,
-        locked INTEGER NOT NULL DEFAULT 0,
-        theme TEXT DEFAULT 'dark'
-      );
-      CREATE TABLE IF NOT EXISTS slots (
-        id SERIAL PRIMARY KEY,
-        user_id INTEGER NOT NULL REFERENCES users(id),
-        day TEXT NOT NULL,
-        hour INTEGER NOT NULL,
-        subject TEXT NOT NULL DEFAULT '',
-        color TEXT NOT NULL DEFAULT '#2563eb',
-        UNIQUE(user_id, day, hour)
-      );
-      CREATE TABLE IF NOT EXISTS notes (
-        id SERIAL PRIMARY KEY,
-        user_id INTEGER NOT NULL REFERENCES users(id),
-        day TEXT NOT NULL,
-        hour INTEGER NOT NULL,
-        content TEXT NOT NULL,
-        note_date TEXT,
-        created_at TIMESTAMPTZ DEFAULT NOW()
-      );
-      CREATE TABLE IF NOT EXISTS substitutions (
-        id SERIAL PRIMARY KEY,
-        user_id INTEGER NOT NULL REFERENCES users(id),
-        day TEXT NOT NULL,
-        hour INTEGER NOT NULL,
-        hour_to INTEGER,
-        substitute TEXT NOT NULL,
-        sub_date TEXT NOT NULL,
-        note TEXT DEFAULT ''
-      );
-      CREATE TABLE IF NOT EXISTS change_log (
-        id SERIAL PRIMARY KEY,
-        user_id INTEGER NOT NULL REFERENCES users(id),
-        action TEXT NOT NULL,
-        details JSONB,
-        created_at TIMESTAMPTZ DEFAULT NOW()
-      );
-      CREATE TABLE IF NOT EXISTS share_tokens (
-        id SERIAL PRIMARY KEY,
-        user_id INTEGER UNIQUE NOT NULL REFERENCES users(id),
-        token TEXT UNIQUE NOT NULL,
-        created_at TIMESTAMPTZ DEFAULT NOW()
-      );
-    `);
+    const client = await realPool.connect();
+    try {
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS users (
+          id SERIAL PRIMARY KEY,
+          username TEXT UNIQUE NOT NULL,
+          email TEXT UNIQUE NOT NULL,
+          password TEXT NOT NULL,
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        );
+        CREATE TABLE IF NOT EXISTS user_settings (
+          id SERIAL PRIMARY KEY,
+          user_id INTEGER UNIQUE NOT NULL REFERENCES users(id),
+          school_days TEXT NOT NULL DEFAULT '[]',
+          hours_per_day INTEGER NOT NULL DEFAULT 6,
+          setup_complete INTEGER NOT NULL DEFAULT 0,
+          locked INTEGER NOT NULL DEFAULT 0,
+          theme TEXT DEFAULT 'dark'
+        );
+        CREATE TABLE IF NOT EXISTS slots (
+          id SERIAL PRIMARY KEY,
+          user_id INTEGER NOT NULL REFERENCES users(id),
+          day TEXT NOT NULL,
+          hour INTEGER NOT NULL,
+          subject TEXT NOT NULL DEFAULT '',
+          color TEXT NOT NULL DEFAULT '#2563eb',
+          UNIQUE(user_id, day, hour)
+        );
+        CREATE TABLE IF NOT EXISTS notes (
+          id SERIAL PRIMARY KEY,
+          user_id INTEGER NOT NULL REFERENCES users(id),
+          day TEXT NOT NULL,
+          hour INTEGER NOT NULL,
+          content TEXT NOT NULL,
+          note_date TEXT,
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        );
+        CREATE TABLE IF NOT EXISTS substitutions (
+          id SERIAL PRIMARY KEY,
+          user_id INTEGER NOT NULL REFERENCES users(id),
+          day TEXT NOT NULL,
+          hour INTEGER NOT NULL,
+          hour_to INTEGER,
+          substitute TEXT NOT NULL,
+          sub_date TEXT NOT NULL,
+          note TEXT DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS change_log (
+          id SERIAL PRIMARY KEY,
+          user_id INTEGER NOT NULL REFERENCES users(id),
+          action TEXT NOT NULL,
+          details JSONB,
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        );
+        CREATE TABLE IF NOT EXISTS share_tokens (
+          id SERIAL PRIMARY KEY,
+          user_id INTEGER UNIQUE NOT NULL REFERENCES users(id),
+          token TEXT UNIQUE NOT NULL,
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        );
+      `);
 
-    // Migrazioni sicure — non toccano dati esistenti
-    const migrations = [
-      `ALTER TABLE substitutions ADD COLUMN IF NOT EXISTS hour_to INTEGER`,
-      `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS avatar_color TEXT DEFAULT '#2563eb'`,
-      `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS hidden_hours TEXT DEFAULT '[]'`,
-      `ALTER TABLE slots ADD COLUMN IF NOT EXISTS slot_type TEXT DEFAULT 'subject'`,
-      `UPDATE substitutions SET hour_to = hour WHERE hour_to IS NULL`,
-      `ALTER TABLE notes ADD COLUMN IF NOT EXISTS kind TEXT DEFAULT 'note'`,
-      `ALTER TABLE notes ADD COLUMN IF NOT EXISTS done BOOLEAN DEFAULT FALSE`,
-      `UPDATE notes SET kind='note' WHERE kind IS NULL`,
-      `CREATE TABLE IF NOT EXISTS vacations (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), name TEXT NOT NULL, start_date TEXT NOT NULL, end_date TEXT NOT NULL, color TEXT DEFAULT '#7c3aed', created_at TIMESTAMPTZ DEFAULT NOW())`,
-    ];
-    for (const m of migrations) {
-      try { await client.query(m); } catch (_) { /* già presente */ }
+      const migrations = [
+        `ALTER TABLE substitutions ADD COLUMN IF NOT EXISTS hour_to INTEGER`,
+        `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS avatar_color TEXT DEFAULT '#2563eb'`,
+        `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS hidden_hours TEXT DEFAULT '[]'`,
+        `ALTER TABLE slots ADD COLUMN IF NOT EXISTS slot_type TEXT DEFAULT 'subject'`,
+        `UPDATE substitutions SET hour_to = hour WHERE hour_to IS NULL`,
+        `ALTER TABLE notes ADD COLUMN IF NOT EXISTS kind TEXT DEFAULT 'note'`,
+        `ALTER TABLE notes ADD COLUMN IF NOT EXISTS done BOOLEAN DEFAULT FALSE`,
+        `UPDATE notes SET kind='note' WHERE kind IS NULL`,
+        `CREATE TABLE IF NOT EXISTS vacations (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), name TEXT NOT NULL, start_date TEXT NOT NULL, end_date TEXT NOT NULL, color TEXT DEFAULT '#7c3aed', created_at TIMESTAMPTZ DEFAULT NOW())`,
+      ];
+      for (const m of migrations) {
+        try { await client.query(m); } catch (_) { /* già presente */ }
+      }
+
+      for (const t of ['users', 'user_settings', 'slots', 'notes', 'substitutions', 'change_log', 'share_tokens', 'vacations']) {
+        try { await client.query(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`); } catch (_) { /* tabella assente */ }
+      }
+
+      console.log('✅ Database inizializzato');
+    } finally {
+      client.release();
     }
-
-    // Supabase espone lo schema public via API REST con la chiave `anon`
-    // (pubblica). Senza RLS chiunque potrebbe leggere/scrivere queste tabelle,
-    // hash delle password compresi. RLS attiva e NESSUNA policy = l'API REST non
-    // vede nulla; il backend si collega come ruolo `postgres`, che bypassa l'RLS.
-    for (const t of ['users', 'user_settings', 'slots', 'notes', 'substitutions', 'change_log', 'share_tokens', 'vacations']) {
-      try { await client.query(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`); } catch (_) { /* tabella assente */ }
-    }
-
-    console.log('✅ Database inizializzato');
-  } finally {
-    client.release();
+  } catch (err) {
+    console.warn('⚠️  Connessione PostgreSQL fallita — attivo database in memoria:', err.message);
+    usingMock = true;
   }
 }
 

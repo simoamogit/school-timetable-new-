@@ -39,11 +39,11 @@ app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, '../frontend/dist/index.html'));
 });
 
-const PORT = process.env.PORT || 3001;
+const PORT = process.env.PORT || 3000;
 
 // Il server si avvia subito; initDB() gira in background e, se fallisce,
-// logga l'errore senza terminare il processo (evita crash-loop su Render).
-app.listen(PORT, () => console.log(`✅ Server su http://localhost:${PORT}`));
+// logga l'errore senza terminare il processo.
+app.listen(PORT, '0.0.0.0', () => console.log(`✅ Server su http://0.0.0.0:${PORT}`));
 
 initDB().catch(err => {
   console.error('❌ Errore inizializzazione DB (il server resta comunque avviato):', err);
