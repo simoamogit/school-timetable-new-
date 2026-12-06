@@ -424,6 +424,16 @@ function createMockDb() {
       });
       return { rows: [{ id }] };
     }
+    if (upper.startsWith('UPDATE MATERIALS SET')) {
+      const [subject, item, day, hour, id, user_id] = params;
+      const m = tables.materials.find(x => x.id == id && x.user_id == user_id);
+      if (!m) return { rows: [] };
+      m.subject = String(subject).trim();
+      m.item = String(item).trim();
+      m.day = day || null;
+      m.hour = hour !== null && hour !== undefined && hour !== '' ? Number(hour) : null;
+      return { rows: [{ ...m }] };
+    }
     if (upper.startsWith('DELETE FROM MATERIALS WHERE ID=$1 AND USER_ID=$2')) {
       const [id, user_id] = params;
       const removed = [];

@@ -6,6 +6,10 @@ import {
   getUniqueSubjects,
   findMatchingSubject,
   filterSubjectSuggestions,
+  formatMaterialScope,
+  buildMaterialPayload,
+  applyMaterialUpdate,
+  groupMaterialsBySubject,
 } from './materials.js';
 
 const baseSettings = {
@@ -129,3 +133,49 @@ test('buildPackingListForDay skips substituted hours, hidden hours, and vacation
   });
   assert.equal(withHidden.total, 0);
 });
+
+test('material editing helpers normalize payload, format scope, update immutably, and regroup', () => {
+  assert.deepEqual(
+    buildMaterialPayload({ subject: ' Chimica ', item: ' Camice ', scope: 'all', day: 'Lunedì', hour: 2 }),
+    { subject: 'Chimica', item: 'Camice', day: null, hour: null }
+  );
+  assert.deepEqual(
+    buildMaterialPayload({ subject: 'Motoria', item: 'Scarpe', scope: 'slot', day: 'Martedì', hour: '' }),
+    { subject: 'Motoria', item: 'Scarpe', day: 'Martedì', hour: null }
+  );
+  assert.deepEqual(
+    buildMaterialPayload({ subject: 'Motoria', item: 'Scarpe', scope: 'slot', day: 'Martedì', hour: '3' }),
+    { subject: 'Motoria', item: 'Scarpe', day: 'Martedì', hour: 3 }
+  );
+
+  assert.equal(formatMaterialScope({ day: null, hour: null }), 'Ogni lezione');
+  assert.equal(formatMaterialScope({ day: 'Mercoledì', hour: null }), 'Mercoledì · tutte le ore');
+  assert.equal(formatMaterialScope({ day: 'Mercoledì', hour: 3 }), 'Mercoledì · 3ª ora');
+
+  const initial = [
+    { id: 1, subject: 'Chimica', item: 'Camice', day: null, hour: null },
+    { id: 2, subject: 'Motoria', item: 'Scarpe', day: 'Martedì', hour: 2 },
+  ];
+  const updated = applyMaterialUpdate(initial, {
+    id: 2,
+    subject: 'Chimica',
+    item: 'Occhialini',
+    day: 'Mercoledì',
+    hour: 3,
+  });
+  assert.equal(updated.length, 2);
+  assert.equal(updated[1].subject, 'Chimica');
+  assert.equal(updated[1].item, 'Occhialini');
+  assert.equal(updated[1].day, 'Mercoledì');
+  assert.equal(updated[1].hour, 3);
+
+  const grouped = groupMaterialsBySubject(updated, [
+    { subject: 'Chimica', color: '#FCE5A8' },
+    { subject: 'Motoria', color: '#C4EFC4' },
+  ]);
+  assert.equal(grouped.length, 1);
+  assert.equal(grouped[0].subject, 'Chimica');
+  assert.equal(grouped[0].color, '#FCE5A8');
+  assert.equal(grouped[0].items.length, 2);
+});
+

@@ -13,6 +13,9 @@ import {
   filterSubjectSuggestions,
   MATERIAL_SUGGESTIONS,
   normalizeSubject,
+  applyMaterialUpdate,
+  buildMaterialPayload,
+  formatMaterialScope,
 } from '../utils/materials.js';
 import { getNoteSubject, resolveTaskPlacement } from '../utils/tasks.js';
 import {
@@ -368,7 +371,7 @@ function VacationModal({ onClose, onSave, existing }) {
 // ─── CellModal ────────────────────────────────────────────────────────────────
 function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [], defaultDate = null, isLocked, notes, substitutions, materials = [], initialTab,
   initialEditNoteId = null, onClose, onSave, onDelete, onAddNote, onEditNote, onDeleteNote, onToggleTask,
-  onAddSub, onEditSub, onDeleteSub, onAddMaterial, onDeleteMaterial }) {
+  onAddSub, onEditSub, onDeleteSub, onAddMaterial, onUpdateMaterial, onDeleteMaterial }) {
   const confirmDialog = useConfirm();
 
   const [tab, setTab] = useState(initialTab || (isLocked ? 'notes' : 'edit'));
@@ -426,6 +429,12 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
 
   const [matItem, setMatItem] = useState('');
   const [matScope, setMatScope] = useState('subject'); // 'subject' | 'slot'
+  const [editingMatId, setEditingMatId] = useState(null);
+  const [editMatItem, setEditMatItem] = useState('');
+  const [editMatScope, setEditMatScope] = useState('subject');
+  const [editMatDay, setEditMatDay] = useState(cell.day);
+  const [editMatHour, setEditMatHour] = useState('');
+  const [editMatBusy, setEditMatBusy] = useState(false);
 
   const cellMaterials = useMemo(() => {
     if (!cell.subject || cell.slot_type === 'free') return [];
@@ -531,6 +540,33 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
       hour: matScope === 'slot' ? cell.hour : null,
     });
     setMatItem('');
+  };
+
+  const startEditMat = (m) => {
+    setEditingMatId(m.id);
+    setEditMatItem(m.item || '');
+    setEditMatScope(m.day ? 'slot' : 'subject');
+    setEditMatDay(m.day || cell.day);
+    setEditMatHour(m.hour !== null && m.hour !== undefined ? String(m.hour) : '');
+  };
+
+  const saveEditMat = async (m) => {
+    const subj = String(m?.subject || cell.subject || '').trim();
+    if (!subj || !editMatItem.trim() || !onUpdateMaterial || editMatBusy) return;
+    setEditMatBusy(true);
+    try {
+      const payload = buildMaterialPayload({
+        subject: subj,
+        item: editMatItem,
+        scope: editMatScope === 'slot' ? 'slot' : 'all',
+        day: editMatDay,
+        hour: editMatHour,
+      });
+      await onUpdateMaterial(m.id, payload);
+      setEditingMatId(null);
+    } finally {
+      setEditMatBusy(false);
+    }
   };
 
   const saveSlot = () => { onSave({ day: cell.day, hour: cell.hour, subject, color, slot_type: slotType }); onClose(); };
@@ -1052,23 +1088,113 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                   ) : (
                     cellMaterials.map(m => (
                       <div key={m.id} className="note-card">
-                        <div className="note-card-header" style={{ width: '100%', alignItems: 'center' }}>
-                          <div style={{ flex: 1 }}>
-                            <p style={{ fontWeight: 600 }}>{m.item}</p>
-                            <span className="meta">
-                              {m.day ? `Solo ${m.day}${m.hour ? ` · ${m.hour}ª ora` : ''}` : `Ogni lezione di ${m.subject}`}
-                            </span>
+                        {editingMatId === m.id ? (
+                          <div style={{ width: '100%' }}>
+                            <div className="form-group">
+                              <label className="label" htmlFor={`cm-edit-mat-${m.id}`}>Nome materiale</label>
+                              <input
+                                id={`cm-edit-mat-${m.id}`}
+                                value={editMatItem}
+                                onChange={e => setEditMatItem(e.target.value)}
+                                onKeyDown={e => e.key === 'Enter' && saveEditMat(m)}
+                              />
+                            </div>
+                            <div style={{ display: 'flex', gap: 6, marginBottom: 'var(--space-150)' }}>
+                              <button
+                                type="button"
+                                className={editMatScope === 'subject' ? 'btn-tonal' : 'btn-ghost'}
+                                style={{ flex: 1, padding: '7px 10px', fontSize: 12 }}
+                                onClick={() => setEditMatScope('subject')}
+                              >
+                                Ogni {cell.subject}
+                              </button>
+                              <button
+                                type="button"
+                                className={editMatScope === 'slot' ? 'btn-tonal' : 'btn-ghost'}
+                                style={{ flex: 1, padding: '7px 10px', fontSize: 12 }}
+                                onClick={() => setEditMatScope('slot')}
+                              >
+                                Giorno / ora
+                              </button>
+                            </div>
+                            {editMatScope === 'slot' && (
+                              <div className="form-row">
+                                <div className="form-group">
+                                  <label className="label" htmlFor={`cm-edit-mat-day-${m.id}`}>Giorno</label>
+                                  <select
+                                    id={`cm-edit-mat-day-${m.id}`}
+                                    value={editMatDay}
+                                    onChange={e => setEditMatDay(e.target.value)}
+                                  >
+                                    {(schoolDays.includes(editMatDay) ? schoolDays : [editMatDay, ...schoolDays].filter(Boolean)).map(d => (
+                                      <option key={d} value={d}>{d}</option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div className="form-group">
+                                  <label className="label" htmlFor={`cm-edit-mat-hour-${m.id}`}>Ora</label>
+                                  <select
+                                    id={`cm-edit-mat-hour-${m.id}`}
+                                    value={editMatHour}
+                                    onChange={e => setEditMatHour(e.target.value)}
+                                  >
+                                    <option value="">Tutte le ore</option>
+                                    {hours.map(h => <option key={h} value={String(h)}>{h}ª ora</option>)}
+                                  </select>
+                                </div>
+                              </div>
+                            )}
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              <button
+                                type="button"
+                                className="btn-ghost"
+                                onClick={() => setEditingMatId(null)}
+                                style={{ flex: 1, padding: '7px' }}
+                              >
+                                Annulla
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-primary"
+                                onClick={() => saveEditMat(m)}
+                                disabled={!editMatItem.trim() || editMatBusy}
+                                style={{ flex: 2, padding: '7px' }}
+                              >
+                                {editMatBusy ? 'Salvataggio...' : 'Salva'}
+                              </button>
+                            </div>
                           </div>
-                          <button
-                            type="button"
-                            className="btn-icon"
-                            onClick={() => onDeleteMaterial(m.id)}
-                            aria-label={`Elimina ${m.item}`}
-                            style={{ color: 'var(--danger)', minWidth: 32, minHeight: 32 }}
-                          >
-                            <Icon name="delete" size={16} />
-                          </button>
-                        </div>
+                        ) : (
+                          <div className="note-card-header" style={{ width: '100%', alignItems: 'center' }}>
+                            <div style={{ flex: 1 }}>
+                              <p style={{ fontWeight: 600 }}>{m.item}</p>
+                              <span className="meta">
+                                {formatMaterialScope(m, { prefixAll: `Ogni lezione di ${m.subject}`, prefixSlot: 'Solo ' })}
+                              </span>
+                            </div>
+                            <div className="note-card-actions">
+                              <button
+                                type="button"
+                                className="btn-edit"
+                                onClick={() => startEditMat(m)}
+                                title={`Modifica ${m.item}`}
+                                aria-label={`Modifica ${m.item}`}
+                              >
+                                <Icon name="edit" size={16} />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-icon"
+                                onClick={() => onDeleteMaterial(m.id)}
+                                title={`Elimina ${m.item}`}
+                                aria-label={`Elimina ${m.item}`}
+                                style={{ color: 'var(--danger)', minWidth: 32, minHeight: 32 }}
+                              >
+                                <Icon name="delete" size={16} />
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     ))
                   )}
@@ -1253,6 +1379,7 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
       case 'note_deleted': return `Nota eliminata · ${details.day} ora ${details.hour}`;
       case 'sub_added': return `Supplenza: ${details.substitute} · ${details.day} (${new Date(details.sub_date).toLocaleDateString('it-IT')})`;
       case 'material_added': return `Zaino: "${details.item}" aggiunto per ${details.subject}`;
+      case 'material_updated': return `Zaino: "${details.item}" aggiornato per ${details.subject}`;
       case 'material_deleted': return `Zaino: "${details.item}" rimosso da ${details.subject}`;
       case 'bell_schedule_updated': return 'Orari campanella aggiornati';
       case 'timetable_reset': return 'Orario riconfigurato: tutte le materie sono state cancellate';
@@ -2051,6 +2178,18 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
     showSnackbar(`"${data.item}" aggiunto allo zaino`);
   };
 
+  const handleUpdateMaterial = async (id, data) => {
+    try {
+      const res = await api.put(`/timetable/materials/${id}`, data);
+      const updated = res.data?.material || { ...data, id };
+      setMaterials(prev => applyMaterialUpdate(prev, updated));
+      showSnackbar(`"${updated.item}" aggiornato`);
+    } catch (e) {
+      showSnackbar(e.response?.data?.error || 'Errore nella modifica');
+      throw e;
+    }
+  };
+
   const handleDeleteMaterial = async (id) => {
     await api.delete(`/timetable/materials/${id}`);
     setMaterials(prev => prev.filter(m => m.id !== id));
@@ -2285,6 +2424,7 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
           packedItems={packedItems}
           extraHours={extraHours}
           onAddMaterial={handleAddMaterial}
+          onUpdateMaterial={handleUpdateMaterial}
           onDeleteMaterial={handleDeleteMaterial}
           onTogglePack={handleTogglePack}
         />
@@ -2690,6 +2830,7 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
           onEditSub={handleEditSub}
           onDeleteSub={handleDeleteSub}
           onAddMaterial={handleAddMaterial}
+          onUpdateMaterial={handleUpdateMaterial}
           onDeleteMaterial={handleDeleteMaterial}
         />
       )}

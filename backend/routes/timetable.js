@@ -675,6 +675,28 @@ router.post('/materials', async (req, res) => {
   } catch (e) { res.status(500).json({ error: 'Errore server' }); }
 });
 
+router.put('/materials/:id', async (req, res) => {
+  const subject = String(req.body.subject || '').trim();
+  const item = String(req.body.item || '').trim();
+  const day = req.body.day ? String(req.body.day).trim() : null;
+  const rawHour = req.body.hour;
+  const parsedHour = rawHour !== null && rawHour !== undefined && rawHour !== ''
+    ? Number(rawHour) : null;
+  if (!subject || !item) return res.status(400).json({ error: 'Materia e materiale obbligatori' });
+  if (parsedHour !== null && (!Number.isInteger(parsedHour) || parsedHour < 1 || parsedHour > 12)) {
+    return res.status(400).json({ error: 'Ora non valida' });
+  }
+  try {
+    const r = await pool.query(
+      'UPDATE materials SET subject=$1, item=$2, day=$3, hour=$4 WHERE id=$5 AND user_id=$6 RETURNING *',
+      [subject, item, day, parsedHour, req.params.id, req.user.id]
+    );
+    if (!r.rows[0]) return res.status(404).json({ error: 'Materiale non trovato' });
+    await logChange(req.user.id, 'material_updated', { subject, item, day, hour: parsedHour });
+    res.json({ ok: true, material: r.rows[0] });
+  } catch (e) { res.status(500).json({ error: 'Errore server' }); }
+});
+
 router.delete('/materials/:id', async (req, res) => {
   try {
     const r = await pool.query(

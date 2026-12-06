@@ -163,3 +163,48 @@ export function buildPackingListForDay({
     allPacked: total > 0 && packedCount === total,
   };
 }
+
+export function formatMaterialScope(material, { prefixAll = 'Ogni lezione', prefixSlot = '' } = {}) {
+  if (!material?.day) return prefixAll;
+  const base = `${material.day}${material.hour ? ` · ${material.hour}ª ora` : ' · tutte le ore'}`;
+  return prefixSlot ? `${prefixSlot}${base}` : base;
+}
+
+export function buildMaterialPayload({ subject, item, scope = 'all', day = null, hour = null }) {
+  const cleanSubject = String(subject || '').trim();
+  const cleanItem = String(item || '').trim();
+  const isSlot = scope === 'slot' && Boolean(String(day || '').trim());
+  const parsedHour = isSlot && hour !== null && hour !== undefined && hour !== ''
+    ? Number(hour)
+    : null;
+  return {
+    subject: cleanSubject,
+    item: cleanItem,
+    day: isSlot ? String(day).trim() : null,
+    hour: Number.isFinite(parsedHour) && parsedHour > 0 ? parsedHour : null,
+  };
+}
+
+export function applyMaterialUpdate(materials = [], updated) {
+  if (!updated || updated.id == null) return materials;
+  return materials.map(m => (Number(m.id) === Number(updated.id) ? { ...m, ...updated } : m));
+}
+
+export function groupMaterialsBySubject(materials = [], subjects = []) {
+  const colorByKey = new Map(subjects.map(s => [normalizeSubject(s.subject), s.color]));
+  const groups = new Map();
+  for (const m of materials) {
+    const key = normalizeSubject(m.subject);
+    if (!key) continue;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        subject: m.subject,
+        color: colorByKey.get(key) || '#435CC8',
+        items: [],
+      });
+    }
+    groups.get(key).items.push(m);
+  }
+  return [...groups.values()].sort((a, b) => a.subject.localeCompare(b.subject, 'it'));
+}
+

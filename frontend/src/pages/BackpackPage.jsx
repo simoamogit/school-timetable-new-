@@ -7,6 +7,9 @@ import {
   buildPackingListForDay,
   getUniqueSubjects,
   normalizeSubject,
+  formatMaterialScope,
+  buildMaterialPayload,
+  groupMaterialsBySubject,
 } from '../utils/materials.js';
 
 export default function BackpackPage({
@@ -19,6 +22,7 @@ export default function BackpackPage({
   packedItems = [],
   extraHours = 0,
   onAddMaterial,
+  onUpdateMaterial,
   onDeleteMaterial,
   onTogglePack,
 }) {
@@ -42,6 +46,15 @@ export default function BackpackPage({
   const [scopeDay, setScopeDay] = useState(() => schoolDays[0] || 'Lunedì');
   const [scopeHour, setScopeHour] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const [editingId, setEditingId] = useState(null);
+  const [editSubject, setEditSubject] = useState('__custom__');
+  const [editCustomSubject, setEditCustomSubject] = useState('');
+  const [editItemText, setEditItemText] = useState('');
+  const [editScope, setEditScope] = useState('all');
+  const [editScopeDay, setEditScopeDay] = useState(() => schoolDays[0] || 'Lunedì');
+  const [editScopeHour, setEditScopeHour] = useState('');
+  const [editBusy, setEditBusy] = useState(false);
 
   // Sync default subject when slots load or change
   useEffect(() => {
@@ -93,23 +106,53 @@ export default function BackpackPage({
     );
   };
 
-  // Group materials by normalized subject name for clear management
-  const groupedMaterials = useMemo(() => {
-    const colorByKey = new Map(subjects.map(s => [normalizeSubject(s.subject), s.color]));
-    const groups = new Map();
-    for (const m of materials) {
-      const key = normalizeSubject(m.subject);
-      if (!groups.has(key)) {
-        groups.set(key, {
-          subject: m.subject,
-          color: colorByKey.get(key) || '#435CC8',
-          items: [],
-        });
-      }
-      groups.get(key).items.push(m);
+  const startEditMaterial = (m) => {
+    const matchedSubject = subjects.find(s => normalizeSubject(s.subject) === normalizeSubject(m.subject));
+    setEditingId(m.id);
+    if (matchedSubject) {
+      setEditSubject(matchedSubject.subject);
+      setEditCustomSubject('');
+    } else {
+      setEditSubject('__custom__');
+      setEditCustomSubject(m.subject || '');
     }
-    return [...groups.values()].sort((a, b) => a.subject.localeCompare(b.subject, 'it'));
-  }, [materials, subjects]);
+    setEditItemText(m.item || '');
+    setEditScope(m.day ? 'slot' : 'all');
+    setEditScopeDay(m.day || schoolDays[0] || 'Lunedì');
+    setEditScopeHour(m.hour !== null && m.hour !== undefined ? String(m.hour) : '');
+  };
+
+  const cancelEditMaterial = () => {
+    setEditingId(null);
+  };
+
+  const activeEditSubject = editSubject === '__custom__' ? editCustomSubject.trim() : editSubject;
+  const canSaveEdit = activeEditSubject.length > 0 && editItemText.trim().length > 0 && !editBusy;
+
+  const saveEditMaterial = async (e) => {
+    e?.preventDefault();
+    if (!editingId || !canSaveEdit || !onUpdateMaterial) return;
+    setEditBusy(true);
+    try {
+      const payload = buildMaterialPayload({
+        subject: activeEditSubject,
+        item: editItemText,
+        scope: editScope,
+        day: editScopeDay,
+        hour: editScopeHour,
+      });
+      await onUpdateMaterial(editingId, payload);
+      setEditingId(null);
+    } finally {
+      setEditBusy(false);
+    }
+  };
+
+  // Group materials by normalized subject name for clear management
+  const groupedMaterials = useMemo(
+    () => groupMaterialsBySubject(materials, subjects),
+    [materials, subjects]
+  );
 
   const segStyle = (active) => ({
     padding: '6px 14px', fontSize: 12, fontWeight: 500, border: 'none',
@@ -339,30 +382,175 @@ export default function BackpackPage({
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {group.items.map(m => (
-                  <div key={m.id} style={{
-                    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
-                    background: 'var(--surface-container-low)', borderRadius: 'var(--radius-md)',
-                    padding: '8px 12px',
-                  }}>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 14, fontWeight: 500, color: 'var(--text)' }}>{m.item}</div>
-                      <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--text3)', marginTop: 2 }}>
-                        {m.day
-                          ? `${m.day}${m.hour ? ` · ${m.hour}ª ora` : ' · tutte le ore'}`
-                          : 'Ogni lezione'}
+                  editingId === m.id ? (
+                    <form
+                      key={m.id}
+                      onSubmit={saveEditMaterial}
+                      data-testid={`edit-material-form-${m.id}`}
+                      style={{
+                        background: 'var(--surface-container-low)',
+                        borderRadius: 'var(--radius-md)',
+                        border: '1.5px solid var(--primary)',
+                        padding: '12px',
+                      }}
+                    >
+                      <div className="form-row">
+                        <div className="form-group">
+                          <label className="label" htmlFor={`bp-edit-subject-${m.id}`}>Materia</label>
+                          <select
+                            id={`bp-edit-subject-${m.id}`}
+                            value={editSubject}
+                            onChange={e => setEditSubject(e.target.value)}
+                          >
+                            {subjects.map(s => (
+                              <option key={s.subject} value={s.subject}>{s.subject}</option>
+                            ))}
+                            <option value="__custom__">Altra materia...</option>
+                          </select>
+                        </div>
+
+                        {editSubject === '__custom__' && (
+                          <div className="form-group">
+                            <label className="label" htmlFor={`bp-edit-custom-subject-${m.id}`}>Nome materia</label>
+                            <input
+                              id={`bp-edit-custom-subject-${m.id}`}
+                              placeholder="es. Laboratorio di chimica"
+                              value={editCustomSubject}
+                              onChange={e => setEditCustomSubject(e.target.value)}
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="form-group">
+                        <label className="label" htmlFor={`bp-edit-item-${m.id}`}>Cosa devi portare</label>
+                        <input
+                          id={`bp-edit-item-${m.id}`}
+                          placeholder="es. Camice, Scarpe di cambio..."
+                          value={editItemText}
+                          onChange={e => setEditItemText(e.target.value)}
+                        />
+                      </div>
+
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+                        {MATERIAL_SUGGESTIONS.slice(0, 6).map(sug => (
+                          <button
+                            key={sug}
+                            type="button"
+                            className={`chip${editItemText.trim().toLowerCase() === sug.toLowerCase() ? ' selected' : ''}`}
+                            style={{ padding: '4px 10px', fontSize: 11 }}
+                            onClick={() => setEditItemText(sug)}
+                          >
+                            + {sug}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="form-group">
+                        <span className="label">Quando ricordarlo</span>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className={editScope === 'all' ? 'btn-tonal' : 'btn-ghost'}
+                            style={{ flex: 1, padding: '7px 10px', fontSize: 12, whiteSpace: 'nowrap' }}
+                            onClick={() => setEditScope('all')}
+                          >
+                            Ogni lezione
+                          </button>
+                          <button
+                            type="button"
+                            className={editScope === 'slot' ? 'btn-tonal' : 'btn-ghost'}
+                            style={{ flex: 1, padding: '7px 10px', fontSize: 12, whiteSpace: 'nowrap' }}
+                            onClick={() => setEditScope('slot')}
+                          >
+                            Giorno / ora
+                          </button>
+                        </div>
+                      </div>
+
+                      {editScope === 'slot' && (
+                        <div className="form-row">
+                          <div className="form-group">
+                            <label className="label" htmlFor={`bp-edit-day-${m.id}`}>Giorno</label>
+                            <select
+                              id={`bp-edit-day-${m.id}`}
+                              value={editScopeDay}
+                              onChange={e => setEditScopeDay(e.target.value)}
+                            >
+                              {(schoolDays.includes(editScopeDay) ? schoolDays : [editScopeDay, ...schoolDays].filter(Boolean)).map(d => (
+                                <option key={d} value={d}>{d}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="form-group">
+                            <label className="label" htmlFor={`bp-edit-hour-${m.id}`}>Ora (opzionale)</label>
+                            <select
+                              id={`bp-edit-hour-${m.id}`}
+                              value={editScopeHour}
+                              onChange={e => setEditScopeHour(e.target.value)}
+                            >
+                              <option value="">Tutte le ore</option>
+                              {hours.map(h => <option key={h} value={String(h)}>{h}ª ora</option>)}
+                            </select>
+                          </div>
+                        </div>
+                      )}
+
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          onClick={cancelEditMaterial}
+                          style={{ flex: 1, padding: '8px 10px' }}
+                        >
+                          Annulla
+                        </button>
+                        <button
+                          type="submit"
+                          className="btn-primary"
+                          disabled={!canSaveEdit}
+                          style={{ flex: 2, padding: '8px 10px' }}
+                        >
+                          {editBusy ? 'Salvataggio...' : 'Salva'}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <div key={m.id} style={{
+                      display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+                      background: 'var(--surface-container-low)', borderRadius: 'var(--radius-md)',
+                      padding: '8px 12px',
+                    }}>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 14, fontWeight: 500, color: 'var(--text)' }}>{m.item}</div>
+                        <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--text3)', marginTop: 2 }}>
+                          {formatMaterialScope(m)}
+                        </div>
+                      </div>
+                      <div className="note-card-actions">
+                        <button
+                          type="button"
+                          className="btn-edit"
+                          onClick={() => startEditMaterial(m)}
+                          title={`Modifica ${m.item}`}
+                          aria-label={`Modifica ${m.item}`}
+                          style={{ minWidth: 32, minHeight: 32 }}
+                        >
+                          <span className="icon" aria-hidden="true" style={{ fontSize: 17 }}>edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-icon"
+                          onClick={() => onDeleteMaterial(m.id)}
+                          title={`Elimina ${m.item}`}
+                          aria-label={`Elimina ${m.item}`}
+                          style={{ color: 'var(--danger)', minWidth: 34, minHeight: 34 }}
+                        >
+                          <span className="icon" aria-hidden="true" style={{ fontSize: 18 }}>delete</span>
+                        </button>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      className="btn-icon"
-                      onClick={() => onDeleteMaterial(m.id)}
-                      title={`Elimina ${m.item}`}
-                      aria-label={`Elimina ${m.item}`}
-                      style={{ color: 'var(--danger)', minWidth: 34, minHeight: 34 }}
-                    >
-                      <span className="icon" style={{ fontSize: 18 }}>delete</span>
-                    </button>
-                  </div>
+                  )
                 ))}
               </div>
             </div>
