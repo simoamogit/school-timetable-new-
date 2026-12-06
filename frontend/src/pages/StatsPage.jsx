@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { getContrastText } from '../constants/colors.js';
 import { addDays, dayName, fromIso, mondayOf, toIso, todayIso, TASK_KINDS, isTask } from '../utils/dates.js';
+import { getNoteSubject } from '../utils/tasks.js';
 
 const WEEK_ORDER = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
 
@@ -59,7 +60,7 @@ function SectionTitle({ children }) {
     fontWeight: 600, margin: '28px 0 12px' }}>{children}</div>;
 }
 
-export default function StatsPage({ settings, slots, notes, substitutions, vacations = [], hiddenHours = [], onToggleTask }) {
+export default function StatsPage({ settings, slots, notes, substitutions, vacations = [], hiddenHours = [], onToggleTask, onEditNote }) {
   const [period, setPeriod] = useState('week');
   const [offset, setOffset] = useState(0);
   const [taskFilter, setTaskFilter] = useState('todo');
@@ -74,7 +75,7 @@ export default function StatsPage({ settings, slots, notes, substitutions, vacat
 
   const tasks = notes.filter(isTask);
   const today = todayIso();
-  const subjectOf = n => slots.find(s => s.day === n.day && s.hour === n.hour)?.subject || '';
+  const subjectOf = n => getNoteSubject(n, slots);
   const byDate = (a, b) => (a.note_date || '9999') .localeCompare(b.note_date || '9999');
   const todo = tasks.filter(n => !n.done).sort(byDate);
   const done = tasks.filter(n => n.done).sort((a, b) => byDate(b, a));
@@ -178,6 +179,18 @@ export default function StatsPage({ settings, slots, notes, substitutions, vacat
                     {late ? ' · IN RITARDO' : ''}
                   </div>
                 </div>
+                {onEditNote && (
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    onClick={() => onEditNote(n)}
+                    title="Modifica o sposta data"
+                    aria-label={`Modifica ${n.content}`}
+                    style={{ color: 'inherit', minWidth: 32, minHeight: 32 }}
+                  >
+                    <span className="icon" style={{ fontSize: 17 }}>edit</span>
+                  </button>
+                )}
               </div>
             );
           })}

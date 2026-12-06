@@ -5,8 +5,9 @@ import StatsPage from './StatsPage.jsx';
 import BackpackPage from './BackpackPage.jsx';
 import QuickAddModal from '../components/QuickAddModal.jsx';
 import DetailsModal from '../components/DetailsModal.jsx';
-import { todayIso, autoDayView, isSmallScreen, TASK_KINDS, isTask } from '../utils/dates.js';
-import { getMaterialsForSlot, MATERIAL_SUGGESTIONS } from '../utils/materials.js';
+import { todayIso, fromIso, autoDayView, isSmallScreen, TASK_KINDS, isTask } from '../utils/dates.js';
+import { getMaterialsForSlot, MATERIAL_SUGGESTIONS, normalizeSubject } from '../utils/materials.js';
+import { getNoteSubject, resolveTaskPlacement } from '../utils/tasks.js';
 import DatePicker from '../components/DatePicker.jsx';
 import LoadingIndicator from '../components/LoadingIndicator.jsx';
 import TextField from '../components/TextField.jsx';
@@ -203,11 +204,17 @@ function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [
               overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
               fontWeight: current.kind === 'sub' || taskKind ? 700 : 500,
             }}>
-              {current.kind === 'sub' ? current.data.substitute : `${taskKind ? TASK_KINDS[taskKind].label + ': ' : ''}${current.data.content}`}
+              {(() => {
+                if (current.kind === 'sub') return current.data.substitute;
+                const prefix = taskKind ? `${TASK_KINDS[taskKind].label}: ` : '';
+                const nSubj = current.data.subject;
+                const showSubj = nSubj && normalizeSubject(nSubj) !== normalizeSubject(slot?.subject);
+                return `${prefix}${showSubj ? `${nSubj} · ` : ''}${current.data.content}`;
+              })()}
             </span>
             {current.date && (
               <span style={{ fontSize: 7, opacity: 0.75, fontFamily: 'var(--mono)', flexShrink: 0 }}>
-                {new Date(current.date).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' })}
+                {fromIso(current.date).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' })}
               </span>
             )}
           </span>
@@ -336,8 +343,8 @@ function VacationModal({ onClose, onSave, existing }) {
 }
 
 // ─── CellModal ────────────────────────────────────────────────────────────────
-function CellModal({ cell, hours, isLocked, notes, substitutions, materials = [], initialTab,
-  onClose, onSave, onDelete, onAddNote, onEditNote, onDeleteNote, onToggleTask,
+function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [], isLocked, notes, substitutions, materials = [], initialTab,
+  initialEditNoteId = null, onClose, onSave, onDelete, onAddNote, onEditNote, onDeleteNote, onToggleTask,
   onAddSub, onEditSub, onDeleteSub, onAddMaterial, onDeleteMaterial }) {
   const confirmDialog = useConfirm();
 
@@ -346,13 +353,24 @@ function CellModal({ cell, hours, isLocked, notes, substitutions, materials = []
   const [color, setColor] = useState(cell.color || SUBJECT_COLORS[0]);
   const [slotType, setSlotType] = useState(cell.slot_type || 'subject');
 
+  const initialEditTarget = useMemo(() => (
+    initialEditNoteId ? notes.find(n => n.id === initialEditNoteId) || null : null
+  ), [initialEditNoteId, notes]);
+
   const [noteContent, setNoteContent] = useState('');
   const [noteDate, setNoteDate] = useState('');
   const [noteKind, setNoteKind] = useState('note');
-  const [editNoteKind, setEditNoteKind] = useState('note');
-  const [editingNoteId, setEditingNoteId] = useState(null);
-  const [editNoteContent, setEditNoteContent] = useState('');
-  const [editNoteDate, setEditNoteDate] = useState('');
+  const [noteTargetHour, setNoteTargetHour] = useState(cell.hour);
+
+  const [editingNoteId, setEditingNoteId] = useState(() => initialEditTarget?.id || null);
+  const [editNoteKind, setEditNoteKind] = useState(() => initialEditTarget?.kind || 'note');
+  const [editNoteContent, setEditNoteContent] = useState(() => initialEditTarget?.content || '');
+  const [editNoteDate, setEditNoteDate] = useState(() => initialEditTarget?.note_date || '');
+  const [editNoteDay, setEditNoteDay] = useState(() => initialEditTarget?.day || cell.day);
+  const [editNoteHour, setEditNoteHour] = useState(() => initialEditTarget?.hour || cell.hour);
+  const [editNoteSubject, setEditNoteSubject] = useState(() => (
+    initialEditTarget ? getNoteSubject(initialEditTarget, slots) : (cell.subject || '')
+  ));
 
   const [subText, setSubText] = useState('');
   const [subHourFrom, setSubHourFrom] = useState(cell.hour);
@@ -383,6 +401,82 @@ function CellModal({ cell, hours, isLocked, notes, substitutions, materials = []
     .filter(s => s.day === cell.day && s.hour === cell.hour)
     .sort((a, b) => new Date(a.sub_date) - new Date(b.sub_date));
 
+  const addPlacement = useMemo(() => {
+    if (!noteDate) {
+      return { day: cell.day, hour: cell.hour, matchingHours: [cell.hour], subjectFoundOnDay: true, isSchoolDay: true };
+    }
+    return resolveTaskPlacement({
+      dateIso: noteDate,
+      subject: cell.subject || '',
+      currentDay: cell.day,
+      currentHour: cell.hour,
+      schoolDays,
+      slots,
+      hiddenHours,
+      availableHours: hours,
+    });
+  }, [noteDate, cell.subject, cell.day, cell.hour, schoolDays, slots, hiddenHours, hours]);
+
+  const handleNoteDateChange = (iso) => {
+    setNoteDate(iso);
+    if (!iso) {
+      setNoteTargetHour(cell.hour);
+      return;
+    }
+    const next = resolveTaskPlacement({
+      dateIso: iso,
+      subject: cell.subject || '',
+      currentDay: cell.day,
+      currentHour: cell.hour,
+      schoolDays,
+      slots,
+      hiddenHours,
+      availableHours: hours,
+    });
+    setNoteTargetHour(next.hour);
+  };
+
+  const resolvedAddDay = noteDate ? addPlacement.day : cell.day;
+  const resolvedAddHour = noteDate
+    ? (addPlacement.subjectFoundOnDay && addPlacement.matchingHours.includes(noteTargetHour)
+      ? noteTargetHour
+      : (addPlacement.subjectFoundOnDay ? addPlacement.hour : noteTargetHour))
+    : cell.hour;
+  const addDateOk = !noteDate || addPlacement.isSchoolDay;
+
+  const editPlacement = useMemo(() => {
+    if (!editingNoteId) return null;
+    return resolveTaskPlacement({
+      dateIso: editNoteDate,
+      subject: editNoteSubject,
+      currentDay: editNoteDay,
+      currentHour: editNoteHour,
+      schoolDays,
+      slots,
+      hiddenHours,
+      availableHours: hours,
+    });
+  }, [editingNoteId, editNoteDate, editNoteSubject, editNoteDay, editNoteHour, schoolDays, slots, hiddenHours, hours]);
+
+  const handleEditDateChange = (iso) => {
+    setEditNoteDate(iso);
+    if (!iso) return;
+    const next = resolveTaskPlacement({
+      dateIso: iso,
+      subject: editNoteSubject,
+      currentDay: editNoteDay,
+      currentHour: editNoteHour,
+      schoolDays,
+      slots,
+      hiddenHours,
+      availableHours: hours,
+    });
+    if (next.day) setEditNoteDay(next.day);
+    setEditNoteHour(next.hour);
+  };
+
+  const editDateOk = !editNoteDate || !editPlacement || editPlacement.isSchoolDay;
+
   const addMat = async () => {
     const subj = String(cell.subject || '').trim();
     if (!subj || !matItem.trim()) return;
@@ -405,9 +499,18 @@ function CellModal({ cell, hours, isLocked, notes, substitutions, materials = []
   };
 
   const addNote = async () => {
-    if (!noteContent.trim()) return;
-    await onAddNote({ day: cell.day, hour: cell.hour, content: noteContent, note_date: noteDate || null, kind: noteKind });
-    setNoteContent(''); setNoteDate('');
+    if (!noteContent.trim() || !addDateOk) return;
+    await onAddNote({
+      day: resolvedAddDay,
+      hour: resolvedAddHour,
+      content: noteContent.trim(),
+      note_date: noteDate || null,
+      kind: noteKind,
+      subject: cell.subject || null,
+    });
+    setNoteContent('');
+    setNoteDate('');
+    setNoteTargetHour(cell.hour);
   };
 
   const startEditNote = (n) => {
@@ -415,9 +518,20 @@ function CellModal({ cell, hours, isLocked, notes, substitutions, materials = []
     setEditNoteContent(n.content);
     setEditNoteDate(n.note_date || '');
     setEditNoteKind(n.kind || 'note');
+    setEditNoteDay(n.day);
+    setEditNoteHour(n.hour);
+    setEditNoteSubject(getNoteSubject(n, slots));
   };
   const saveEditNote = async () => {
-    await onEditNote(editingNoteId, { content: editNoteContent, note_date: editNoteDate || null, kind: editNoteKind });
+    if (!editNoteContent.trim() || !editDateOk) return;
+    await onEditNote(editingNoteId, {
+      content: editNoteContent.trim(),
+      note_date: editNoteDate || null,
+      kind: editNoteKind,
+      day: editNoteDay,
+      hour: editNoteHour,
+      subject: editNoteSubject || null,
+    });
     setEditingNoteId(null);
   };
 
@@ -542,9 +656,52 @@ function CellModal({ cell, hours, isLocked, notes, substitutions, materials = []
               </div>
               <div className="form-group">
                 <label className="label">{noteKind === 'note' ? 'Data (eliminata il giorno dopo)' : noteKind === 'test' ? 'Data della verifica' : 'Data di consegna'}</label>
-                <DatePicker value={noteDate} onChange={setNoteDate} placeholder="Nessuna scadenza" />
+                <DatePicker value={noteDate} onChange={handleNoteDateChange} allowClear={noteKind === 'note'} placeholder="Nessuna scadenza" />
+                {noteDate && !addDateOk && (
+                  <div style={{ fontSize: 12, color: 'var(--error)', marginTop: 6 }}>
+                    {addPlacement.day} non è un giorno di scuola: scegli un'altra data.
+                  </div>
+                )}
+                {noteDate && addDateOk && (resolvedAddDay !== cell.day || resolvedAddHour !== cell.hour) && (
+                  <div style={{
+                    marginTop: 8, padding: '8px 10px', borderRadius: 'var(--radius-sm)', fontSize: 12,
+                    background: addPlacement.subjectFoundOnDay ? 'var(--secondary-container)' : 'var(--warning-container)',
+                    color: addPlacement.subjectFoundOnDay ? 'var(--on-secondary-container)' : 'var(--on-warning-container)',
+                  }}>
+                    {addPlacement.subjectFoundOnDay ? (
+                      <>
+                        <div>
+                          Data di <strong>{resolvedAddDay}</strong> → salvata automaticamente su <strong>{resolvedAddDay} · {resolvedAddHour}ª ora</strong>
+                        </div>
+                        {addPlacement.matchingHours.length > 1 && (
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+                            {addPlacement.matchingHours.map(h => (
+                              <button key={h} type="button" className={`chip${resolvedAddHour === h ? ' selected' : ''}`}
+                                style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => setNoteTargetHour(h)}>
+                                {h}ª ora
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <div>
+                        <div style={{ marginBottom: 6 }}>
+                          Data di <strong>{resolvedAddDay}</strong>{cell.subject ? ` (${cell.subject} non è in orario quel giorno)` : ''} — scegli l'ora:
+                        </div>
+                        <select value={resolvedAddHour} onChange={e => setNoteTargetHour(Number(e.target.value))}>
+                          {hours.map(h => {
+                            const s = slots.find(x => x.day === resolvedAddDay && x.hour === h);
+                            const what = s?.slot_type === 'free' ? 'ora libera' : s?.subject || 'vuota';
+                            return <option key={h} value={h}>{h}ª ora — {what}</option>;
+                          })}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
-              <button className="btn-primary" onClick={addNote} disabled={!noteContent.trim()}
+              <button className="btn-primary" onClick={addNote} disabled={!noteContent.trim() || !addDateOk}
                 style={{ width: '100%', marginBottom: 'var(--space-200)', padding: 12 }}>
                 {noteKind === 'note' ? 'Aggiungi nota' : `Aggiungi ${TASK_KINDS[noteKind].label.toLowerCase()}`}
               </button>
@@ -561,11 +718,55 @@ function CellModal({ cell, hours, isLocked, notes, substitutions, materials = []
                         </select>
                         <textarea value={editNoteContent} onChange={e => setEditNoteContent(e.target.value)}
                           rows={2} style={{ resize: 'vertical', marginBottom: 8 }} />
-                        <DatePicker value={editNoteDate} onChange={setEditNoteDate} placeholder="Nessuna scadenza" />
+                        <DatePicker value={editNoteDate} onChange={handleEditDateChange} allowClear={editNoteKind === 'note'} placeholder="Nessuna scadenza" />
+                        {editNoteDate && !editDateOk && (
+                          <div style={{ fontSize: 12, color: 'var(--error)', marginTop: 6 }}>
+                            {editPlacement.day} non è un giorno di scuola: scegli un'altra data.
+                          </div>
+                        )}
+                        {editNoteDate && editDateOk && (editNoteDay !== n.day || editNoteHour !== n.hour) && (
+                          <div data-testid="edit-auto-move" style={{
+                            marginTop: 8, padding: '8px 10px', borderRadius: 'var(--radius-sm)', fontSize: 12,
+                            background: editPlacement?.subjectFoundOnDay ? 'var(--secondary-container)' : 'var(--warning-container)',
+                            color: editPlacement?.subjectFoundOnDay ? 'var(--on-secondary-container)' : 'var(--on-warning-container)',
+                          }}>
+                            {editPlacement?.subjectFoundOnDay ? (
+                              <>
+                                <div>
+                                  Spostata automaticamente a <strong>{editNoteDay} · {editNoteHour}ª ora</strong>
+                                  {editNoteSubject ? ` (${editNoteSubject})` : ''}
+                                </div>
+                                {editPlacement.matchingHours.length > 1 && (
+                                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+                                    {editPlacement.matchingHours.map(h => (
+                                      <button key={h} type="button" className={`chip${editNoteHour === h ? ' selected' : ''}`}
+                                        style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => setEditNoteHour(h)}>
+                                        {h}ª ora
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              <div>
+                                <div style={{ marginBottom: 6 }}>
+                                  Spostata a <strong>{editNoteDay}</strong>{editNoteSubject ? ` (${editNoteSubject} non è in orario quel giorno)` : ''} — scegli l'ora:
+                                </div>
+                                <select value={editNoteHour} onChange={e => setEditNoteHour(Number(e.target.value))}>
+                                  {hours.map(h => {
+                                    const s = slots.find(x => x.day === editNoteDay && x.hour === h);
+                                    const what = s?.slot_type === 'free' ? 'ora libera' : s?.subject || 'vuota';
+                                    return <option key={h} value={h}>{h}ª ora — {what}</option>;
+                                  })}
+                                </select>
+                              </div>
+                            )}
+                          </div>
+                        )}
                         <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
                           <button className="btn-ghost" onClick={() => setEditingNoteId(null)}
                             style={{ flex: 1, padding: '7px' }}>Annulla</button>
-                          <button className="btn-primary" onClick={saveEditNote}
+                          <button className="btn-primary" onClick={saveEditNote} disabled={!editNoteContent.trim() || !editDateOk}
                             style={{ flex: 2, padding: '7px' }}>Salva</button>
                         </div>
                       </div>
@@ -1179,6 +1380,7 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
   const [substitutions, setSubstitutions] = useState([]);
   const [selectedCell, setSelectedCell] = useState(null);
   const [modalInitialTab, setModalInitialTab] = useState(null);
+  const [modalInitialEditNoteId, setModalInitialEditNoteId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [isLocked, setIsLocked] = useState(false);
   const [hiddenHours, setHiddenHours] = useState([]);
@@ -1271,11 +1473,12 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
 
   const getSlot = (day, hour) => slots.find(s => s.day === day && s.hour === hour);
 
-  const openCell = (day, hour, tab = null) => {
+  const openCell = (day, hour, tab = null, editNoteId = null) => {
     if (timetableHidden) return;
     const slot = getSlot(day, hour) || { day, hour, subject: '', color: SUBJECT_COLORS[0], slot_type: 'subject' };
     setSelectedCell(slot);
     setModalInitialTab(tab);
+    setModalInitialEditNoteId(editNoteId);
   };
 
   const handleSave = async ({ day, hour, subject, color, slot_type }) => {
@@ -1305,12 +1508,20 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
   const handleAddNote = async (data) => {
     const res = await api.post('/timetable/notes', data);
     setNotes(prev => [...prev, { ...data, kind: data.kind || 'note', done: false, id: res.data.id, created_at: new Date().toISOString() }]);
-    showSnackbar(data.kind === 'test' ? 'Verifica aggiunta' : data.kind === 'homework' ? 'Compito aggiunto' : 'Nota aggiunta');
+    const kindLabel = data.kind === 'test' ? 'Verifica aggiunta' : data.kind === 'homework' ? 'Compito aggiunto' : 'Nota aggiunta';
+    showSnackbar(data.day && data.hour ? `${kindLabel} su ${data.day} (${data.hour}ª ora)` : kindLabel);
   };
 
   const handleEditNote = async (id, data) => {
+    const prevNote = notes.find(n => n.id === id);
     await api.put(`/timetable/notes/${id}`, data);
     setNotes(prev => prev.map(n => n.id === id ? { ...n, ...data } : n));
+    if (prevNote && data.day && data.hour && (prevNote.day !== data.day || prevNote.hour !== data.hour)) {
+      const kLabel = TASK_KINDS[data.kind || prevNote.kind || 'note']?.label || 'Nota';
+      showSnackbar(`${kLabel} spostata a ${data.day} (${data.hour}ª ora)`);
+    } else {
+      showSnackbar('Modifica salvata');
+    }
   };
 
   const handleToggleTask = async (id, done) => {
@@ -1603,6 +1814,7 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
           vacations={vacations}
           hiddenHours={hiddenHours}
           onToggleTask={handleToggleTask}
+          onEditNote={n => openCell(n.day, n.hour, 'notes', n.id)}
         />
       ) : timetableHidden ? (
         <div style={{
@@ -1784,7 +1996,8 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
           slots={slots} notes={notes} substitutions={substitutions} materials={materials}
           onClose={() => setDetails(null)}
           onToggleTask={handleToggleTask}
-          onEdit={() => { const { day, hour } = details; setDetails(null); openCell(day, hour); }}
+          onEditNote={n => { setDetails(null); openCell(n.day, n.hour, 'notes', n.id); }}
+          onEdit={() => { const { day, hour } = details; setDetails(null); openCell(day, hour, 'notes'); }}
         />
       )}
 
@@ -1793,6 +2006,7 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
           initialKind={quickAdd}
           schoolDays={days}
           hours={hours}
+          hiddenHours={hiddenHours}
           slots={slots}
           onClose={() => setQuickAdd(null)}
           onAdd={handleAddNote}
@@ -1803,12 +2017,16 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
         <CellModal
           cell={selectedCell}
           hours={hours}
+          schoolDays={days}
+          hiddenHours={hiddenHours}
+          slots={slots}
           isLocked={isLocked}
           notes={notes}
           substitutions={substitutions}
           materials={materials}
           initialTab={modalInitialTab}
-          onClose={() => { setSelectedCell(null); setModalInitialTab(null); }}
+          initialEditNoteId={modalInitialEditNoteId}
+          onClose={() => { setSelectedCell(null); setModalInitialTab(null); setModalInitialEditNoteId(null); }}
           onSave={handleSave}
           onDelete={handleDeleteSlot}
           onAddNote={handleAddNote}

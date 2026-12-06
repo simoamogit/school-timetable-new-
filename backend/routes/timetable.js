@@ -70,7 +70,7 @@ router.get('/view/:token', rateLimit({ max: 60 }), async (req, res) => {
     const [sR, slR, nR, subR, vacR, matR] = await Promise.all([
       pool.query('SELECT * FROM user_settings WHERE user_id=$1', [owner.id]),
       pool.query('SELECT day, hour, subject, color, slot_type FROM slots WHERE user_id=$1', [owner.id]),
-      pool.query('SELECT id, day, hour, content, note_date, kind, done FROM notes WHERE user_id=$1 ORDER BY created_at DESC', [owner.id]),
+      pool.query('SELECT id, day, hour, content, note_date, kind, done, subject FROM notes WHERE user_id=$1 ORDER BY created_at DESC', [owner.id]),
       pool.query('SELECT id, day, hour, hour_to, substitute, sub_date, note FROM substitutions WHERE user_id=$1 ORDER BY sub_date DESC', [owner.id]),
       pool.query('SELECT name, start_date, end_date, color FROM vacations WHERE user_id=$1 ORDER BY start_date', [owner.id]),
       pool.query('SELECT id, subject, item, day, hour FROM materials WHERE user_id=$1 ORDER BY subject, id', [owner.id]),
@@ -313,11 +313,12 @@ router.get('/notes', async (req, res) => {
 router.post('/notes', async (req, res) => {
   const { day, hour, content, note_date } = req.body;
   const kind = normKind(req.body.kind);
+  const subject = req.body.subject ? String(req.body.subject).trim() : null;
   if (!content) return res.status(400).json({ error: 'Contenuto obbligatorio' });
   try {
     const r = await pool.query(
-      'INSERT INTO notes (user_id, day, hour, content, note_date, kind, done) VALUES ($1,$2,$3,$4,$5,$6,FALSE) RETURNING id',
-      [req.user.id, day, hour, content, note_date || null, kind]
+      'INSERT INTO notes (user_id, day, hour, content, note_date, kind, done, subject) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',
+      [req.user.id, day, hour, content, note_date || null, kind, false, subject]
     );
     await logChange(req.user.id, kind === 'note' ? 'note_added' : `${kind}_added`, { day, hour, preview: content.slice(0, 40) });
     res.json({ id: r.rows[0].id });
@@ -402,7 +403,7 @@ router.get('/export', async (req, res) => {
     const [sR, slR, nR, subR, vacR, matR] = await Promise.all([
       pool.query('SELECT * FROM user_settings WHERE user_id=$1', [req.user.id]),
       pool.query('SELECT day, hour, subject, color, slot_type FROM slots WHERE user_id=$1', [req.user.id]),
-      pool.query('SELECT day, hour, content, note_date, kind, done FROM notes WHERE user_id=$1', [req.user.id]),
+      pool.query('SELECT day, hour, content, note_date, kind, done, subject FROM notes WHERE user_id=$1', [req.user.id]),
       pool.query('SELECT day, hour, hour_to, substitute, sub_date, note FROM substitutions WHERE user_id=$1', [req.user.id]),
       pool.query('SELECT name, start_date, end_date, color FROM vacations WHERE user_id=$1 ORDER BY start_date', [req.user.id]),
       pool.query('SELECT subject, item, day, hour FROM materials WHERE user_id=$1 ORDER BY subject, id', [req.user.id])
@@ -435,8 +436,8 @@ router.post('/import', async (req, res) => {
       await client.query('INSERT INTO slots (user_id,day,hour,subject,color,slot_type) VALUES ($1,$2,$3,$4,$5,$6)',
         [req.user.id, s.day, s.hour, s.subject, s.color, s.slot_type || 'subject']);
     for (const n of notes)
-      await client.query('INSERT INTO notes (user_id,day,hour,content,note_date,kind,done) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-        [req.user.id, n.day, n.hour, n.content, n.note_date || null, normKind(n.kind), !!n.done]);
+      await client.query('INSERT INTO notes (user_id,day,hour,content,note_date,kind,done,subject) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+        [req.user.id, n.day, n.hour, n.content, n.note_date || null, normKind(n.kind), !!n.done, n.subject || null]);
     for (const s of substitutions)
       await client.query('INSERT INTO substitutions (user_id,day,hour,hour_to,substitute,sub_date,note) VALUES ($1,$2,$3,$4,$5,$6,$7)',
         [req.user.id, s.day, s.hour, s.hour_to || s.hour, s.substitute, s.sub_date, s.note || '']);
@@ -458,18 +459,29 @@ router.post('/import', async (req, res) => {
   } finally { client.release(); }
 });
 
-// Modifica nota
+// Modifica nota (può aggiornare anche giorno, ora e materia quando cambia la data)
 router.put('/notes/:id', async (req, res) => {
-  const { content, note_date } = req.body;
+  const { content, note_date, day, hour, subject } = req.body;
   if (!content) return res.status(400).json({ error: 'Contenuto obbligatorio' });
   try {
-    // kind opzionale: se assente resta quello attuale
+    // kind, day, hour, subject opzionali: se assenti restano quelli attuali
     const kind = req.body.kind === undefined ? null : normKind(req.body.kind);
-    await pool.query(
-      'UPDATE notes SET content=$1, note_date=$2, kind=COALESCE($3, kind) WHERE id=$4 AND user_id=$5',
-      [content, note_date || null, kind, req.params.id, req.user.id]
+    const nextDay = day !== undefined ? (day || null) : null;
+    const nextHour = hour !== undefined && hour !== null && hour !== '' ? Number(hour) : null;
+    const nextSubject = subject !== undefined ? (subject ? String(subject).trim() : null) : null;
+    const r = await pool.query(
+      `UPDATE notes
+       SET content=$1,
+           note_date=$2,
+           kind=COALESCE($3, kind),
+           day=COALESCE($4, day),
+           hour=COALESCE($5, hour),
+           subject=COALESCE($6, subject)
+       WHERE id=$7 AND user_id=$8
+       RETURNING *`,
+      [content, note_date || null, kind, nextDay, nextHour, nextSubject, req.params.id, req.user.id]
     );
-    res.json({ ok: true });
+    res.json({ ok: true, note: r.rows[0] || null });
   } catch (e) { res.status(500).json({ error: 'Errore server' }); }
 });
 

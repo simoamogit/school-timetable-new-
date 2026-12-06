@@ -12,7 +12,7 @@ function toIso(d) {
 }
 function fromIso(iso) { const [y,m,d] = iso.split('-').map(Number); return new Date(y, m-1, d); }
 
-function Calendar({ selected, min, onPick, onClose }) {
+function Calendar({ selected, min, allowClear, onPick, onClose }) {
   const initial = selected ? fromIso(selected) : new Date();
   const [viewYear, setViewYear] = useState(initial.getFullYear());
   const [viewMonth, setViewMonth] = useState(initial.getMonth());
@@ -82,10 +82,18 @@ function Calendar({ selected, min, onPick, onClose }) {
           })}
         </div>
 
-        <div className="datepicker-actions">
-          <button className="btn-ghost" style={{ border: 'none', color: 'var(--primary)' }} onClick={onClose}>Annulla</button>
-          <button className="btn-ghost" style={{ border: 'none', color: 'var(--primary)' }}
-            onClick={() => { if (pending) onPick(toIso(pending)); onClose(); }}>OK</button>
+        <div className="datepicker-actions" style={{ justifyContent: allowClear ? 'space-between' : 'flex-end' }}>
+          {allowClear && (
+            <button type="button" className="btn-ghost" style={{ border: 'none', color: 'var(--text3)' }}
+              onClick={() => { onPick(''); onClose(); }}>
+              Rimuovi
+            </button>
+          )}
+          <div style={{ display: 'flex', gap: 4 }}>
+            <button type="button" className="btn-ghost" style={{ border: 'none', color: 'var(--primary)' }} onClick={onClose}>Annulla</button>
+            <button type="button" className="btn-ghost" style={{ border: 'none', color: 'var(--primary)' }}
+              onClick={() => { if (pending) onPick(toIso(pending)); onClose(); }}>OK</button>
+          </div>
         </div>
       </div>
     </div>,
@@ -95,7 +103,7 @@ function Calendar({ selected, min, onPick, onClose }) {
 
 // Sostituisce <input type="date">: stesso value/onChange (stringa ISO
 // yyyy-mm-dd) così si integra senza cambiare la logica dei chiamanti.
-export default function DatePicker({ value, onChange, min, placeholder = 'Seleziona data' }) {
+export default function DatePicker({ value, onChange, min, allowClear = false, placeholder = 'Seleziona data' }) {
   const [open, setOpen] = useState(false);
   const display = value
     ? fromIso(value).toLocaleDateString('it-IT', { day: '2-digit', month: 'long', year: 'numeric' })
@@ -108,7 +116,7 @@ export default function DatePicker({ value, onChange, min, placeholder = 'Selezi
         <span className="icon" style={{ fontSize: 20, color: 'var(--text2)' }}>calendar_month</span>
       </button>
       {open && (
-        <Calendar selected={value} min={min} onPick={onChange} onClose={() => setOpen(false)} />
+        <Calendar selected={value} min={min} allowClear={allowClear} onPick={onChange} onClose={() => setOpen(false)} />
       )}
     </>
   );

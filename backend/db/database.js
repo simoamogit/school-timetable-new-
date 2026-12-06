@@ -173,7 +173,7 @@ function createMockDb() {
       return { rows };
     }
     if (upper.startsWith('INSERT INTO NOTES')) {
-      const [user_id, day, hour, content, note_date, kind, done] = params;
+      const [user_id, day, hour, content, note_date, kind, done, subject] = params;
       const id = seq.notes++;
       tables.notes.push({
         id,
@@ -184,20 +184,26 @@ function createMockDb() {
         note_date: note_date || null,
         kind: kind || 'note',
         done: done === undefined ? false : !!done,
+        subject: subject || null,
         created_at: new Date().toISOString(),
       });
       return { rows: [{ id }] };
     }
     if (upper.startsWith('UPDATE NOTES SET CONTENT=$1')) {
-      const [content, note_date, kind, id, user_id] = params;
+      const [content, note_date, kind, day, hour, subject, id, user_id] = params;
+      const updated = [];
       tables.notes.forEach(n => {
         if (n.id == id && n.user_id == user_id) {
           n.content = content;
           n.note_date = note_date || null;
           if (kind !== null && kind !== undefined) n.kind = kind;
+          if (day !== null && day !== undefined) n.day = day;
+          if (hour !== null && hour !== undefined) n.hour = Number(hour);
+          if (subject !== null && subject !== undefined) n.subject = subject;
+          updated.push({ ...n });
         }
       });
-      return { rows: [] };
+      return { rows: updated };
     }
     if (upper.startsWith('UPDATE NOTES SET DONE=$1')) {
       const [done, id, user_id] = params;
@@ -578,6 +584,7 @@ async function initDB() {
         `UPDATE substitutions SET hour_to = hour WHERE hour_to IS NULL`,
         `ALTER TABLE notes ADD COLUMN IF NOT EXISTS kind TEXT DEFAULT 'note'`,
         `ALTER TABLE notes ADD COLUMN IF NOT EXISTS done BOOLEAN DEFAULT FALSE`,
+        `ALTER TABLE notes ADD COLUMN IF NOT EXISTS subject TEXT`,
         `UPDATE notes SET kind='note' WHERE kind IS NULL`,
         `CREATE TABLE IF NOT EXISTS vacations (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), name TEXT NOT NULL, start_date TEXT NOT NULL, end_date TEXT NOT NULL, color TEXT DEFAULT '#7c3aed', created_at TIMESTAMPTZ DEFAULT NOW())`,
         `CREATE TABLE IF NOT EXISTS materials (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), subject TEXT NOT NULL, item TEXT NOT NULL, day TEXT, hour INTEGER, created_at TIMESTAMPTZ DEFAULT NOW())`,

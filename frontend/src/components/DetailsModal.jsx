@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
-import { addDays, fromIso, toIso, todayIso, TASK_KINDS, isTask } from '../utils/dates.js';
-import { getMaterialsForSlot } from '../utils/materials.js';
+import { fromIso, todayIso, TASK_KINDS, isTask } from '../utils/dates.js';
+import { getMaterialsForSlot, normalizeSubject } from '../utils/materials.js';
+import { getNoteSubject } from '../utils/tasks.js';
 
 function whenLabel(iso) {
   if (!iso) return null;
@@ -13,7 +14,7 @@ const dateText = iso => fromIso(iso).toLocaleDateString('it-IT', { weekday: 'lon
 
 // Vista ingrandita di tutto ciò che riguarda una cella (o una cella in una data precisa):
 // supplenze, verifiche, compiti e note, con testo grande e leggibile a colpo d'occhio.
-export default function DetailsModal({ day, hour, iso = null, slots, notes, substitutions, materials = [], onClose, onToggleTask, onEdit }) {
+export default function DetailsModal({ day, hour, iso = null, slots, notes, substitutions, materials = [], onClose, onToggleTask, onEdit, onEditNote }) {
   const slot = slots.find(s => s.day === day && s.hour === hour);
   const title = slot?.slot_type === 'free' ? 'Ora libera' : slot?.subject || 'Cella vuota';
 
@@ -44,6 +45,8 @@ export default function DetailsModal({ day, hour, iso = null, slots, notes, subs
   const taskRow = (n) => {
     const w = whenLabel(n.note_date);
     const late = !n.done && w && w.diff < 0;
+    const noteSubj = getNoteSubject(n, slots);
+    const diffSubj = noteSubj && normalizeSubject(noteSubj) !== normalizeSubject(slot?.subject);
     return (
       <div key={n.id} style={{
         display: 'flex', gap: 14, alignItems: 'flex-start', padding: '16px 18px', marginBottom: 10,
@@ -60,6 +63,11 @@ export default function DetailsModal({ day, hour, iso = null, slots, notes, subs
             <span className={`kind-tag ${n.kind}`} style={{ fontSize: 11, padding: '3px 8px', border: '1px solid currentColor' }}>
               {TASK_KINDS[n.kind].short}
             </span>
+            {diffSubj && (
+              <span style={{ fontFamily: 'var(--mono)', fontSize: 11, fontWeight: 700, opacity: 0.9 }}>
+                {noteSubj}
+              </span>
+            )}
             {w && !n.done && (
               <span style={{ fontFamily: 'var(--mono)', fontSize: 11, fontWeight: 700 }}>
                 {late ? `⚠ IN RITARDO · ${w.when}` : w.when}
@@ -72,6 +80,18 @@ export default function DetailsModal({ day, hour, iso = null, slots, notes, subs
             <div style={{ fontSize: 14, marginTop: 6, opacity: 0.85, textTransform: 'capitalize' }}>{dateText(n.note_date)}</div>
           )}
         </div>
+        {onEditNote && (
+          <button
+            type="button"
+            className="btn-icon"
+            onClick={() => onEditNote(n)}
+            title="Modifica o sposta data"
+            aria-label={`Modifica ${n.content}`}
+            style={{ color: 'inherit', minWidth: 34, minHeight: 34 }}
+          >
+            <span className="icon" style={{ fontSize: 18 }}>edit</span>
+          </button>
+        )}
       </div>
     );
   };
@@ -113,9 +133,23 @@ export default function DetailsModal({ day, hour, iso = null, slots, notes, subs
           {sectionLabel('NOTE')}
           {plain.map(n => (
             <div key={n.id} style={{ padding: '16px 18px', marginBottom: 10, borderRadius: 'var(--radius-lg)',
-              background: 'var(--surface-container-lowest)', color: 'var(--text)' }}>
-              <div style={{ fontSize: 20, lineHeight: 1.35, wordBreak: 'break-word' }}>{n.content}</div>
-              {n.note_date && <div style={{ fontSize: 14, marginTop: 6, color: 'var(--text3)', textTransform: 'capitalize' }}>{dateText(n.note_date)}</div>}
+              background: 'var(--surface-container-lowest)', color: 'var(--text)', display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 20, lineHeight: 1.35, wordBreak: 'break-word' }}>{n.content}</div>
+                {n.note_date && <div style={{ fontSize: 14, marginTop: 6, color: 'var(--text3)', textTransform: 'capitalize' }}>{dateText(n.note_date)}</div>}
+              </div>
+              {onEditNote && (
+                <button
+                  type="button"
+                  className="btn-icon"
+                  onClick={() => onEditNote(n)}
+                  title="Modifica nota"
+                  aria-label={`Modifica ${n.content}`}
+                  style={{ color: 'var(--text2)', minWidth: 34, minHeight: 34 }}
+                >
+                  <span className="icon" style={{ fontSize: 18 }}>edit</span>
+                </button>
+              )}
             </div>
           ))}
         </>}

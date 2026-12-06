@@ -2,7 +2,8 @@ import { useState, useEffect, useMemo } from 'react';
 import { getContrastText } from '../constants/colors.js';
 import { addDays, dayName, toIso, TASK_KINDS, isTask } from '../utils/dates.js';
 import BackpackCard from '../components/BackpackCard.jsx';
-import { buildPackingListForDay, getMaterialsForSlot } from '../utils/materials.js';
+import { buildPackingListForDay, getMaterialsForSlot, normalizeSubject } from '../utils/materials.js';
+import { getNoteSubject } from '../utils/tasks.js';
 
 function hourLabel(h) {
   const startH = 7 + h;
@@ -240,6 +241,8 @@ export default function DayView({ mode = 'tomorrow', settings, slots, notes, sub
                       {cellNotes.map(n => {
                         const task = isTask(n);
                         const kind = n.kind || 'note';
+                        const noteSubj = getNoteSubject(n, slots);
+                        const diffSubj = noteSubj && normalizeSubject(noteSubj) !== normalizeSubject(slot?.subject);
                         return (
                           <div key={n.id} onClick={e => { e.stopPropagation(); onExpand ? onExpand(name, hour, iso) : onOpenCell(name, hour); }} style={{
                             cursor: 'zoom-in', fontSize: 12, lineHeight: 1.5, borderRadius: 'var(--radius-xs)', padding: '5px 8px',
@@ -250,12 +253,14 @@ export default function DayView({ mode = 'tomorrow', settings, slots, notes, sub
                           }}>
                             {task && (
                               <button className={`task-check${n.done ? ' on' : ''}`} title={n.done ? 'Segna come da fare' : 'Segna come fatto'}
-                                onClick={() => onToggleTask?.(n.id, !n.done)}>
+                                onClick={e => { e.stopPropagation(); onToggleTask?.(n.id, !n.done); }}>
                                 {n.done && <span className="icon" style={{ fontSize: 14 }}>check</span>}
                               </button>
                             )}
                             {task && <span className={`kind-tag ${kind}`}>{TASK_KINDS[kind].short}</span>}
-                            <span style={{ flex: 1, textDecoration: task && n.done ? 'line-through' : 'none' }}>{n.content}</span>
+                            <span style={{ flex: 1, textDecoration: task && n.done ? 'line-through' : 'none' }}>
+                              {diffSubj ? `${noteSubj}: ` : ''}{n.content}
+                            </span>
                           </div>
                         );
                       })}
