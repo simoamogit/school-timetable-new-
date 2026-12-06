@@ -74,6 +74,7 @@
 
   --inverse-surface: #313034;
   --inverse-on-surface: #F4EFF4;
+  --inverse-primary: #BAC3FF;
 
   /* --- Alias "storici": tutte le pagine esistenti usano questi nomi --- */
   --primary-bg: var(--primary-container);
@@ -210,6 +211,7 @@
 
   --inverse-surface: #E5E1E9;
   --inverse-on-surface: #313034;
+  --inverse-primary: #435CC8;
 
   --text3: #948F9C;
 }

@@ -8,6 +8,14 @@ import DetailsModal from '../components/DetailsModal.jsx';
 import { todayIso, fromIso, autoDayView, isSmallScreen, TASK_KINDS, isTask } from '../utils/dates.js';
 import { getMaterialsForSlot, MATERIAL_SUGGESTIONS, normalizeSubject } from '../utils/materials.js';
 import { getNoteSubject, resolveTaskPlacement } from '../utils/tasks.js';
+import {
+  getWeekBounds,
+  getWeekOffsetForIso,
+  formatWeekRange,
+  getWeekRelativeLabel,
+  filterCellNotesForWeek,
+  filterCellSubsForWeek,
+} from '../utils/weeks.js';
 import DatePicker from '../components/DatePicker.jsx';
 import LoadingIndicator from '../components/LoadingIndicator.jsx';
 import TextField from '../components/TextField.jsx';
@@ -20,31 +28,6 @@ import { SUBJECT_COLORS, VACATION_COLORS, getContrastText } from '../constants/c
 // dettagli. Su desktop invece è comodo poter scrivere subito.
 const isTouchDevice = typeof window !== 'undefined'
   && (('ontouchstart' in window) || navigator.maxTouchPoints > 0);
-
-function getWeekDates() {
-  const today = new Date();
-  const dow = today.getDay();
-  const daysToMonday = dow === 0 ? 6 : dow - 1;
-  const monday = new Date(today);
-  monday.setDate(today.getDate() - daysToMonday);
-
-  const dateToString = (d) => {
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  };
-
-  return {
-    'Lunedì': dateToString(monday),
-    'Martedì': dateToString(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 1)),
-    'Mercoledì': dateToString(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 2)),
-    'Giovedì': dateToString(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 3)),
-    'Venerdì': dateToString(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 4)),
-    'Sabato': dateToString(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 5)),
-    'Domenica': dateToString(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6)),
-  };
-}
 
 // ─── Icona Material Symbols ─────────────────────────────────────────────────
 function Icon({ name, size = 20, filled = false, style }) {
@@ -96,7 +79,7 @@ function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [
     const subItems = cellSubs.map(s => ({ kind: 'sub', date: s.sub_date, data: s }));
     return [...noteItems, ...subItems].sort((a, b) => {
       const rank = x => (x.kind === 'task' && x.data.kind === 'test' ? 0 : x.kind === 'task' ? 1 : 2);
-      if (a.date && b.date) return new Date(a.date) - new Date(b.date) || rank(a) - rank(b);
+      if (a.date && b.date) return a.date.localeCompare(b.date) || rank(a) - rank(b);
       if (a.date) return -1;
       if (b.date) return 1;
       return rank(a) - rank(b);
@@ -343,7 +326,7 @@ function VacationModal({ onClose, onSave, existing }) {
 }
 
 // ─── CellModal ────────────────────────────────────────────────────────────────
-function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [], isLocked, notes, substitutions, materials = [], initialTab,
+function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [], defaultDate = null, isLocked, notes, substitutions, materials = [], initialTab,
   initialEditNoteId = null, onClose, onSave, onDelete, onAddNote, onEditNote, onDeleteNote, onToggleTask,
   onAddSub, onEditSub, onDeleteSub, onAddMaterial, onDeleteMaterial }) {
   const confirmDialog = useConfirm();
@@ -375,7 +358,7 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
   const [subText, setSubText] = useState('');
   const [subHourFrom, setSubHourFrom] = useState(cell.hour);
   const [subHourTo, setSubHourTo] = useState(cell.hour);
-  const [subDate, setSubDate] = useState(todayIso());
+  const [subDate, setSubDate] = useState(defaultDate || todayIso());
   const [subNote, setSubNote] = useState('');
   const [editingSubId, setEditingSubId] = useState(null);
   const [editSub, setEditSub] = useState({});
@@ -1389,7 +1372,9 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
   const [vacations, setVacations] = useState([]);
   const [materials, setMaterials] = useState([]);
   const [packedItems, setPackedItems] = useState([]);
-  const weekDates = useMemo(() => getWeekDates(), []);
+  const [weekOffset, setWeekOffset] = useState(0);
+  const weekBounds = useMemo(() => getWeekBounds(weekOffset), [weekOffset]);
+  const weekDates = weekBounds.datesByDay;
   const getVacationForDay = useCallback((dayName) => {
     const date = weekDates[dayName];
     if (!date) return null;
@@ -1505,22 +1490,34 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
     } catch { showSnackbar('Errore nello spostamento'); }
   };
 
+  const snackbarWeekOpts = (iso) => {
+    if (!iso) return undefined;
+    const targetOffset = getWeekOffsetForIso(iso);
+    if (targetOffset === null) return undefined;
+    if (view === 'week' && targetOffset === weekOffset) return undefined;
+    return {
+      actionLabel: 'Vai alla settimana',
+      onAction: () => { chooseView('week'); setWeekOffset(targetOffset); },
+    };
+  };
+
   const handleAddNote = async (data) => {
     const res = await api.post('/timetable/notes', data);
     setNotes(prev => [...prev, { ...data, kind: data.kind || 'note', done: false, id: res.data.id, created_at: new Date().toISOString() }]);
     const kindLabel = data.kind === 'test' ? 'Verifica aggiunta' : data.kind === 'homework' ? 'Compito aggiunto' : 'Nota aggiunta';
-    showSnackbar(data.day && data.hour ? `${kindLabel} su ${data.day} (${data.hour}ª ora)` : kindLabel);
+    showSnackbar(data.day && data.hour ? `${kindLabel} su ${data.day} (${data.hour}ª ora)` : kindLabel, snackbarWeekOpts(data.note_date));
   };
 
   const handleEditNote = async (id, data) => {
     const prevNote = notes.find(n => n.id === id);
     await api.put(`/timetable/notes/${id}`, data);
     setNotes(prev => prev.map(n => n.id === id ? { ...n, ...data } : n));
+    const opts = snackbarWeekOpts(data.note_date);
     if (prevNote && data.day && data.hour && (prevNote.day !== data.day || prevNote.hour !== data.hour)) {
       const kLabel = TASK_KINDS[data.kind || prevNote.kind || 'note']?.label || 'Nota';
-      showSnackbar(`${kLabel} spostata a ${data.day} (${data.hour}ª ora)`);
+      showSnackbar(`${kLabel} spostata a ${data.day} (${data.hour}ª ora)`, opts);
     } else {
-      showSnackbar('Modifica salvata');
+      showSnackbar('Modifica salvata', opts);
     }
   };
 
@@ -1542,7 +1539,7 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
   const handleAddSub = async (data) => {
     const res = await api.post('/timetable/substitutions', data);
     setSubstitutions(prev => [...prev, { ...data, id: res.data.id }]);
-    showSnackbar('Supplenza aggiunta');
+    showSnackbar('Supplenza aggiunta', snackbarWeekOpts(data.sub_date));
   };
 
   const handleEditSub = async (id, data) => {
@@ -1828,7 +1825,89 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
           </button>
         </div>
       ) : (
-        <div style={{ padding: 12, overflowX: 'auto', paddingBottom: 120, WebkitOverflowScrolling: 'touch' }}>
+        <div style={{ padding: '0 12px 120px' }}>
+          {/* Barra navigazione settimane (< Oggi >) */}
+          <div
+            data-testid="week-nav"
+            style={{
+              position: 'sticky', top: 'var(--header-h)', zIndex: 35,
+              background: 'var(--bg)',
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+              gap: 8, padding: '10px 0',
+            }}
+          >
+            <div style={{
+              display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap',
+              width: '100%', maxWidth: '100%',
+            }}>
+              <div
+                data-testid="week-pill"
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 2,
+                  width: 264, maxWidth: 'calc(100% - 82px)', flexShrink: 0,
+                  background: 'var(--surface-container)',
+                  borderRadius: 'var(--radius-full)', padding: 3,
+                  boxShadow: 'var(--elevation-1)',
+                }}
+              >
+                <button
+                  type="button"
+                  className="btn-icon"
+                  onClick={() => setWeekOffset(w => w - 1)}
+                  aria-label="Settimana precedente"
+                  title="Settimana precedente"
+                  style={{ width: 32, height: 32, minWidth: 32, minHeight: 32, flexShrink: 0 }}
+                >
+                  <Icon name="chevron_left" size={18} />
+                </button>
+                <div style={{ flex: 1, minWidth: 0, padding: '0 4px', textAlign: 'center' }}>
+                  <div data-testid="week-range" style={{
+                    fontFamily: 'var(--mono)', fontSize: 11.5, fontWeight: 700,
+                    color: 'var(--text)', lineHeight: 1.2,
+                    whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                  }}>
+                    {formatWeekRange(weekDates, days)}
+                  </div>
+                  <div data-testid="week-relative" style={{
+                    fontFamily: 'var(--mono)', fontSize: 9, letterSpacing: '0.06em',
+                    color: weekOffset === 0 ? 'var(--primary)' : 'var(--text3)',
+                    fontWeight: 600, marginTop: 1, textTransform: 'uppercase',
+                    whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                  }}>
+                    {getWeekRelativeLabel(weekOffset)}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn-icon"
+                  onClick={() => setWeekOffset(w => w + 1)}
+                  aria-label="Settimana successiva"
+                  title="Settimana successiva"
+                  style={{ width: 32, height: 32, minWidth: 32, minHeight: 32, flexShrink: 0 }}
+                >
+                  <Icon name="chevron_right" size={18} />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className={weekOffset === 0 ? 'chip selected' : 'btn-tonal'}
+                onClick={() => setWeekOffset(0)}
+                disabled={weekOffset === 0}
+                aria-label="Torna a questa settimana"
+                style={{
+                  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5,
+                  padding: '6px 12px', fontSize: 12, fontWeight: 600, flexShrink: 0,
+                  border: 'none', borderRadius: 'var(--radius-full)', minHeight: 34, whiteSpace: 'nowrap',
+                }}
+              >
+                <Icon name="today" size={15} />
+                Oggi
+              </button>
+            </div>
+          </div>
+
+          <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
           <div style={{
             display: 'grid',
             gridTemplateColumns: `44px repeat(${days.length}, minmax(90px, 1fr))`,
@@ -1839,9 +1918,14 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
             {days.map(day => {
               const vac = getVacationForDay(day);
               const dayDate = weekDates[day];
+              const isTodayCol = dayDate === todayIso();
               return (
                 <div key={day} style={{
-                  background: vac ? `color-mix(in srgb, ${vac.color} 16%, var(--surface-container-lowest))` : 'var(--surface-container-low)',
+                  background: vac
+                    ? `color-mix(in srgb, ${vac.color} 16%, var(--surface-container-lowest))`
+                    : isTodayCol
+                      ? 'var(--primary-container)'
+                      : 'var(--surface-container-low)',
                   borderRadius: 'var(--radius-md)', padding: '6px 4px', textAlign: 'center',
                   position: 'relative', overflow: 'hidden',
                 }}>
@@ -1853,16 +1937,18 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
                   )}
                   <div style={{
                     fontFamily: 'var(--mono)', fontSize: 10, fontWeight: 600,
-                    color: vac ? vac.color : 'var(--text)', letterSpacing: '0.06em'
+                    color: vac ? vac.color : isTodayCol ? 'var(--on-primary-container)' : 'var(--text)',
+                    letterSpacing: '0.06em'
                   }}>
                     {day.slice(0, 3).toUpperCase()}
                   </div>
                   {dayDate && (
                     <div style={{
-                      fontFamily: 'var(--mono)', fontSize: 8, color: vac ? vac.color : 'var(--text3)',
-                      marginTop: 1, opacity: 0.7
+                      fontFamily: 'var(--mono)', fontSize: 8,
+                      color: vac ? vac.color : isTodayCol ? 'var(--on-primary-container)' : 'var(--text3)',
+                      marginTop: 1, opacity: isTodayCol ? 0.9 : 0.7
                     }}>
-                      {new Date(dayDate).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' })}
+                      {fromIso(dayDate).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' })}
                     </div>
                   )}
                   {vac && (
@@ -1905,10 +1991,12 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
 
                 {days.map(day => {
                   const slot = getSlot(day, hour);
-                  const cellNotes = notes.filter(n => n.day === day && n.hour === hour);
-                  const cellSubs = substitutions.filter(s =>
-                    s.day === day && s.hour <= hour && (s.hour_to || s.hour) >= hour
-                  );
+                  const cellNotes = filterCellNotesForWeek(notes, {
+                    day, hour, weekStartIso: weekBounds.startIso, weekEndIso: weekBounds.endIso,
+                  });
+                  const cellSubs = filterCellSubsForWeek(substitutions, {
+                    day, hour, weekStartIso: weekBounds.startIso, weekEndIso: weekBounds.endIso,
+                  });
                   const cellMaterials = slot?.slot_type !== 'free' && slot?.subject
                     ? getMaterialsForSlot({ subject: slot.subject, day, hour, materials })
                     : [];
@@ -1927,7 +2015,12 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
                       isDragOver={isOver}
                       isDragging={isDragging}
                       vacation={getVacationForDay(day)}
-                      onExpand={() => setDetails({ day, hour, iso: null })}
+                      onExpand={() => setDetails({
+                        day,
+                        hour,
+                        iso: weekDates[day] || null,
+                        weekRange: { start: weekBounds.startIso, end: weekBounds.endIso },
+                      })}
                       onClick={() => openCell(day, hour)}
                       onDragStart={() => setDragFrom({ day, hour })}
                       onDragOver={() => setDragOver({ day, hour })}
@@ -1941,6 +2034,7 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
                 })}
               </Fragment>
             ))}
+          </div>
           </div>
         </div>
       )}
@@ -1992,7 +2086,7 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
 
       {details && (
         <DetailsModal
-          day={details.day} hour={details.hour} iso={details.iso}
+          day={details.day} hour={details.hour} iso={details.iso} weekRange={details.weekRange || null}
           slots={slots} notes={notes} substitutions={substitutions} materials={materials}
           onClose={() => setDetails(null)}
           onToggleTask={handleToggleTask}
@@ -2020,6 +2114,7 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
           schoolDays={days}
           hiddenHours={hiddenHours}
           slots={slots}
+          defaultDate={weekOffset > 0 ? weekDates[selectedCell.day] : todayIso()}
           isLocked={isLocked}
           notes={notes}
           substitutions={substitutions}

@@ -14,19 +14,25 @@ const dateText = iso => fromIso(iso).toLocaleDateString('it-IT', { weekday: 'lon
 
 // Vista ingrandita di tutto ciò che riguarda una cella (o una cella in una data precisa):
 // supplenze, verifiche, compiti e note, con testo grande e leggibile a colpo d'occhio.
-export default function DetailsModal({ day, hour, iso = null, slots, notes, substitutions, materials = [], onClose, onToggleTask, onEdit, onEditNote }) {
+export default function DetailsModal({ day, hour, iso = null, weekRange = null, slots, notes, substitutions, materials = [], onClose, onToggleTask, onEdit, onEditNote }) {
   const slot = slots.find(s => s.day === day && s.hour === hour);
   const title = slot?.slot_type === 'free' ? 'Ora libera' : slot?.subject || 'Cella vuota';
 
   const { subs, tasks, plain, done, cellMaterials } = useMemo(() => {
     const byDate = (a, b) => (a.note_date || '9999').localeCompare(b.note_date || '9999');
-    const cellNotes = notes.filter(n => n.day === day && n.hour === hour && (!iso || !n.note_date || n.note_date === iso));
+    const inDateScope = (itemIso) => {
+      if (!itemIso) return true;
+      if (weekRange) return itemIso >= weekRange.start && itemIso <= weekRange.end;
+      if (iso) return itemIso === iso;
+      return true;
+    };
+    const cellNotes = notes.filter(n => n.day === day && n.hour === hour && inDateScope(n.note_date));
     const mats = slot?.slot_type !== 'free' && slot?.subject
       ? getMaterialsForSlot({ subject: slot.subject, day, hour, materials })
       : [];
     return {
       subs: substitutions
-        .filter(s => s.day === day && s.hour <= hour && (s.hour_to || s.hour) >= hour && (!iso || s.sub_date === iso))
+        .filter(s => s.day === day && s.hour <= hour && (s.hour_to || s.hour) >= hour && inDateScope(s.sub_date))
         .sort((a, b) => a.sub_date.localeCompare(b.sub_date)),
       tasks: cellNotes.filter(n => isTask(n) && !n.done)
         .sort((a, b) => byDate(a, b) || (a.kind === 'test' ? -1 : 1)),
@@ -34,7 +40,7 @@ export default function DetailsModal({ day, hour, iso = null, slots, notes, subs
       done: cellNotes.filter(n => isTask(n) && n.done).sort(byDate),
       cellMaterials: mats,
     };
-  }, [notes, substitutions, materials, slot, day, hour, iso]);
+  }, [notes, substitutions, materials, slot, day, hour, iso, weekRange]);
 
   const empty = !subs.length && !tasks.length && !plain.length && !done.length && !cellMaterials.length;
   const sectionLabel = (t) => (
