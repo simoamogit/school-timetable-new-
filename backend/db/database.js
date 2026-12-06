@@ -606,14 +606,19 @@ async function initDB() {
         `CREATE TABLE IF NOT EXISTS vacations (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), name TEXT NOT NULL, start_date TEXT NOT NULL, end_date TEXT NOT NULL, color TEXT DEFAULT '#7c3aed', created_at TIMESTAMPTZ DEFAULT NOW())`,
         `CREATE TABLE IF NOT EXISTS materials (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), subject TEXT NOT NULL, item TEXT NOT NULL, day TEXT, hour INTEGER, created_at TIMESTAMPTZ DEFAULT NOW())`,
         `CREATE TABLE IF NOT EXISTS packed_items (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), material_id INTEGER NOT NULL REFERENCES materials(id) ON DELETE CASCADE, pack_date TEXT NOT NULL, packed BOOLEAN NOT NULL DEFAULT TRUE, UNIQUE(user_id, material_id, pack_date))`,
+        `CREATE INDEX IF NOT EXISTS idx_slots_user ON slots(user_id)`,
+        `CREATE INDEX IF NOT EXISTS idx_notes_user ON notes(user_id)`,
+        `CREATE INDEX IF NOT EXISTS idx_subs_user ON substitutions(user_id)`,
+        `CREATE INDEX IF NOT EXISTS idx_vacations_user ON vacations(user_id)`,
+        `CREATE INDEX IF NOT EXISTS idx_materials_user ON materials(user_id)`,
+        `CREATE INDEX IF NOT EXISTS idx_packed_user ON packed_items(user_id)`,
       ];
-      for (const m of migrations) {
-        try { await client.query(m); } catch (_) { /* già presente */ }
-      }
+      await Promise.all(migrations.map(m => client.query(m).catch(() => {})));
 
-      for (const t of ['users', 'user_settings', 'slots', 'notes', 'substitutions', 'change_log', 'share_tokens', 'vacations', 'materials', 'packed_items']) {
-        try { await client.query(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`); } catch (_) { /* tabella assente */ }
-      }
+      await Promise.all(
+        ['users', 'user_settings', 'slots', 'notes', 'substitutions', 'change_log', 'share_tokens', 'vacations', 'materials', 'packed_items']
+          .map(t => client.query(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`).catch(() => {}))
+      );
 
       console.log('✅ Database inizializzato');
     } finally {

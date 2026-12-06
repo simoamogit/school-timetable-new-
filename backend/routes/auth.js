@@ -2,6 +2,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { pool } = require('../db/database');
+const { fetchTimetableBundle } = require('../utils/timetableData');
 
 const router = express.Router();
 const { JWT_SECRET: SECRET } = require('../config');
@@ -50,12 +51,18 @@ router.post('/login', async (req, res) => {
     const valid = await bcrypt.compare(password, user.password);
     if (!valid) return res.status(400).json({ error: 'Credenziali non valide' });
 
-    const settingsRes = await pool.query('SELECT * FROM user_settings WHERE user_id = $1', [user.id]);
-    const settings = settingsRes.rows[0];
-    const setupComplete = settings?.setup_complete === 1;
+    const [timetableData, token] = await Promise.all([
+      fetchTimetableBundle(user.id),
+      Promise.resolve(jwt.sign({ id: user.id, username: user.username }, SECRET, { expiresIn: '7d' })),
+    ]);
+    const setupComplete = Boolean(timetableData.settings?.setupComplete);
 
-    const token = jwt.sign({ id: user.id, username: user.username }, SECRET, { expiresIn: '7d' });
-    res.json({ token, username: user.username, setupComplete });
+    res.json({
+      token,
+      username: user.username,
+      setupComplete,
+      timetableData: setupComplete ? timetableData : null,
+    });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: 'Errore del server' });

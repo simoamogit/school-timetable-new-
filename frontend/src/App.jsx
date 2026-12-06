@@ -1,13 +1,19 @@
 // frontend/src/App.jsx
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import AuthPage from './pages/AuthPage.jsx';
 import SetupPage from './pages/SetupPage.jsx';
 import TimetablePage from './pages/TimetablePage.jsx';
 import LandingPage from './pages/LandingPage.jsx';
 import LoadingIndicator from './components/LoadingIndicator.jsx';
-import api from './api/index.js';
+import api, { prewarmBackend } from './api/index.js';
+import {
+  readTimetableCache,
+  writeTimetableCache,
+  clearTimetableCache,
+  resolveInitialRoute,
+} from './utils/cache.js';
 
-// Loading screen — usa il Loading Indicator M3 Expressive (forma che morfa)
+// Loading screen — mostrato solo al primissimo accesso senza cache locale
 function LoadingScreen({ slow }) {
   return (
     <div style={{
@@ -35,9 +41,25 @@ function LoadingScreen({ slow }) {
 }
 
 export default function App() {
-  const [page, setPage] = useState('loading');
-  const [user, setUser] = useState(null);
-  const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'dark');
+  const bootRef = useRef(null);
+  if (!bootRef.current) {
+    const token = localStorage.getItem('token');
+    const username = localStorage.getItem('username');
+    const cachedData = token ? readTimetableCache(username) : null;
+    const route = resolveInitialRoute({ token, cachedData });
+    bootRef.current = { token, username, cachedData, route };
+  }
+
+  const boot = bootRef.current;
+
+  const [page, setPage] = useState(boot.route.page);
+  const [user, setUser] = useState(() => (boot.token ? { username: boot.username } : null));
+  const [initialTimetable, setInitialTimetable] = useState(() => (
+    boot.cachedData ? { data: boot.cachedData, fresh: false } : { data: null, fresh: false }
+  ));
+  const [theme, setTheme] = useState(
+    () => boot.cachedData?.settings?.theme || localStorage.getItem('theme') || 'dark'
+  );
   const [slowLoad, setSlowLoad] = useState(false);
   const [isOnline, setIsOnline] = useState(navigator.onLine);
 
@@ -55,59 +77,56 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const token = localStorage.getItem('token');
-    const username = localStorage.getItem('username');
-    if (!token) { setPage('landing'); return; }
-    setUser({ username });
-
-    const cached = localStorage.getItem('timetable_cache');
-    if (!navigator.onLine && cached) {
-      try {
-        const data = JSON.parse(cached);
-        if (data.settings?.theme) setTheme(data.settings.theme);
-        setPage(data.settings?.setupComplete ? 'timetable' : 'setup');
-        return;
-      } catch (_) {}
+    if (!boot.token) {
+      prewarmBackend();
+      return;
     }
 
-    const slowTimer = setTimeout(() => setSlowLoad(true), 3000);
+    // Se abbiamo già la cache locale valida, renderizziamo subito e la
+    // sincronizzazione silenziosa avviene dentro TimetablePage senza bloccare la UI.
+    if (!boot.route.needsBlockingFetch) return;
+
+    const slowTimer = setTimeout(() => setSlowLoad(true), 2500);
 
     api.get('/timetable/all')
       .then(res => {
         clearTimeout(slowTimer);
         const { settings } = res.data;
-        localStorage.setItem('timetable_cache', JSON.stringify(res.data));
-        if (settings.theme) setTheme(settings.theme);
-        setPage(settings.setupComplete ? 'timetable' : 'setup');
+        writeTimetableCache(boot.username, res.data);
+        setInitialTimetable({ data: res.data, fresh: true });
+        if (settings?.theme) setTheme(settings.theme);
+        setPage(settings?.setupComplete ? 'timetable' : 'setup');
       })
       .catch(() => {
         clearTimeout(slowTimer);
-        if (cached) {
-          try {
-            const data = JSON.parse(cached);
-            if (data.settings?.theme) setTheme(data.settings.theme);
-            setPage(data.settings?.setupComplete ? 'timetable' : 'setup');
-            return;
-          } catch (_) {}
-        }
         setPage('landing');
       });
 
     return () => clearTimeout(slowTimer);
-  }, []);
+  }, [boot]);
 
-  const handleLogin = ({ token, username, setupComplete }) => {
+  const handleLogin = ({ token, username, setupComplete, timetableData = null }) => {
     localStorage.setItem('token', token);
     localStorage.setItem('username', username);
     setUser({ username });
+    if (timetableData) {
+      writeTimetableCache(username, timetableData);
+      setInitialTimetable({ data: timetableData, fresh: true });
+      if (timetableData.settings?.theme) setTheme(timetableData.settings.theme);
+    } else {
+      clearTimetableCache();
+      setInitialTimetable({ data: null, fresh: false });
+    }
     setPage(setupComplete ? 'timetable' : 'setup');
   };
 
   const handleLogout = () => {
     localStorage.removeItem('token');
     localStorage.removeItem('username');
-    localStorage.removeItem('timetable_cache');
+    clearTimetableCache();
+    setInitialTimetable({ data: null, fresh: false });
     setUser(null);
+    prewarmBackend();
     setPage('landing');
   };
 
@@ -119,10 +138,21 @@ export default function App() {
   if (page === 'loading') return <LoadingScreen slow={slowLoad} />;
   if (page === 'landing') return <LandingPage onGetStarted={() => setPage('auth')} />;
   if (page === 'auth') return <AuthPage onLogin={handleLogin} onBack={() => setPage('landing')} />;
-  if (page === 'setup') return <SetupPage onComplete={() => setPage('timetable')} />;
+  if (page === 'setup') {
+    return (
+      <SetupPage
+        onComplete={() => {
+          setInitialTimetable({ data: null, fresh: false });
+          setPage('timetable');
+        }}
+      />
+    );
+  }
   return (
     <TimetablePage
       user={user}
+      initialData={initialTimetable.data}
+      initialDataFresh={initialTimetable.fresh}
       onLogout={handleLogout}
       theme={theme}
       onThemeChange={handleThemeChange}

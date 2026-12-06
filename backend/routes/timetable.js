@@ -3,30 +3,13 @@ const crypto = require('crypto');
 const { pool } = require('../db/database');
 const auth = require('../middleware/auth');
 const rateLimit = require('../middleware/rateLimit');
+const { parseBellSchedule, cleanupExpired, fetchTimetableBundle } = require('../utils/timetableData');
 
 const NOTE_KINDS = ['note', 'homework', 'test'];
 const normKind = k => (NOTE_KINDS.includes(k) ? k : 'note');
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
 const VALID_DAYS = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
-
-function parseBellSchedule(raw) {
-  try {
-    const parsed = JSON.parse(raw || '[]');
-    if (Array.isArray(parsed)) return { default: parsed, byDay: {} };
-    if (parsed && typeof parsed === 'object') {
-      return {
-        default: Array.isArray(parsed.default) ? parsed.default : [],
-        byDay: parsed.byDay && typeof parsed.byDay === 'object' && !Array.isArray(parsed.byDay)
-          ? parsed.byDay
-          : {},
-      };
-    }
-    return { default: [], byDay: {} };
-  } catch {
-    return { default: [], byDay: {} };
-  }
-}
 
 function sanitizeBellEntries(list) {
   if (!Array.isArray(list)) return null;
@@ -87,41 +70,6 @@ async function logChange(userId, action, details) {
   } catch (_) {}
 }
 
-// --- Helper: cleanup scaduti ---
-function todayIsoRome() {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit', day: '2-digit'
-  }).format(new Date());
-}
-
-function isoDaysAgo(n) {
-  const [y, m, d] = todayIsoRome().split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d - n));
-  return dt.toISOString().slice(0, 10);
-}
-
-async function cleanupExpired(userId) {
-  const today = todayIsoRome();
-  // Le note semplici scadono il giorno dopo; compiti/verifiche restano finché
-  // non vengono completati (e dopo il completamento restano 30 giorni, per le statistiche).
-  await pool.query(
-    `DELETE FROM notes WHERE user_id=$1 AND note_date IS NOT NULL AND note_date < $2 AND COALESCE(kind,'note')='note'`,
-    [userId, today]
-  );
-  await pool.query(
-    `DELETE FROM notes WHERE user_id=$1 AND note_date IS NOT NULL AND note_date < $2 AND COALESCE(kind,'note')<>'note' AND done=TRUE`,
-    [userId, isoDaysAgo(30)]
-  );
-  await pool.query(`DELETE FROM substitutions WHERE user_id=$1 AND sub_date < $2`, [userId, today]);
-  await pool.query(`DELETE FROM packed_items WHERE user_id=$1 AND pack_date < $2`, [userId, isoDaysAgo(14)]);
-}
-
-// =====================
-// ROTTE PUBBLICHE (nessuna auth)
-// =====================
-
-router.get('/health', (req, res) => res.json({ ok: true, ts: Date.now() }));
-
 // Vista condivisa in sola lettura (usata da /share/<token> nel frontend).
 // Era richiesta dal frontend ma non esisteva nel backend.
 router.get('/view/:token', rateLimit({ max: 60 }), async (req, res) => {
@@ -134,26 +82,21 @@ router.get('/view/:token', rateLimit({ max: 60 }), async (req, res) => {
     );
     const owner = t.rows[0];
     if (!owner) return res.status(404).json({ error: 'Link non valido o scaduto' });
-    await cleanupExpired(owner.id);
-    const [sR, slR, nR, subR, vacR, matR] = await Promise.all([
-      pool.query('SELECT * FROM user_settings WHERE user_id=$1', [owner.id]),
-      pool.query('SELECT day, hour, subject, color, slot_type FROM slots WHERE user_id=$1', [owner.id]),
-      pool.query('SELECT id, day, hour, content, note_date, kind, done, subject FROM notes WHERE user_id=$1 ORDER BY created_at DESC', [owner.id]),
-      pool.query('SELECT id, day, hour, hour_to, substitute, sub_date, note FROM substitutions WHERE user_id=$1 ORDER BY sub_date DESC', [owner.id]),
-      pool.query('SELECT name, start_date, end_date, color FROM vacations WHERE user_id=$1 ORDER BY start_date', [owner.id]),
-      pool.query('SELECT id, subject, item, day, hour FROM materials WHERE user_id=$1 ORDER BY subject, id', [owner.id]),
-    ]);
-    const s = sR.rows[0];
+    const bundle = await fetchTimetableBundle(owner.id);
     res.json({
       username: owner.username,
-      avatarColor: s?.avatar_color || '#2563eb',
+      avatarColor: bundle.settings.avatarColor,
       settings: {
-        schoolDays: JSON.parse(s?.school_days || '[]'),
-        hoursPerDay: s?.hours_per_day || 6,
-        hiddenHours: JSON.parse(s?.hidden_hours || '[]'),
-        bellSchedule: parseBellSchedule(s?.bell_schedule),
+        schoolDays: bundle.settings.schoolDays,
+        hoursPerDay: bundle.settings.hoursPerDay,
+        hiddenHours: bundle.settings.hiddenHours,
+        bellSchedule: bundle.settings.bellSchedule,
       },
-      slots: slR.rows, notes: nR.rows, substitutions: subR.rows, vacations: vacR.rows, materials: matR.rows,
+      slots: bundle.slots,
+      notes: bundle.notes,
+      substitutions: bundle.substitutions,
+      vacations: bundle.vacations,
+      materials: bundle.materials,
     });
   } catch (e) { console.error(e); res.status(500).json({ error: 'Errore server' }); }
 });
@@ -166,35 +109,8 @@ router.use(auth);
 // --- TUTTO IN UNO ---
 router.get('/all', async (req, res) => {
   try {
-    await cleanupExpired(req.user.id);
-    const [sR, slR, nR, subR, vacR, matR, packR] = await Promise.all([
-      pool.query('SELECT * FROM user_settings WHERE user_id=$1', [req.user.id]),
-      pool.query('SELECT * FROM slots WHERE user_id=$1', [req.user.id]),
-      pool.query('SELECT * FROM notes WHERE user_id=$1 ORDER BY created_at DESC', [req.user.id]),
-      pool.query('SELECT * FROM substitutions WHERE user_id=$1 ORDER BY sub_date DESC', [req.user.id]),
-      pool.query('SELECT * FROM vacations WHERE user_id=$1 ORDER BY start_date', [req.user.id]),
-      pool.query('SELECT * FROM materials WHERE user_id=$1 ORDER BY subject, id', [req.user.id]),
-      pool.query('SELECT material_id, pack_date, packed FROM packed_items WHERE user_id=$1', [req.user.id])
-    ]);
-    const s = sR.rows[0];
-    res.json({
-      settings: {
-        setupComplete: s?.setup_complete === 1,
-        schoolDays: JSON.parse(s?.school_days || '[]'),
-        hoursPerDay: s?.hours_per_day || 6,
-        locked: s?.locked === 1,
-        theme: s?.theme || 'dark',
-        avatarColor: s?.avatar_color || '#2563eb',
-        hiddenHours: JSON.parse(s?.hidden_hours || '[]'),
-        bellSchedule: parseBellSchedule(s?.bell_schedule),
-      },
-      slots: slR.rows,
-      notes: nR.rows,
-      substitutions: subR.rows,
-      vacations: vacR.rows,
-      materials: matR.rows,
-      packedItems: packR.rows
-    });
+    const bundle = await fetchTimetableBundle(req.user.id);
+    res.json(bundle);
   } catch (e) { console.error(e); res.status(500).json({ error: 'Errore server' }); }
 });
 

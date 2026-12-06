@@ -1,4 +1,4 @@
-const CACHE = 'orario-v3';
+const CACHE = 'orario-v4';
 const PRECACHE = ['/', '/index.html'];
 
 self.addEventListener('install', e => {

@@ -1,6 +1,6 @@
 // frontend/src/pages/AuthPage.jsx
-import { useState } from 'react';
-import api from '../api/index.js';
+import { useState, useEffect } from 'react';
+import api, { prewarmBackend } from '../api/index.js';
 import TextField from '../components/TextField.jsx';
 
 export default function AuthPage({ onLogin, onBack }) {
@@ -8,12 +8,20 @@ export default function AuthPage({ onLogin, onBack }) {
   const [form, setForm] = useState({ username: '', email: '', password: '' });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [slow, setSlow] = useState(false);
+
+  useEffect(() => {
+    prewarmBackend();
+  }, []);
 
   const update = k => e => setForm(f => ({ ...f, [k]: e.target.value }));
 
   const submit = async () => {
+    if (loading) return;
     setError('');
     setLoading(true);
+    setSlow(false);
+    const slowTimer = setTimeout(() => setSlow(true), 2500);
     try {
       const endpoint = mode === 'login' ? '/auth/login' : '/auth/register';
       const payload = mode === 'login'
@@ -22,16 +30,15 @@ export default function AuthPage({ onLogin, onBack }) {
       const res = await api.post(endpoint, payload);
       onLogin(res.data);
     } catch (e) {
-      // Distingue "il server non risponde affatto" (timeout, down, DB
-      // irraggiungibile) da un errore applicativo vero e proprio (es.
-      // credenziali sbagliate), invece di mostrare sempre "Errore di rete".
       setError(
         e.isUnreachable
           ? 'Il server non risponde. Se non usi l\'app da un po\', potrebbe doversi "svegliare": riprova tra circa un minuto.'
           : e.response?.data?.error || 'Errore di rete'
       );
     } finally {
+      clearTimeout(slowTimer);
       setLoading(false);
+      setSlow(false);
     }
   };
 
@@ -88,6 +95,12 @@ export default function AuthPage({ onLogin, onBack }) {
           style={{ width: '100%', padding: 14, marginBottom: 16, fontSize: 15 }}>
           {loading ? 'Attendi...' : mode === 'login' ? 'Accedi' : 'Registrati'}
         </button>
+
+        {loading && slow && (
+          <p style={{ fontSize: 12, color: 'var(--text3)', textAlign: 'center', marginBottom: 12, lineHeight: 1.5 }}>
+            Il server si sta svegliando, quasi pronto...
+          </p>
+        )}
 
         <button onClick={() => { setMode(m => m === 'login' ? 'register' : 'login'); setError(''); }}
           style={{

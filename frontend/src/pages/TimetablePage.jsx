@@ -18,6 +18,7 @@ import {
   formatMaterialScope,
 } from '../utils/materials.js';
 import { getNoteSubject, resolveTaskPlacement } from '../utils/tasks.js';
+import { readTimetableCache, writeTimetableCache } from '../utils/cache.js';
 import {
   getWeekBounds,
   getWeekOffsetForIso,
@@ -1947,25 +1948,33 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
 }
 
 // ─── Main ─────────────────────────────────────────────────────────────────────
-export default function TimetablePage({ user, onLogout, theme, onThemeChange, isOnline }) {
+export default function TimetablePage({
+  user,
+  initialData = null,
+  initialDataFresh = false,
+  onLogout,
+  theme,
+  onThemeChange,
+  isOnline,
+}) {
   const showSnackbar = useSnackbar();
   const confirmDialog = useConfirm();
 
-  const [settings, setSettings] = useState(null);
-  const [slots, setSlots] = useState([]);
-  const [notes, setNotes] = useState([]);
-  const [substitutions, setSubstitutions] = useState([]);
+  const [settings, setSettings] = useState(() => initialData?.settings || null);
+  const [slots, setSlots] = useState(() => initialData?.slots || []);
+  const [notes, setNotes] = useState(() => initialData?.notes || []);
+  const [substitutions, setSubstitutions] = useState(() => initialData?.substitutions || []);
   const [selectedCell, setSelectedCell] = useState(null);
   const [modalInitialTab, setModalInitialTab] = useState(null);
   const [modalInitialEditNoteId, setModalInitialEditNoteId] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [isLocked, setIsLocked] = useState(false);
-  const [hiddenHours, setHiddenHours] = useState([]);
-  const [avatarColor, setAvatarColor] = useState(SUBJECT_COLORS[0]);
-  const [shareToken, setShareToken] = useState(null);
-  const [vacations, setVacations] = useState([]);
-  const [materials, setMaterials] = useState([]);
-  const [packedItems, setPackedItems] = useState([]);
+  const [loading, setLoading] = useState(() => !initialData?.settings);
+  const [isLocked, setIsLocked] = useState(() => Boolean(initialData?.settings?.locked));
+  const [hiddenHours, setHiddenHours] = useState(() => initialData?.settings?.hiddenHours || []);
+  const [avatarColor, setAvatarColor] = useState(() => initialData?.settings?.avatarColor || SUBJECT_COLORS[0]);
+  const [shareToken, setShareToken] = useState(() => initialData?.shareToken || null);
+  const [vacations, setVacations] = useState(() => initialData?.vacations || []);
+  const [materials, setMaterials] = useState(() => initialData?.materials || []);
+  const [packedItems, setPackedItems] = useState(() => initialData?.packedItems || []);
   const [weekOffset, setWeekOffset] = useState(0);
   const weekBounds = useMemo(() => getWeekBounds(weekOffset), [weekOffset]);
   const weekDates = weekBounds.datesByDay;
@@ -2002,42 +2011,54 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
   const [quickAdd, setQuickAdd] = useState(null); // null | 'note' | 'homework' | 'test'
   const fileInputRef = useRef(null);
 
-  const load = useCallback(async () => {
-    try {
-      const res = await api.get('/timetable/all');
-      const { settings: s, slots: sl, notes: n, substitutions: sub, vacations: vac, materials: mat, packedItems: pack } = res.data;
-      setSettings(s);
-      setIsLocked(s.locked || false);
-      setHiddenHours(s.hiddenHours || []);
-      setAvatarColor(s.avatarColor || SUBJECT_COLORS[0]);
-      setSlots(sl);
-      setNotes(n);
-      setSubstitutions(sub);
-      setVacations(vac || []);
-      setMaterials(mat || []);
-      setPackedItems(pack || []);
-      localStorage.setItem('timetable_cache', JSON.stringify(res.data));
-      api.get('/timetable/share').then(r => setShareToken(r.data.token)).catch(() => { });
-    } catch (e) {
-      const cached = localStorage.getItem('timetable_cache');
-      if (cached) {
-        try {
-          const data = JSON.parse(cached);
-          setSettings(data.settings);
-          setIsLocked(data.settings.locked || false);
-          setHiddenHours(data.settings.hiddenHours || []);
-          setAvatarColor(data.settings.avatarColor || SUBJECT_COLORS[0]);
-          setSlots(data.slots);
-          setNotes(data.notes);
-          setSubstitutions(data.substitutions);
-          setMaterials(data.materials || []);
-          setPackedItems(data.packedItems || []);
-        } catch (_) { }
-      }
-    } finally { setLoading(false); }
+  const applyBundle = useCallback((data) => {
+    if (!data?.settings) return;
+    const s = data.settings;
+    setSettings(s);
+    setIsLocked(Boolean(s.locked));
+    setHiddenHours(s.hiddenHours || []);
+    setAvatarColor(s.avatarColor || SUBJECT_COLORS[0]);
+    setSlots(data.slots || []);
+    setNotes(data.notes || []);
+    setSubstitutions(data.substitutions || []);
+    setVacations(data.vacations || []);
+    setMaterials(data.materials || []);
+    setPackedItems(data.packedItems || []);
+    if (data.shareToken !== undefined) setShareToken(data.shareToken || null);
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  const load = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true);
+    try {
+      const res = await api.get('/timetable/all');
+      applyBundle(res.data);
+      writeTimetableCache(user?.username, res.data);
+    } catch (e) {
+      const cached = readTimetableCache(user?.username);
+      if (cached) applyBundle(cached);
+    } finally {
+      setLoading(false);
+    }
+  }, [applyBundle, user?.username]);
+
+  useEffect(() => {
+    if (initialDataFresh && initialData?.settings) return;
+    load({ silent: Boolean(initialData?.settings) });
+  }, [load, initialData, initialDataFresh]);
+
+  useEffect(() => {
+    if (!settings) return;
+    writeTimetableCache(user?.username, {
+      settings: { ...settings, locked: isLocked, hiddenHours, avatarColor, theme },
+      slots,
+      notes,
+      substitutions,
+      vacations,
+      materials,
+      packedItems,
+      shareToken,
+    });
+  }, [user?.username, settings, isLocked, hiddenHours, avatarColor, theme, slots, notes, substitutions, vacations, materials, packedItems, shareToken]);
 
   useEffect(() => {
     const handler = (e) => {
@@ -2239,17 +2260,7 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
   const handleSaveBellSchedule = async (nextSchedule) => {
     const res = await api.post('/timetable/settings/bell-schedule', { bellSchedule: nextSchedule });
     const saved = res.data.bellSchedule || { default: [], byDay: {} };
-    setSettings(prev => {
-      const next = prev ? { ...prev, bellSchedule: saved } : prev;
-      try {
-        const cached = localStorage.getItem('timetable_cache');
-        if (cached && next) {
-          const parsed = JSON.parse(cached);
-          localStorage.setItem('timetable_cache', JSON.stringify({ ...parsed, settings: next }));
-        }
-      } catch (_) { }
-      return next;
-    });
+    setSettings(prev => (prev ? { ...prev, bellSchedule: saved } : prev));
     showSnackbar(hasCustomBellSchedule(saved) ? 'Orari campanella salvati' : 'Orari standard ripristinati');
   };
 

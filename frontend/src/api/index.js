@@ -1,5 +1,6 @@
 // frontend/src/api/index.js
 import axios from 'axios';
+import { clearTimetableCache } from '../utils/cache.js';
 
 // In produzione usa la variabile d'ambiente, in dev usa il proxy di Vite
 const BASE_URL = import.meta.env.VITE_API_URL
@@ -8,12 +9,6 @@ const BASE_URL = import.meta.env.VITE_API_URL
 
 const api = axios.create({
   baseURL: BASE_URL,
-  // FIX: prima non c'era nessun timeout, quindi in assenza di risposta
-  // (backend down, DB irraggiungibile, DNS...) la richiesta restava appesa
-  // per minuti, legata solo al timeout di rete del browser/sistema operativo.
-  // 35s bastano a coprire un "risveglio a freddo" legittimo del piano free
-  // di Render (di solito 30-50s) senza lasciare l'utente in attesa a lungo
-  // se il backend è davvero irraggiungibile.
   timeout: 35000,
 });
 
@@ -26,18 +21,30 @@ api.interceptors.request.use(config => {
 api.interceptors.response.use(
   res => res,
   err => {
-    if (err.response?.status === 401) {
+    if (err.response?.status === 401 && localStorage.getItem('token')) {
       localStorage.removeItem('token');
+      clearTimetableCache();
       window.location.reload();
     }
-    // Nessuna risposta ricevuta (timeout, server down, DNS, CORS "silenzioso"
-    // per assenza di risposta): lo segnaliamo esplicitamente così la UI può
-    // mostrare un messaggio utile invece del generico "Errore di rete".
     if (!err.response) {
       err.isUnreachable = true;
     }
     return Promise.reject(err);
   }
 );
+
+let lastPrewarmAt = 0;
+
+/**
+ * Sveglia silenziosamente il backend (es. Render free tier in sleep) mentre
+ * l'utente legge la landing o inserisce le credenziali, riducendo l'attesa al login.
+ */
+export function prewarmBackend() {
+  const now = Date.now();
+  if (now - lastPrewarmAt < 45000) return;
+  lastPrewarmAt = now;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  api.get('/health', { timeout: 45000 }).catch(() => {});
+}
 
 export default api;
