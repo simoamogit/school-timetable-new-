@@ -17,6 +17,7 @@
    ============================================================ */
 
 :root {
+  color-scheme: light;
   /* --- Colore: ruoli M3, tema chiaro, palette pastello low-chroma --- */
   --primary: #435CC8;
   --on-primary: #FFFFFF;
@@ -155,6 +156,7 @@
 .icon.filled { font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24; }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   --primary: #BAC3FF;
   --on-primary: #1A2C82;
   --primary-container: #2E3F9E;
@@ -253,6 +255,12 @@ input:focus, textarea:focus, select:focus {
   box-shadow: 0 0 0 1px var(--primary);
 }
 input[type="color"] { padding: 3px; height: 38px; cursor: pointer; border-radius: var(--radius-sm); }
+input[type="time"] {
+  font-family: var(--mono);
+  font-size: 14px;
+  padding: 8px 10px;
+  min-width: 0;
+}
 input[type="range"] {
   border: none; background: transparent; padding: 6px 0; cursor: pointer;
   accent-color: var(--primary);

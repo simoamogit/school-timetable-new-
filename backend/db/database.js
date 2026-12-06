@@ -68,6 +68,7 @@ function createMockDb() {
         theme: 'dark',
         avatar_color: '#2563eb',
         hidden_hours: '[]',
+        bell_schedule: '[]',
       });
       return { rows: [{ id }] };
     }
@@ -114,6 +115,11 @@ function createMockDb() {
     if (upper.startsWith('UPDATE USER_SETTINGS SET AVATAR_COLOR=')) {
       const [avatar_color, user_id] = params;
       tables.user_settings.forEach(s => { if (s.user_id == user_id) s.avatar_color = avatar_color; });
+      return { rows: [] };
+    }
+    if (upper.startsWith('UPDATE USER_SETTINGS SET BELL_SCHEDULE=')) {
+      const [bell_schedule, user_id] = params;
+      tables.user_settings.forEach(s => { if (s.user_id == user_id) s.bell_schedule = bell_schedule; });
       return { rows: [] };
     }
 
@@ -580,6 +586,7 @@ async function initDB() {
         `ALTER TABLE substitutions ADD COLUMN IF NOT EXISTS hour_to INTEGER`,
         `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS avatar_color TEXT DEFAULT '#2563eb'`,
         `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS hidden_hours TEXT DEFAULT '[]'`,
+        `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS bell_schedule TEXT DEFAULT '[]'`,
         `ALTER TABLE slots ADD COLUMN IF NOT EXISTS slot_type TEXT DEFAULT 'subject'`,
         `UPDATE substitutions SET hour_to = hour WHERE hour_to IS NULL`,
         `ALTER TABLE notes ADD COLUMN IF NOT EXISTS kind TEXT DEFAULT 'note'`,

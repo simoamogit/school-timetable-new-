@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { Fragment, useState, useEffect } from 'react';
 
 const FEATURES = [
   { icon: '📅', title: 'Orario Settimanale', desc: 'Visualizza tutte le materie in una griglia chiara, personalizzata per i tuoi giorni e ore.' },
@@ -108,8 +108,8 @@ function AppMockup() {
         ))}
         {/* Rows */}
         {rows.map((row, ri) => (
-          <>
-            <div key={`h${ri}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center',
+          <Fragment key={ri}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center',
               background: 'rgba(255,255,255,0.04)', borderRadius: 3 }}>
               <span style={{ fontSize: 8, fontFamily: 'monospace', color: 'rgba(255,255,255,0.3)',
                 fontWeight: 700 }}>{ri + 1}</span>
@@ -120,7 +120,7 @@ function AppMockup() {
                 delay={0.05 * (ri * 5 + ci)}
                 hasNote={ri === 0 && ci === 0} />
             ))}
-          </>
+          </Fragment>
         ))}
       </div>
       {/* Mock stats */}

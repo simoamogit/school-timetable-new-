@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react';
+import { Fragment, useState, useEffect } from 'react';
 import api from '../api/index.js';
+import { getBellEntryForHour, getWeeklyBreakRow, hasCustomBellSchedule } from '../utils/bellSchedule.js';
 
 export default function ShareView({ token }) {
   const [data, setData] = useState(null);
@@ -118,11 +119,16 @@ export default function ShareView({ token }) {
 
       {/* Griglia */}
       <div style={{ padding: 12, overflowX: 'auto' }}>
+        {(() => {
+          const bellSchedule = settings?.bellSchedule || [];
+          const hasBell = hasCustomBellSchedule(bellSchedule);
+          const colW = hasBell ? 50 : 40;
+          return (
         <div style={{
           display: 'grid',
-          gridTemplateColumns: `40px repeat(${schoolDays.length}, minmax(100px, 1fr))`,
+          gridTemplateColumns: `${colW}px repeat(${schoolDays.length}, minmax(100px, 1fr))`,
           gap: 3,
-          minWidth: schoolDays.length * 103 + 43
+          minWidth: schoolDays.length * 103 + colW + 3
         }}>
           {/* Header giorni */}
           <div />
@@ -137,13 +143,23 @@ export default function ShareView({ token }) {
           ))}
 
           {/* Ore */}
-          {hours.map(hour => (
-            <>
-              <div key={`h${hour}`} style={{ display: 'flex', alignItems: 'center',
-                justifyContent: 'center', background: 'white', border: '1px solid #e2e8f0',
-                borderRadius: 4, minHeight: 44 }}>
+          {hours.map((hour, hIdx) => {
+            const baseEntry = hasBell ? getBellEntryForHour(bellSchedule, hour) : null;
+            const nextHour = hours[hIdx + 1];
+            const breakRow = hasBell && nextHour ? getWeeklyBreakRow(bellSchedule, schoolDays, hour, nextHour) : null;
+            return (
+            <Fragment key={hour}>
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center',
+                justifyContent: 'center', gap: 1, background: 'white', border: '1px solid #e2e8f0',
+                borderRadius: 4, minHeight: 44, padding: '4px 2px' }}>
                 <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 11,
                   fontWeight: 600, color: '#94a3b8' }}>{hour}</span>
+                {baseEntry && (
+                  <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 9,
+                    color: '#94a3b8', lineHeight: 1 }}>
+                    {baseEntry.start}
+                  </span>
+                )}
               </div>
 
               {schoolDays.map(day => {
@@ -156,6 +172,8 @@ export default function ShareView({ token }) {
                 const isEmpty = !slot?.subject && !isFree;
                 const hasExtras = cellNotes.length > 0 || cellSubs.length > 0;
                 const expanded = isExpanded(day, hour);
+                const dayEntry = hasBell ? getBellEntryForHour(bellSchedule, hour, day) : null;
+                const differsFromBase = !!(baseEntry && dayEntry && (dayEntry.start !== baseEntry.start || dayEntry.end !== baseEntry.end));
 
                 return (
                   <div key={`${day}-${hour}`}
@@ -225,9 +243,19 @@ export default function ShareView({ token }) {
                         </span>
                       )}
 
-                      {/* Badge note/supplenze */}
-                      {hasExtras && (
-                        <div style={{ display: 'flex', gap: 3, marginTop: 2 }}>
+                      {/* Badge ora personalizzata / note / supplenze */}
+                      {(differsFromBase || hasExtras) && (
+                        <div style={{ display: 'flex', gap: 3, marginTop: 2, alignItems: 'center' }}>
+                          {differsFromBase && (
+                            <span style={{
+                              fontFamily: "'IBM Plex Mono', monospace",
+                              fontSize: 8.5, fontWeight: 600,
+                              opacity: 0.85,
+                              color: isFree || isEmpty ? '#64748b' : 'white'
+                            }}>
+                              {dayEntry.start}
+                            </span>
+                          )}
                           {cellNotes.length > 0 && (
                             <span style={{
                               fontFamily: "'IBM Plex Mono', monospace",
@@ -334,9 +362,50 @@ export default function ShareView({ token }) {
                   </div>
                 );
               })}
-            </>
-          ))}
+
+              {breakRow && (
+                <>
+                  <div style={{
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    background: '#f8fafc', borderRadius: 4, minHeight: 24, fontSize: 11,
+                  }}>
+                    ☕
+                  </div>
+                  {breakRow.allUniform ? (
+                    <div style={{
+                      gridColumn: `2 / span ${schoolDays.length}`,
+                      display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+                      background: '#fdf2f8', border: '1px dashed #fbcfe8', color: '#9d174d',
+                      borderRadius: 4, padding: '4px 8px', minHeight: 24,
+                      fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, fontWeight: 600,
+                    }}>
+                      INTERVALLO · {breakRow.uniformBreak.start}–{breakRow.uniformBreak.end} · {breakRow.uniformBreak.minutes} min
+                    </div>
+                  ) : (
+                    schoolDays.map(day => {
+                      const br = breakRow.byDay[day];
+                      return (
+                        <div key={`br-${day}-${hour}`} style={{
+                          display: 'flex', alignItems: 'center', justifyContent: 'center',
+                          borderRadius: 4, minHeight: 24, padding: '3px 4px',
+                          background: br ? '#fdf2f8' : 'transparent',
+                          border: br ? '1px dashed #fbcfe8' : '1px dashed #f1f5f9',
+                          color: br ? '#9d174d' : '#cbd5e1',
+                          fontFamily: "'IBM Plex Mono', monospace", fontSize: 9.5, fontWeight: 600,
+                        }}>
+                          {br ? `${br.start}–${br.end} (${br.minutes}')` : '·'}
+                        </div>
+                      );
+                    })
+                  )}
+                </>
+              )}
+            </Fragment>
+            );
+          })}
         </div>
+          );
+        })()}
 
         {/* Footer */}
         <div style={{ textAlign: 'center', marginTop: 32, paddingTop: 16,

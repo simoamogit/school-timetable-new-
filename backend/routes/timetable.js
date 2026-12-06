@@ -6,6 +6,74 @@ const rateLimit = require('../middleware/rateLimit');
 
 const NOTE_KINDS = ['note', 'homework', 'test'];
 const normKind = k => (NOTE_KINDS.includes(k) ? k : 'note');
+const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+const VALID_DAYS = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
+
+function parseBellSchedule(raw) {
+  try {
+    const parsed = JSON.parse(raw || '[]');
+    if (Array.isArray(parsed)) return { default: parsed, byDay: {} };
+    if (parsed && typeof parsed === 'object') {
+      return {
+        default: Array.isArray(parsed.default) ? parsed.default : [],
+        byDay: parsed.byDay && typeof parsed.byDay === 'object' && !Array.isArray(parsed.byDay)
+          ? parsed.byDay
+          : {},
+      };
+    }
+    return { default: [], byDay: {} };
+  } catch {
+    return { default: [], byDay: {} };
+  }
+}
+
+function sanitizeBellEntries(list) {
+  if (!Array.isArray(list)) return null;
+  const cleaned = [];
+  for (const item of list) {
+    const hour = Number(item?.hour);
+    const start = typeof item?.start === 'string' ? item.start.trim() : '';
+    const end = typeof item?.end === 'string' ? item.end.trim() : '';
+    const ms = TIME_RE.exec(start);
+    const me = TIME_RE.exec(end);
+    if (!Number.isInteger(hour) || hour < 1 || hour > 12 || !ms || !me) return null;
+    const sMin = Number(ms[1]) * 60 + Number(ms[2]);
+    const eMin = Number(me[1]) * 60 + Number(me[2]);
+    if (eMin <= sMin) return null;
+    cleaned.push({ hour, start, end, sMin, eMin });
+  }
+  cleaned.sort((a, b) => a.hour - b.hour);
+  for (let i = 1; i < cleaned.length; i++) {
+    if (cleaned[i].hour === cleaned[i - 1].hour) return null;
+    if (cleaned[i].sMin < cleaned[i - 1].eMin) return null;
+  }
+  return cleaned.map(({ hour, start, end }) => ({ hour, start, end }));
+}
+
+function sanitizeBellSchedule(input) {
+  if (Array.isArray(input)) {
+    const def = sanitizeBellEntries(input);
+    return def ? { default: def, byDay: {} } : null;
+  }
+  if (input && typeof input === 'object') {
+    const def = input.default === undefined ? [] : sanitizeBellEntries(input.default);
+    if (!def) return null;
+    const byDay = {};
+    if (input.byDay !== undefined) {
+      if (!input.byDay || typeof input.byDay !== 'object' || Array.isArray(input.byDay)) return null;
+      for (const [day, entries] of Object.entries(input.byDay)) {
+        if (!VALID_DAYS.includes(day)) return null;
+        if (Array.isArray(entries) && entries.length === 0) continue;
+        const clean = sanitizeBellEntries(entries);
+        if (!clean) return null;
+        byDay[day] = clean;
+      }
+    }
+    return { default: def, byDay };
+  }
+  return null;
+}
 
 const router = express.Router();
 
@@ -83,6 +151,7 @@ router.get('/view/:token', rateLimit({ max: 60 }), async (req, res) => {
         schoolDays: JSON.parse(s?.school_days || '[]'),
         hoursPerDay: s?.hours_per_day || 6,
         hiddenHours: JSON.parse(s?.hidden_hours || '[]'),
+        bellSchedule: parseBellSchedule(s?.bell_schedule),
       },
       slots: slR.rows, notes: nR.rows, substitutions: subR.rows, vacations: vacR.rows, materials: matR.rows,
     });
@@ -117,6 +186,7 @@ router.get('/all', async (req, res) => {
         theme: s?.theme || 'dark',
         avatarColor: s?.avatar_color || '#2563eb',
         hiddenHours: JSON.parse(s?.hidden_hours || '[]'),
+        bellSchedule: parseBellSchedule(s?.bell_schedule),
       },
       slots: slR.rows,
       notes: nR.rows,
@@ -142,6 +212,7 @@ router.get('/settings', async (req, res) => {
       theme: s.theme || 'dark',
       avatarColor: s.avatar_color || '#2563eb',
       hiddenHours: JSON.parse(s.hidden_hours || '[]'),
+      bellSchedule: parseBellSchedule(s.bell_schedule),
     });
   } catch (e) { res.status(500).json({ error: 'Errore server' }); }
 });
@@ -213,6 +284,22 @@ router.post('/settings/avatar', async (req, res) => {
   try {
     await pool.query(`UPDATE user_settings SET avatar_color=$1 WHERE user_id=$2`, [avatarColor, req.user.id]);
     res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: 'Errore server' }); }
+});
+
+router.post('/settings/bell-schedule', async (req, res) => {
+  const sanitized = sanitizeBellSchedule(req.body.bellSchedule);
+  if (!sanitized) return res.status(400).json({ error: 'Orari non validi o sovrapposti' });
+  try {
+    await pool.query(
+      `UPDATE user_settings SET bell_schedule=$1 WHERE user_id=$2`,
+      [JSON.stringify(sanitized), req.user.id]
+    );
+    await logChange(req.user.id, 'bell_schedule_updated', {
+      count: sanitized.default.length,
+      customDays: Object.keys(sanitized.byDay),
+    });
+    res.json({ ok: true, bellSchedule: sanitized });
   } catch (e) { res.status(500).json({ error: 'Errore server' }); }
 });
 
@@ -412,7 +499,11 @@ router.get('/export', async (req, res) => {
     res.json({
       version: 5,
       exportedAt: new Date().toISOString(),
-      settings: { schoolDays: JSON.parse(s?.school_days || '[]'), hoursPerDay: s?.hours_per_day || 6 },
+      settings: {
+        schoolDays: JSON.parse(s?.school_days || '[]'),
+        hoursPerDay: s?.hours_per_day || 6,
+        bellSchedule: parseBellSchedule(s?.bell_schedule),
+      },
       slots: slR.rows, notes: nR.rows, substitutions: subR.rows, vacations: vacR.rows, materials: matR.rows
     });
   } catch (e) { res.status(500).json({ error: 'Errore export' }); }
@@ -427,6 +518,13 @@ router.post('/import', async (req, res) => {
     await client.query('BEGIN');
     await client.query(`UPDATE user_settings SET school_days=$1, hours_per_day=$2, setup_complete=1 WHERE user_id=$3`,
       [JSON.stringify(settings.schoolDays), settings.hoursPerDay, req.user.id]);
+    if (settings.bellSchedule) {
+      const sanitized = sanitizeBellSchedule(settings.bellSchedule);
+      if (sanitized) {
+        await client.query(`UPDATE user_settings SET bell_schedule=$1 WHERE user_id=$2`,
+          [JSON.stringify(sanitized), req.user.id]);
+      }
+    }
     await client.query('DELETE FROM slots WHERE user_id=$1', [req.user.id]);
     await client.query('DELETE FROM notes WHERE user_id=$1', [req.user.id]);
     await client.query('DELETE FROM substitutions WHERE user_id=$1', [req.user.id]);

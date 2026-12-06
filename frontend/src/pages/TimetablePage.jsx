@@ -16,6 +16,17 @@ import {
   filterCellNotesForWeek,
   filterCellSubsForWeek,
 } from '../utils/weeks.js';
+import {
+  normalizeBellSchedule,
+  normalizeBellScheduleConfig,
+  generateBellSchedule,
+  validateBellScheduleConfig,
+  getBreaksFromSchedule,
+  getBellEntryForHour,
+  hasCustomBellSchedule,
+  getWeeklyBreakRow,
+  parseTimeToMinutes,
+} from '../utils/bellSchedule.js';
 import DatePicker from '../components/DatePicker.jsx';
 import LoadingIndicator from '../components/LoadingIndicator.jsx';
 import TextField from '../components/TextField.jsx';
@@ -31,7 +42,7 @@ const isTouchDevice = typeof window !== 'undefined'
 
 // ─── Icona Material Symbols ─────────────────────────────────────────────────
 function Icon({ name, size = 20, filled = false, style }) {
-  return <span className={`icon${filled ? ' filled' : ''}`} style={{ fontSize: size, ...style }}>{name}</span>;
+  return <span aria-hidden="true" className={`icon${filled ? ' filled' : ''}`} style={{ fontSize: size, ...style }}>{name}</span>;
 }
 
 // ─── Clock ────────────────────────────────────────────────────────────────────
@@ -64,7 +75,7 @@ function ClockWidget() {
 }
 
 // ─── TimetableCell ────────────────────────────────────────────────────────────
-function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [], isLocked, isDragOver, isDragging,
+function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [], bellTimeLabel = null, isLocked, isDragOver, isDragging,
   vacation, onExpand, onClick, onDragStart, onDragOver, onDragLeave, onDrop }) {
   const isEmpty = !slot?.subject && slot?.slot_type !== 'free';
   const isFree = slot?.slot_type === 'free';
@@ -126,12 +137,26 @@ function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [
         display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
       }}>
         {isFree ? (
-          <span style={{
-            fontSize: 9, color: 'var(--on-free-container)', fontFamily: 'var(--mono)',
-            fontWeight: 700, letterSpacing: '0.05em'
-          }}>LIBERA</span>
+          <>
+            <span style={{
+              fontSize: 9, color: 'var(--on-free-container)', fontFamily: 'var(--mono)',
+              fontWeight: 700, letterSpacing: '0.05em'
+            }}>LIBERA</span>
+            {bellTimeLabel && (
+              <span style={{ fontSize: 8.5, color: 'var(--on-free-container)', fontFamily: 'var(--mono)', opacity: 0.8, marginTop: 2 }}>
+                {bellTimeLabel}
+              </span>
+            )}
+          </>
         ) : isEmpty ? (
-          <Icon name={isLocked ? 'lock' : 'add'} size={16} style={{ color: 'var(--outline)' }} />
+          <>
+            <Icon name={isLocked ? 'lock' : 'add'} size={16} style={{ color: 'var(--outline)' }} />
+            {bellTimeLabel && (
+              <span style={{ fontSize: 8.5, color: 'var(--text3)', fontFamily: 'var(--mono)', marginTop: 2 }}>
+                {bellTimeLabel}
+              </span>
+            )}
+          </>
         ) : (
           <>
             <span style={{
@@ -140,6 +165,14 @@ function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [
             }}>
               {slot.subject}
             </span>
+            {bellTimeLabel && (
+              <span style={{
+                fontSize: 8.5, color: getContrastText(slot.color), fontFamily: 'var(--mono)',
+                opacity: 0.85, marginTop: 2,
+              }}>
+                {bellTimeLabel}
+              </span>
+            )}
             {cellMaterials.length > 0 && (
               <span
                 title={`Materiale: ${cellMaterials.map(m => m.item).join(', ')}`}
@@ -991,13 +1024,137 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
 function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggleLock,
   theme, onThemeChange, fileRef, hiddenHours, onRestoreHour, avatarColor, onAvatarColorChange,
   shareToken, onCreateShare, onDeleteShare, onLogout,
-  vacations, onAddVacation, onEditVacation, onDeleteVacation }) {
+  vacations, onAddVacation, onEditVacation, onDeleteVacation,
+  initialTab = 'general', bellSchedule = [], schoolDays = [], maxHour = 6, onSaveBellSchedule }) {
   const confirmDialog = useConfirm();
   const showSnackbar = useSnackbar();
 
-  const [tab, setTab] = useState('general');
+  const [tab, setTab] = useState(initialTab);
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
   const [changelog, setChangelog] = useState([]);
   const [clLoading, setClLoading] = useState(false);
+
+  const [bellConfigDraft, setBellConfigDraft] = useState(() => normalizeBellScheduleConfig(bellSchedule));
+  const [selectedBellDay, setSelectedBellDay] = useState(null); // null = Tutti i giorni
+  const [savingBell, setSavingBell] = useState(false);
+
+  useEffect(() => {
+    setBellConfigDraft(normalizeBellScheduleConfig(bellSchedule));
+  }, [bellSchedule]);
+
+  const hasDayOverride = selectedBellDay
+    ? Array.isArray(bellConfigDraft.byDay?.[selectedBellDay]) && bellConfigDraft.byDay[selectedBellDay].length > 0
+    : false;
+
+  const activeRawEntries = selectedBellDay
+    ? (hasDayOverride ? bellConfigDraft.byDay[selectedBellDay] : bellConfigDraft.default)
+    : bellConfigDraft.default;
+
+  const bellDraft = useMemo(
+    () => normalizeBellSchedule(activeRawEntries, maxHour),
+    [activeRawEntries, maxHour]
+  );
+
+  const [presetStart, setPresetStart] = useState(() => bellDraft[0]?.start || '08:00');
+  const [presetLessonMin, setPresetLessonMin] = useState(() => {
+    const first = bellDraft[0];
+    const diff = first ? (parseTimeToMinutes(first.end) - parseTimeToMinutes(first.start)) : 60;
+    return [40, 45, 50, 55, 60].includes(diff) ? diff : 60;
+  });
+  const [presetBreakAfter, setPresetBreakAfter] = useState(() => {
+    const br = getBreaksFromSchedule(bellDraft)[0];
+    return br ? br.afterHour : 0;
+  });
+  const [presetBreakMin, setPresetBreakMin] = useState(() => {
+    const br = getBreaksFromSchedule(bellDraft)[0];
+    return br && [10, 15, 20, 25, 30].includes(br.minutes) ? br.minutes : 15;
+  });
+
+  useEffect(() => {
+    setPresetStart(bellDraft[0]?.start || '08:00');
+    const firstDiff = bellDraft[0] ? (parseTimeToMinutes(bellDraft[0].end) - parseTimeToMinutes(bellDraft[0].start)) : 60;
+    setPresetLessonMin([40, 45, 50, 55, 60].includes(firstDiff) ? firstDiff : 60);
+    const br = getBreaksFromSchedule(bellDraft)[0];
+    setPresetBreakAfter(br ? br.afterHour : 0);
+    setPresetBreakMin(br && [10, 15, 20, 25, 30].includes(br.minutes) ? br.minutes : 15);
+  }, [selectedBellDay, bellSchedule, maxHour]);
+
+  const bellValidation = useMemo(() => validateBellScheduleConfig(bellConfigDraft), [bellConfigDraft]);
+
+  const setActiveEntries = (nextEntries) => {
+    setBellConfigDraft(prev => {
+      if (selectedBellDay) {
+        return {
+          ...prev,
+          byDay: { ...prev.byDay, [selectedBellDay]: nextEntries },
+        };
+      }
+      return { ...prev, default: nextEntries };
+    });
+  };
+
+  const applyBellPreset = () => {
+    setActiveEntries(generateBellSchedule({
+      firstStart: presetStart,
+      lessonMinutes: presetLessonMin,
+      hoursCount: maxHour,
+      breakAfterHour: presetBreakAfter,
+      breakMinutes: presetBreakAfter > 0 ? presetBreakMin : 0,
+    }));
+  };
+
+  const updateBellRow = (hour, field, val) => {
+    const updated = bellDraft.map(row => row.hour === hour ? { ...row, [field]: val } : row);
+    setActiveEntries(updated);
+  };
+
+  const clearDayOverride = () => {
+    if (!selectedBellDay) return;
+    setBellConfigDraft(prev => {
+      const nextByDay = { ...prev.byDay };
+      delete nextByDay[selectedBellDay];
+      return { ...prev, byDay: nextByDay };
+    });
+  };
+
+  const saveBell = async () => {
+    if (!bellValidation.valid || !onSaveBellSchedule) return;
+    setSavingBell(true);
+    try {
+      const payload = {
+        default: bellConfigDraft.default.length > 0 || Object.keys(bellConfigDraft.byDay).length > 0
+          ? bellConfigDraft.default
+          : bellDraft,
+        byDay: bellConfigDraft.byDay,
+      };
+      await onSaveBellSchedule(payload);
+    } catch (e) {
+      showSnackbar(e?.response?.data?.error || 'Errore nel salvataggio degli orari');
+    } finally {
+      setSavingBell(false);
+    }
+  };
+
+  const resetBell = async () => {
+    const emptyCfg = { default: [], byDay: {} };
+    setBellConfigDraft(emptyCfg);
+    setSelectedBellDay(null);
+    setPresetStart('08:00');
+    setPresetLessonMin(60);
+    setPresetBreakAfter(0);
+    setPresetBreakMin(15);
+    if (!onSaveBellSchedule) return;
+    setSavingBell(true);
+    try {
+      await onSaveBellSchedule(emptyCfg);
+    } catch {
+      showSnackbar('Errore nel ripristino');
+    } finally {
+      setSavingBell(false);
+    }
+  };
 
   const loadChangelog = async () => {
     setClLoading(true);
@@ -1024,6 +1181,7 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
       case 'sub_added': return `Supplenza: ${details.substitute} · ${details.day} (${new Date(details.sub_date).toLocaleDateString('it-IT')})`;
       case 'material_added': return `Zaino: "${details.item}" aggiunto per ${details.subject}`;
       case 'material_deleted': return `Zaino: "${details.item}" rimosso da ${details.subject}`;
+      case 'bell_schedule_updated': return 'Orari campanella aggiornati';
       case 'timetable_reset': return 'Orario riconfigurato: tutte le materie sono state cancellate';
       default: return action;
     }
@@ -1036,7 +1194,7 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
     { id: 'general', label: 'Generale', icon: 'tune' },
     { id: 'vacations', label: 'Vacanze', icon: 'beach_access' },
     { id: 'share', label: 'Link', icon: 'link' },
-    { id: 'hours', label: 'Ore', icon: 'schedule' },
+    { id: 'hours', label: 'Orari', icon: 'schedule' },
     { id: 'changelog', label: 'Log', icon: 'history' },
   ];
 
@@ -1062,7 +1220,7 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
       <div className="modal" style={{ maxWidth: 440, display: 'flex', flexDirection: 'column', maxHeight: '88dvh', padding: 0, overflow: 'hidden' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '20px 20px 0' }}>
           <h2 style={{ fontSize: 20, fontWeight: 400 }}>Impostazioni</h2>
-          <button onClick={onClose} className="btn-icon"><Icon name="close" /></button>
+          <button onClick={onClose} className="btn-icon" aria-label="Chiudi impostazioni"><Icon name="close" /></button>
         </div>
 
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '16px 20px 0' }}>
@@ -1178,24 +1336,260 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
           )}
 
           {tab === 'hours' && (
-            <div>
-              <p style={{ fontSize: 13, color: 'var(--text2)', marginBottom: 'var(--space-200)' }}>
-                Ore nascoste dalla tabella.
-              </p>
-              {hiddenHours.length === 0 ? (
-                <div className="empty-state">Nessuna ora nascosta.<br />Hover sul numero ora → clicca ×</div>
-              ) : (
-                hiddenHours.sort((a, b) => a - b).map(h => (
-                  <div key={h} style={{
-                    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                    padding: '10px 12px', background: 'var(--surface-container-low)', borderRadius: 'var(--radius-md)', marginBottom: 6
-                  }}>
-                    <span style={{ fontFamily: 'var(--mono)', fontSize: 14 }}>{h}ª ora</span>
-                    <button className="btn-ghost" onClick={() => onRestoreHour(h)}
-                      style={{ padding: '5px 14px', fontSize: 13 }}>Ripristina</button>
+            <div style={{ paddingBottom: 16 }}>
+              <div style={{
+                background: 'var(--surface-container-low)',
+                borderRadius: 'var(--radius-lg)',
+                padding: 14,
+                marginBottom: 16,
+              }}>
+                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)', marginBottom: 4 }}>
+                  Campanella e intervallo
+                </div>
+                <p style={{ fontSize: 12, color: 'var(--text2)', marginBottom: 10, lineHeight: 1.45 }}>
+                  Imposta l'orario base o scegli un giorno specifico se fai ricreazione a un'ora diversa.
+                </p>
+
+                {schoolDays.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+                    <button
+                      type="button"
+                      className={`chip${selectedBellDay === null ? ' selected' : ''}`}
+                      onClick={() => setSelectedBellDay(null)}
+                      aria-pressed={selectedBellDay === null}
+                      style={{ padding: '5px 11px', fontSize: 11.5 }}
+                    >
+                      Tutti i giorni
+                    </button>
+                    {schoolDays.map(d => {
+                      const customized = Array.isArray(bellConfigDraft.byDay?.[d]) && bellConfigDraft.byDay[d].length > 0;
+                      const active = selectedBellDay === d;
+                      return (
+                        <button
+                          key={d}
+                          type="button"
+                          className={`chip${active ? ' selected' : ''}`}
+                          onClick={() => setSelectedBellDay(d)}
+                          aria-label={`Orario ${d}`}
+                          aria-pressed={active}
+                          style={{ padding: '5px 10px', fontSize: 11.5 }}
+                        >
+                          {d.slice(0, 3)}
+                          {customized && (
+                            <span aria-hidden="true" style={{
+                              width: 6, height: 6, borderRadius: '50%',
+                              background: active ? 'var(--primary)' : 'var(--tertiary)',
+                              display: 'inline-block',
+                            }} />
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
-                ))
+                )}
+
+                {selectedBellDay && (
+                  <div style={{
+                    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+                    padding: '7px 10px', borderRadius: 'var(--radius-md)', marginBottom: 10,
+                    background: hasDayOverride ? 'var(--tertiary-container)' : 'var(--surface-container)',
+                    color: hasDayOverride ? 'var(--on-tertiary-container)' : 'var(--text2)',
+                    fontSize: 11.5,
+                  }}>
+                    <span>
+                      {hasDayOverride
+                        ? `Orario personalizzato per ${selectedBellDay}`
+                        : `Eredita da "Tutti i giorni"`}
+                    </span>
+                    {hasDayOverride && (
+                      <button
+                        type="button"
+                        onClick={clearDayOverride}
+                        style={{
+                          background: 'none', border: 'none', color: 'inherit', fontWeight: 700,
+                          fontSize: 11, padding: '2px 6px', textDecoration: 'underline',
+                        }}
+                      >
+                        Usa orario base
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 10 }}>
+                  <div>
+                    <label htmlFor="bell-first-start" className="label">Inizio 1ª ora</label>
+                    <input
+                      id="bell-first-start"
+                      type="time"
+                      value={presetStart}
+                      onChange={e => setPresetStart(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="bell-lesson-min" className="label">Durata modulo</label>
+                    <select
+                      id="bell-lesson-min"
+                      value={presetLessonMin}
+                      onChange={e => setPresetLessonMin(Number(e.target.value))}
+                    >
+                      {[40, 45, 50, 55, 60].map(m => (
+                        <option key={m} value={m}>{m} min</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
+                  <div>
+                    <label htmlFor="bell-break-after" className="label">Intervallo</label>
+                    <select
+                      id="bell-break-after"
+                      value={presetBreakAfter}
+                      onChange={e => setPresetBreakAfter(Number(e.target.value))}
+                    >
+                      <option value={0}>Nessuno</option>
+                      {Array.from({ length: Math.max(0, maxHour - 1) }, (_, i) => i + 1).map(h => (
+                        <option key={h} value={h}>Dopo {h}ª ora</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="bell-break-min" className="label">Durata pausa</label>
+                    <select
+                      id="bell-break-min"
+                      value={presetBreakMin}
+                      disabled={presetBreakAfter === 0}
+                      onChange={e => setPresetBreakMin(Number(e.target.value))}
+                      style={{ opacity: presetBreakAfter === 0 ? 0.5 : 1 }}
+                    >
+                      {[10, 15, 20, 25, 30].map(m => (
+                        <option key={m} value={m}>{m} min</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  className="btn-tonal"
+                  onClick={applyBellPreset}
+                  style={{ width: '100%', padding: '9px 14px', fontSize: 13, fontWeight: 600 }}
+                >
+                  Applica schema
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 12 }}>
+                {bellDraft.map((entry, idx) => {
+                  const sMin = parseTimeToMinutes(entry.start);
+                  const eMin = parseTimeToMinutes(entry.end);
+                  const dur = sMin !== null && eMin !== null && eMin > sMin ? eMin - sMin : null;
+                  const next = bellDraft[idx + 1];
+                  const nextStartMin = next ? parseTimeToMinutes(next.start) : null;
+                  const gap = next && eMin !== null && nextStartMin !== null ? nextStartMin - eMin : 0;
+
+                  return (
+                    <Fragment key={entry.hour}>
+                      <div style={{
+                        display: 'grid',
+                        gridTemplateColumns: '44px 1fr auto 1fr 44px',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '8px 10px',
+                        background: 'var(--surface-container-low)',
+                        borderRadius: 'var(--radius-md)',
+                      }}>
+                        <span style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 700, color: 'var(--text)' }}>
+                          {entry.hour}ª
+                        </span>
+                        <input
+                          type="time"
+                          aria-label={`Inizio ${entry.hour}ª ora`}
+                          value={entry.start}
+                          onChange={e => updateBellRow(entry.hour, 'start', e.target.value)}
+                        />
+                        <span style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--text3)' }}>→</span>
+                        <input
+                          type="time"
+                          aria-label={`Fine ${entry.hour}ª ora`}
+                          value={entry.end}
+                          onChange={e => updateBellRow(entry.hour, 'end', e.target.value)}
+                        />
+                        <span style={{
+                          fontFamily: 'var(--mono)', fontSize: 10, textAlign: 'right',
+                          color: dur ? 'var(--text3)' : 'var(--danger)', fontWeight: 600,
+                        }}>
+                          {dur ? `${dur}'` : 'Err'}
+                        </span>
+                      </div>
+                      {gap >= 5 && (
+                        <div style={{
+                          display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+                          padding: '5px 10px', borderRadius: 'var(--radius-full)',
+                          background: 'var(--tertiary-container)', color: 'var(--on-tertiary-container)',
+                          fontFamily: 'var(--mono)', fontSize: 10, fontWeight: 600, letterSpacing: '0.04em',
+                        }}>
+                          ☕ Intervallo · {gap} min ({entry.end} – {next.start})
+                        </div>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </div>
+
+              {!bellValidation.valid && (
+                <div style={{
+                  padding: '9px 12px', borderRadius: 'var(--radius-md)', marginBottom: 12,
+                  background: 'var(--error-container)', color: 'var(--on-error-container)',
+                  fontSize: 12, fontWeight: 500,
+                }}>
+                  {bellValidation.error}
+                </div>
               )}
+
+              <div style={{ display: 'flex', gap: 8, marginBottom: 20 }}>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={!bellValidation.valid || savingBell}
+                  onClick={saveBell}
+                  style={{ flex: 2, padding: '10px 14px' }}
+                >
+                  {savingBell ? 'Salvataggio...' : 'Salva orari'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  disabled={savingBell}
+                  onClick={resetBell}
+                  style={{ flex: 1, padding: '10px 10px', fontSize: 12 }}
+                >
+                  Ripristina standard
+                </button>
+              </div>
+
+              <div style={{ borderTop: '1px solid var(--outline-variant)', paddingTop: 16 }}>
+                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)', marginBottom: 6 }}>
+                  Ore nascoste dalla tabella
+                </div>
+                {hiddenHours.length === 0 ? (
+                  <div className="empty-state" style={{ padding: '14px 12px' }}>
+                    Nessuna ora nascosta.<br />Hover sul numero ora → clicca ×
+                  </div>
+                ) : (
+                  hiddenHours.sort((a, b) => a - b).map(h => (
+                    <div key={h} style={{
+                      display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                      padding: '10px 12px', background: 'var(--surface-container-low)', borderRadius: 'var(--radius-md)', marginBottom: 6
+                    }}>
+                      <span style={{ fontFamily: 'var(--mono)', fontSize: 14 }}>{h}ª ora</span>
+                      <button className="btn-ghost" onClick={() => onRestoreHour(h)}
+                        style={{ padding: '5px 14px', fontSize: 13 }}>Ripristina</button>
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
           )}
 
@@ -1381,6 +1775,7 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
     return vacations.find(v => date >= v.start_date && date <= v.end_date) || null;
   }, [vacations, weekDates]);
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsTab, setSettingsTab] = useState('general');
   // Schermi piccoli: 05:00–14:00 apre "Oggi", il resto della giornata "Domani".
   // Su schermi grandi si parte dall'orario settimanale.
   const [view, setView] = useState(() => (isSmallScreen() ? autoDayView() : 'week'));
@@ -1629,6 +2024,23 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
     await api.post('/timetable/settings/avatar', { avatarColor: color });
   };
 
+  const handleSaveBellSchedule = async (nextSchedule) => {
+    const res = await api.post('/timetable/settings/bell-schedule', { bellSchedule: nextSchedule });
+    const saved = res.data.bellSchedule || { default: [], byDay: {} };
+    setSettings(prev => {
+      const next = prev ? { ...prev, bellSchedule: saved } : prev;
+      try {
+        const cached = localStorage.getItem('timetable_cache');
+        if (cached && next) {
+          const parsed = JSON.parse(cached);
+          localStorage.setItem('timetable_cache', JSON.stringify({ ...parsed, settings: next }));
+        }
+      } catch (_) { }
+      return next;
+    });
+    showSnackbar(hasCustomBellSchedule(saved) ? 'Orari campanella salvati' : 'Orari standard ripristinati');
+  };
+
   const toggleTimetableHidden = () => {
     const v = !timetableHidden;
     setTimetableHidden(v);
@@ -1751,7 +2163,7 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
             <Icon name={timetableHidden ? 'visibility_off' : 'visibility'} />
           </button>
 
-          <button onClick={() => setShowSettings(true)} title="Impostazioni e profilo" aria-label="Impostazioni e profilo"
+          <button onClick={() => { setSettingsTab('general'); setShowSettings(true); }} title="Impostazioni e profilo" aria-label="Impostazioni e profilo"
             style={{
               display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0,
               background: 'var(--surface-container-highest)', border: 'none',
@@ -1786,6 +2198,7 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
           onToggleTask={handleToggleTask}
           onTogglePack={handleTogglePack}
           onOpenBackpack={() => chooseView('backpack')}
+          onOpenBellSettings={() => { setSettingsTab('hours'); setShowSettings(true); }}
           onExpand={(day, hour, iso) => setDetails({ day, hour, iso })}
         />
       ) : view === 'backpack' ? (
@@ -1908,11 +2321,15 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
           </div>
 
           <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+          {(() => {
+            const bellCfg = settings?.bellSchedule;
+            const hasCustomBell = hasCustomBellSchedule(bellCfg);
+            return (
           <div style={{
             display: 'grid',
-            gridTemplateColumns: `44px repeat(${days.length}, minmax(90px, 1fr))`,
+            gridTemplateColumns: `${hasCustomBell ? 50 : 44}px repeat(${days.length}, minmax(90px, 1fr))`,
             gap: 4,
-            minWidth: days.length * 93 + 47
+            minWidth: days.length * 93 + (hasCustomBell ? 54 : 47)
           }}>
             <div />
             {days.map(day => {
@@ -1964,28 +2381,38 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
               );
             })}
 
-            {hours.map(hour => (
+            {hours.map((hour, hIdx) => {
+              const bellEntry = hasCustomBell ? getBellEntryForHour(bellCfg, hour) : null;
+              const nextHour = hours[hIdx + 1];
+              const breakRow = hasCustomBell && nextHour ? getWeeklyBreakRow(bellCfg, days, hour, nextHour) : null;
+              return (
               <Fragment key={hour}>
                 <div
                   style={{
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    background: 'var(--surface-container-low)',
+                    display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+                    gap: 1, background: 'var(--surface-container-low)', padding: hasCustomBell ? '14px 2px 6px' : '4px 2px',
                     borderRadius: 'var(--radius-md)', position: 'relative', minHeight: 44, cursor: 'default'
                   }}
                   onMouseEnter={e => { const b = e.currentTarget.querySelector('.hhb'); if (b) b.style.opacity = '1'; }}
                   onMouseLeave={e => { const b = e.currentTarget.querySelector('.hhb'); if (b) b.style.opacity = '0.45'; }}>
-                  <span style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 600, color: 'var(--text2)' }}>
+                  <span style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 600, color: 'var(--text2)', lineHeight: 1.1 }}>
                     {hour}
                   </span>
+                  {bellEntry && (
+                    <span style={{ fontFamily: 'var(--mono)', fontSize: 9, color: 'var(--text3)', lineHeight: 1 }}>
+                      {bellEntry.start}
+                    </span>
+                  )}
                   <button className="hhb" onClick={() => toggleHideHour(hour)}
                     title={`Nascondi ora ${hour}`}
+                    aria-label={`Nascondi ora ${hour}`}
                     style={{
-                      position: 'absolute', top: 2, right: 2, width: 22, height: 22, minWidth: 0, minHeight: 0,
+                      position: 'absolute', top: 2, right: 2, width: 18, height: 18, minWidth: 0, minHeight: 0,
                       fontSize: 10, background: 'var(--surface-container-highest)', border: 'none', borderRadius: '50%',
                       color: 'var(--text3)', display: 'flex', alignItems: 'center', justifyContent: 'center',
                       opacity: 0.45, transition: 'opacity var(--motion-effects-fast)', cursor: 'pointer', padding: 0, lineHeight: 1
                     }}>
-                    <Icon name="close" size={12} />
+                    <Icon name="close" size={11} />
                   </button>
                 </div>
 
@@ -2002,6 +2429,10 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
                     : [];
                   const isOver = dragOver?.day === day && dragOver?.hour === hour;
                   const isDragging = dragFrom?.day === day && dragFrom?.hour === hour;
+                  const dayEntry = hasCustomBell ? getBellEntryForHour(bellCfg, hour, day) : null;
+                  const bellTimeLabel = bellEntry && dayEntry && (dayEntry.start !== bellEntry.start || dayEntry.end !== bellEntry.end)
+                    ? `${dayEntry.start}–${dayEntry.end}`
+                    : null;
 
                   return (
                     <TimetableCell
@@ -2011,6 +2442,7 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
                       cellNotes={cellNotes}
                       cellSubs={cellSubs}
                       cellMaterials={cellMaterials}
+                      bellTimeLabel={bellTimeLabel}
                       isLocked={isLocked}
                       isDragOver={isOver}
                       isDragging={isDragging}
@@ -2032,9 +2464,62 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
                     />
                   );
                 })}
+
+                {breakRow && (
+                  <>
+                    <div
+                      data-testid={`week-break-${hour}`}
+                      style={{
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        background: 'var(--surface-container-low)', borderRadius: 'var(--radius-sm)',
+                        minHeight: 24, fontSize: 11, opacity: 0.85,
+                      }}
+                    >
+                      ☕
+                    </div>
+                    {breakRow.allUniform ? (
+                      <div
+                        data-testid={`week-break-uniform-${hour}`}
+                        style={{
+                          gridColumn: `2 / span ${days.length}`,
+                          display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+                          background: 'var(--tertiary-container)', color: 'var(--on-tertiary-container)',
+                          borderRadius: 'var(--radius-sm)', padding: '3px 10px', minHeight: 24,
+                          fontFamily: 'var(--mono)', fontSize: 10, fontWeight: 600, letterSpacing: '0.04em',
+                        }}
+                      >
+                        INTERVALLO · {breakRow.uniformBreak.start}–{breakRow.uniformBreak.end} · {breakRow.uniformBreak.minutes} min
+                      </div>
+                    ) : (
+                      days.map(day => {
+                        const br = breakRow.byDay[day];
+                        return (
+                          <div
+                            key={`week-br-${day}-${hour}`}
+                            data-testid={br ? `week-break-${day}-${hour}` : undefined}
+                            style={{
+                              display: 'flex', alignItems: 'center', justifyContent: 'center',
+                              borderRadius: 'var(--radius-sm)', minHeight: 24, padding: '2px 4px',
+                              background: br ? 'var(--tertiary-container)' : 'var(--surface-container-low)',
+                              color: br ? 'var(--on-tertiary-container)' : 'var(--text3)',
+                              opacity: br ? 1 : 0.4,
+                              fontFamily: 'var(--mono)', fontSize: 9.5, fontWeight: 600,
+                              whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                            }}
+                          >
+                            {br ? `Pausa ${br.start}–${br.end}` : '·'}
+                          </div>
+                        );
+                      })
+                    )}
+                  </>
+                )}
               </Fragment>
-            ))}
+              );
+            })}
           </div>
+            );
+          })()}
           </div>
         </div>
       )}
@@ -2159,6 +2644,11 @@ export default function TimetablePage({ user, onLogout, theme, onThemeChange, is
           onAddVacation={handleAddVacation}
           onEditVacation={handleEditVacation}
           onDeleteVacation={handleDeleteVacation}
+          initialTab={settingsTab}
+          bellSchedule={settings?.bellSchedule || []}
+          schoolDays={days}
+          maxHour={maxHour}
+          onSaveBellSchedule={handleSaveBellSchedule}
         />
       )}
     </div>
