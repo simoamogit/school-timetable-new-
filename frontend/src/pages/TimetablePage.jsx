@@ -6,7 +6,14 @@ import BackpackPage from './BackpackPage.jsx';
 import QuickAddModal from '../components/QuickAddModal.jsx';
 import DetailsModal from '../components/DetailsModal.jsx';
 import { todayIso, fromIso, autoDayView, isSmallScreen, TASK_KINDS, isTask } from '../utils/dates.js';
-import { getMaterialsForSlot, MATERIAL_SUGGESTIONS, normalizeSubject } from '../utils/materials.js';
+import {
+  getMaterialsForSlot,
+  getUniqueSubjects,
+  findMatchingSubject,
+  filterSubjectSuggestions,
+  MATERIAL_SUGGESTIONS,
+  normalizeSubject,
+} from '../utils/materials.js';
 import { getNoteSubject, resolveTaskPlacement } from '../utils/tasks.js';
 import {
   getWeekBounds,
@@ -367,7 +374,28 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
   const [tab, setTab] = useState(initialTab || (isLocked ? 'notes' : 'edit'));
   const [subject, setSubject] = useState(cell.subject || '');
   const [color, setColor] = useState(cell.color || SUBJECT_COLORS[0]);
+  const [colorTouched, setColorTouched] = useState(Boolean(cell.subject));
   const [slotType, setSlotType] = useState(cell.slot_type || 'subject');
+
+  const existingSubjects = useMemo(() => getUniqueSubjects(slots), [slots]);
+  const suggestedSubjects = useMemo(
+    () => filterSubjectSuggestions(existingSubjects, subject),
+    [existingSubjects, subject]
+  );
+
+  const handleSubjectInputChange = (val) => {
+    setSubject(val);
+    const match = findMatchingSubject(existingSubjects, val);
+    if (match && !colorTouched) {
+      setColor(match.color);
+    }
+  };
+
+  const pickExistingSubject = (item) => {
+    setSubject(item.subject);
+    setColor(item.color);
+    setColorTouched(false);
+  };
 
   const initialEditTarget = useMemo(() => (
     initialEditNoteId ? notes.find(n => n.id === initialEditNoteId) || null : null
@@ -589,7 +617,7 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
             </h2>
             {isLocked && <span style={{ fontSize: 11, color: 'var(--warning)', fontFamily: 'var(--mono)' }}>BLOCCATO</span>}
           </div>
-          <button onClick={onClose} className="btn-icon"><Icon name="close" /></button>
+          <button onClick={onClose} className="btn-icon" aria-label="Chiudi"><Icon name="close" /></button>
         </div>
 
         {/* Zona centrale: scrolla SOLO se il contenuto non entra nei 88vh
@@ -611,16 +639,61 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
               {slotType === 'subject' && (
                 <>
                   <TextField label="Nome materia" placeholder="es. Matematica" value={subject}
-                    onChange={e => setSubject(e.target.value)}
-                    onKeyDown={e => e.key === 'Enter' && saveSlot()} autoFocus={!isTouchDevice} style={{ marginBottom: 'var(--space-200)' }} />
+                    onChange={e => handleSubjectInputChange(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && saveSlot()} autoFocus={!isTouchDevice} style={{ marginBottom: 'var(--space-150)' }} />
+
+                  {existingSubjects.length > 0 && (
+                    <div style={{ marginBottom: 'var(--space-200)' }}>
+                      <label className="label" style={{ marginBottom: 6 }}>Materie già inserite</label>
+                      {suggestedSubjects.length > 0 ? (
+                        <div data-testid="subject-quick-chips" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                          {suggestedSubjects.map(item => {
+                            const selected = normalizeSubject(subject) === normalizeSubject(item.subject);
+                            return (
+                              <button
+                                key={item.subject}
+                                type="button"
+                                className={`chip${selected ? ' selected' : ''}`}
+                                onClick={() => pickExistingSubject(item)}
+                                aria-pressed={selected}
+                                style={{
+                                  padding: '5px 11px',
+                                  fontSize: 12,
+                                  borderColor: selected ? item.color : undefined,
+                                }}
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  style={{
+                                    width: 9,
+                                    height: 9,
+                                    borderRadius: '50%',
+                                    background: item.color,
+                                    flexShrink: 0,
+                                  }}
+                                />
+                                {item.subject}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: 11.5, color: 'var(--text3)' }}>
+                          Nuova materia — scegli il colore qui sotto.
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <div className="form-group">
                     <label className="label">Colore</label>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
                       {SUBJECT_COLORS.map(c => (
-                        <button key={c} onClick={() => setColor(c)} style={{
-                          width: 32, height: 32, borderRadius: 'var(--radius-sm)', background: c, padding: 0,
-                          border: color === c ? '2px solid var(--text)' : '2px solid transparent',
-                        }} />
+                        <button key={c} type="button" onClick={() => { setColor(c); setColorTouched(true); }}
+                          aria-label={`Colore ${c}`} style={{
+                            width: 32, height: 32, borderRadius: 'var(--radius-sm)', background: c, padding: 0,
+                            border: color === c ? '2px solid var(--text)' : '2px solid transparent',
+                          }} />
                       ))}
                     </div>
                   </div>

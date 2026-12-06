@@ -4,6 +4,8 @@ import {
   getMaterialsForSlot,
   buildPackingListForDay,
   getUniqueSubjects,
+  findMatchingSubject,
+  filterSubjectSuggestions,
 } from './materials.js';
 
 const baseSettings = {
@@ -23,6 +25,14 @@ test('getUniqueSubjects extracts and sorts unique non-free subjects', () => {
   assert.equal(res[0].subject, 'Chimica');
   assert.equal(res[1].subject, 'Motoria');
   assert.equal(res[1].color, '#10b981');
+
+  assert.deepEqual(findMatchingSubject(res, ' chimica '), { subject: 'Chimica', color: '#435CC8' });
+  assert.equal(findMatchingSubject(res, 'Storia'), null);
+
+  assert.equal(filterSubjectSuggestions(res, '').length, 2);
+  assert.deepEqual(filterSubjectSuggestions(res, 'mot').map(s => s.subject), ['Motoria']);
+  // Exact match keeps all suggestions visible so user can still switch easily
+  assert.equal(filterSubjectSuggestions(res, 'Chimica').length, 2);
 });
 
 test('getMaterialsForSlot matches subject-wide and slot-specific materials case-insensitively', () => {

@@ -35,6 +35,20 @@ export function getUniqueSubjects(slots = []) {
   return [...map.values()].sort((a, b) => a.subject.localeCompare(b.subject, 'it'));
 }
 
+export function findMatchingSubject(subjects = [], name = '') {
+  const key = normalizeSubject(name);
+  if (!key) return null;
+  return subjects.find(s => normalizeSubject(s.subject) === key) || null;
+}
+
+export function filterSubjectSuggestions(subjects = [], query = '') {
+  const q = normalizeSubject(query);
+  if (!q) return subjects;
+  const exact = subjects.some(s => normalizeSubject(s.subject) === q);
+  if (exact) return subjects;
+  return subjects.filter(s => normalizeSubject(s.subject).includes(q));
+}
+
 /**
  * Returns all materials required for a given slot (subject, day, hour).
  * A material matches if:
