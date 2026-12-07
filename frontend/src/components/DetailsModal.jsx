@@ -56,7 +56,7 @@ export default function DetailsModal({ day, hour, iso = null, weekRange = null, 
     return (
       <div key={n.id} style={{
         display: 'flex', gap: 14, alignItems: 'flex-start', padding: '16px 18px', marginBottom: 10,
-        borderRadius: 'var(--radius-lg)', background: `var(--${n.kind}-container)`, color: `var(--on-${n.kind}-container)`,
+        borderRadius: 'var(--r-lg)', background: `var(--${n.kind}-container)`, color: `var(--on-${n.kind}-container)`,
         opacity: n.done ? 0.6 : 1,
       }}>
         <button className={`task-check${n.done ? ' on' : ''}`} onClick={() => onToggleTask?.(n.id, !n.done)}
@@ -106,12 +106,12 @@ export default function DetailsModal({ day, hour, iso = null, weekRange = null, 
     <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="modal" role="dialog" aria-label="Dettaglio ingrandito"
         style={{ maxHeight: '92dvh', overflowY: 'auto', maxWidth: 600 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+        <div className="flex justify-between items-start gap-3">
           <div>
-            <div style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--text3)', letterSpacing: '0.1em', marginBottom: 6 }}>
+            <div className="font-mono text-[11px] font-semibold text-on-surface-variant tracking-[0.1em] mb-1.5">
               {day.toUpperCase()} · ORA {hour}{iso ? ` · ${fromIso(iso).toLocaleDateString('it-IT', { day: '2-digit', month: 'short' }).toUpperCase()}` : ''}
             </div>
-            <h2 style={{ fontSize: 28, fontWeight: 400, lineHeight: 1.15 }}>{title}</h2>
+            <h2 className="font-display text-2xl sm:text-[28px] font-bold leading-tight text-on-surface">{title}</h2>
           </div>
           <button className="btn-icon" onClick={onClose} aria-label="Chiudi"><span className="icon">close</span></button>
         </div>
@@ -121,7 +121,7 @@ export default function DetailsModal({ day, hour, iso = null, weekRange = null, 
         {subs.length > 0 && <>
           {sectionLabel('SUPPLENZE')}
           {subs.map(s => (
-            <div key={s.id} style={{ padding: '16px 18px', marginBottom: 10, borderRadius: 'var(--radius-lg)',
+            <div key={s.id} style={{ padding: '16px 18px', marginBottom: 10, borderRadius: 'var(--r-lg)',
               background: 'var(--warning-container)', color: 'var(--on-warning-container)' }}>
               <div style={{ fontSize: 22, fontWeight: 700, lineHeight: 1.25, wordBreak: 'break-word' }}>{s.substitute}</div>
               <div style={{ fontSize: 14, marginTop: 6, opacity: 0.9 }}>
@@ -138,7 +138,7 @@ export default function DetailsModal({ day, hour, iso = null, weekRange = null, 
         {plain.length > 0 && <>
           {sectionLabel('NOTE')}
           {plain.map(n => (
-            <div key={n.id} style={{ padding: '16px 18px', marginBottom: 10, borderRadius: 'var(--radius-lg)',
+            <div key={n.id} style={{ padding: '16px 18px', marginBottom: 10, borderRadius: 'var(--r-lg)',
               background: 'var(--surface-container-lowest)', color: 'var(--text)', display: 'flex', gap: 10, alignItems: 'flex-start' }}>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 20, lineHeight: 1.35, wordBreak: 'break-word' }}>{n.content}</div>
@@ -166,7 +166,7 @@ export default function DetailsModal({ day, hour, iso = null, weekRange = null, 
             {cellMaterials.map(m => (
               <div key={m.id} style={{
                 display: 'inline-flex', alignItems: 'center', gap: 8,
-                padding: '10px 14px', borderRadius: 'var(--radius-md)',
+                padding: '10px 14px', borderRadius: 'var(--r-md)',
                 background: 'var(--secondary-container)', color: 'var(--on-secondary-container)',
                 fontSize: 15, fontWeight: 500,
               }}>

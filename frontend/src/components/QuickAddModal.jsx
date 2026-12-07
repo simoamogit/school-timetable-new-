@@ -192,15 +192,15 @@ export default function QuickAddModal({
     <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="modal" role="dialog" aria-label="Aggiungi nota, compito o verifica"
         style={{ maxHeight: '90dvh', overflowY: 'auto', maxWidth: 520 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-          <h2 style={{ fontSize: 20, fontWeight: 400 }}>Aggiungi</h2>
+        <div className="flex justify-between items-center mb-4">
+          <h2 className="font-display text-xl font-bold text-on-surface">Aggiungi</h2>
           <button className="btn-icon" onClick={onClose} aria-label="Chiudi"><span className="icon">close</span></button>
         </div>
 
-        <div style={{ display: 'flex', gap: 6, marginBottom: 'var(--space-200)' }}>
+        <div className="flex gap-1.5 mb-4">
           {Object.entries(TASK_KINDS).map(([k, v]) => (
             <button key={k} type="button" onClick={() => changeKind(k)} className={kind === k ? 'btn-tonal' : 'btn-ghost'}
-              style={{ flex: 1, padding: 9, fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+              style={{ flex: 1, padding: '9px 10px', fontSize: 13 }}>
               <span className="icon" style={{ fontSize: 16 }}>{v.icon}</span> {v.label}
             </button>
           ))}
@@ -298,7 +298,7 @@ export default function QuickAddModal({
             style={{
               background: placement.subjectFoundOnDay ? 'var(--secondary-container)' : 'var(--warning-container)',
               color: placement.subjectFoundOnDay ? 'var(--on-secondary-container)' : 'var(--on-warning-container)',
-              borderRadius: 'var(--radius-md)',
+              borderRadius: 'var(--r-md)',
               padding: '10px 12px',
               marginBottom: 'var(--space-150)',
               fontSize: 12,

@@ -18,53 +18,53 @@ export default function BackpackCard({
     <section
       aria-label={title}
       data-testid="backpack-card"
-      style={{
-        background: allPacked ? 'var(--success-container)' : 'var(--surface-container)',
-        color: allPacked ? 'var(--on-success-container)' : 'var(--text)',
-        borderRadius: 'var(--radius-lg)',
-        padding: compact ? '14px 16px' : '16px 18px',
-        marginBottom: 18,
-        transition: 'background-color var(--motion-effects-default)',
-      }}
+      className={`rounded-2xl border transition-colors ${
+        allPacked
+          ? 'bg-success-container/70 border-success/35 text-on-success-container'
+          : 'bg-surface-container-lowest border-outline-variant text-on-surface'
+      } ${compact ? 'p-4' : 'p-5'}`}
     >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-          <div style={{
-            width: 34, height: 34, borderRadius: 'var(--radius-md)', flexShrink: 0,
-            background: allPacked ? 'var(--success)' : 'var(--primary-container)',
-            color: allPacked ? 'var(--on-success)' : 'var(--on-primary-container)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-          }}>
-            <span className="icon filled" style={{ fontSize: 19 }}>
+      <div className="flex items-center justify-between gap-3 mb-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div
+            className={`w-9 h-9 rounded-xl shrink-0 flex items-center justify-center ${
+              allPacked
+                ? 'bg-success text-on-success'
+                : 'bg-primary-container text-on-primary-container'
+            }`}
+          >
+            <span className="icon filled text-[20px]">
               {allPacked ? 'check_circle' : 'backpack'}
             </span>
           </div>
-          <div style={{ minWidth: 0 }}>
-            <div style={{
-              fontFamily: 'var(--mono)', fontSize: 10, fontWeight: 700,
-              letterSpacing: '0.09em', opacity: 0.85,
-            }}>
+          <div className="min-w-0">
+            <div className="font-mono text-[10px] font-bold tracking-[0.09em] opacity-80 truncate">
               {title}
             </div>
-            <div style={{ fontSize: 14, fontWeight: 600 }}>
+            <div className="text-[15px] font-semibold leading-snug">
               {allPacked
                 ? 'Cartella pronta, non manca nulla!'
-                : `${packedCount} su ${total} ${total === 1 ? 'oggetto pronto' : 'oggetti pronti'}`}
+                : (
+                  <>
+                    <span className="tabular-nums">{packedCount}</span> su{' '}
+                    <span className="tabular-nums">{total}</span>{' '}
+                    {total === 1 ? 'oggetto pronto' : 'oggetti pronti'}
+                  </>
+                )}
             </div>
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+        <div className="flex items-center gap-1.5 shrink-0">
           {packedCount > 0 && onResetPack && (
             <button
               type="button"
-              className="btn-ghost"
               onClick={() => onResetPack(dateIso, items)}
-              style={{
-                padding: '5px 10px', fontSize: 11, whiteSpace: 'nowrap',
-                borderColor: allPacked ? 'currentColor' : 'var(--outline-variant)',
-                color: 'inherit',
-              }}
+              className={`px-3 py-1.5 min-h-[36px] rounded-full text-xs font-medium border transition-colors whitespace-nowrap ${
+                allPacked
+                  ? 'border-current/40 hover:bg-black/5'
+                  : 'border-outline-variant text-on-surface-variant hover:bg-surface-container'
+              }`}
             >
               Svuota spunte
             </button>
@@ -72,34 +72,33 @@ export default function BackpackCard({
           {onOpenManage && (
             <button
               type="button"
-              className="btn-icon"
               onClick={onOpenManage}
               title="Gestisci materiali"
               aria-label="Gestisci materiali dello zaino"
-              style={{ color: 'inherit', minWidth: 34, minHeight: 34 }}
+              className="btn-icon w-9 h-9 min-w-[36px] min-h-[36px]"
             >
-              <span className="icon" style={{ fontSize: 18 }}>tune</span>
+              <span className="icon text-[19px]">tune</span>
             </button>
           )}
         </div>
       </div>
 
       {/* Progress bar */}
-      <div style={{
-        height: 5, borderRadius: 'var(--radius-full)',
-        background: allPacked ? 'rgba(0,0,0,0.12)' : 'var(--surface-container-highest)',
-        overflow: 'hidden', marginBottom: 12,
-      }}>
-        <div style={{
-          width: `${pct}%`, height: '100%',
-          background: allPacked ? 'var(--success)' : 'var(--primary)',
-          borderRadius: 'var(--radius-full)',
-          transition: 'width 250ms ease',
-        }} />
+      <div
+        className={`h-1.5 rounded-full overflow-hidden mb-3.5 ${
+          allPacked ? 'bg-black/10 dark:bg-white/15' : 'bg-surface-container-highest'
+        }`}
+      >
+        <div
+          className={`h-full rounded-full transition-all duration-300 ${
+            allPacked ? 'bg-success' : 'bg-primary'
+          }`}
+          style={{ width: `${pct}%` }}
+        />
       </div>
 
       {/* Checklist items */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div className="flex flex-col gap-2">
         {items.map(entry => {
           const hoursLabel = entry.hours.length === 1
             ? `${entry.hours[0]}ª ora`
@@ -112,44 +111,42 @@ export default function BackpackCard({
               onClick={() => onTogglePack(entry.id, dateIso, !entry.packed)}
               aria-pressed={entry.packed}
               aria-label={`Segna "${entry.item}" per ${entry.subjectDisplay} come ${entry.packed ? 'da mettere' : 'nello zaino'}`}
-              style={{
-                display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10, width: '100%', textAlign: 'left',
-                padding: '9px 12px', borderRadius: 'var(--radius-md)', border: 'none',
-                background: entry.packed
-                  ? (allPacked ? 'rgba(255,255,255,0.22)' : 'var(--surface-container-low)')
-                  : 'var(--surface-container-lowest)',
-                color: 'var(--text)',
-                opacity: entry.packed ? 0.72 : 1,
-                cursor: 'pointer',
-              }}
+              className={`w-full min-h-[46px] flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl border text-left transition-colors ${
+                entry.packed
+                  ? 'bg-success-container text-on-success-container border-success/30'
+                  : 'bg-surface-container-low hover:bg-surface-container border-outline-variant/80 text-on-surface'
+              }`}
             >
+              <span className="flex items-center gap-2.5 min-w-0 flex-1">
+                <span
+                  aria-hidden="true"
+                  className={`w-5 h-5 rounded-md border-2 flex items-center justify-center shrink-0 transition-colors ${
+                    entry.packed
+                      ? 'bg-success border-success text-on-success'
+                      : 'border-outline text-transparent'
+                  }`}
+                >
+                  {entry.packed && <span className="icon text-[14px]">check</span>}
+                </span>
+
+                <span
+                  className={`text-sm font-medium break-words min-w-0 ${
+                    entry.packed ? 'line-through opacity-85' : ''
+                  }`}
+                >
+                  {entry.item}
+                </span>
+              </span>
+
               <span
-                aria-hidden="true"
-                className={`task-check${entry.packed ? ' on' : ''}`}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 whitespace-nowrap"
                 style={{
-                  color: entry.packed ? 'var(--success)' : 'var(--primary)',
+                  background: entry.color || 'var(--secondary-container)',
+                  color: getContrastText(entry.color),
                 }}
               >
-                {entry.packed && <span className="icon" style={{ fontSize: 14 }}>check</span>}
-              </span>
-
-              <span style={{
-                flex: '1 1 120px', fontSize: 14, fontWeight: 500,
-                textDecoration: entry.packed ? 'line-through' : 'none',
-                minWidth: 0, wordBreak: 'break-word',
-              }}>
-                {entry.item}
-              </span>
-
-              <span style={{
-                display: 'inline-flex', alignItems: 'center', gap: 5,
-                padding: '3px 8px', borderRadius: 'var(--radius-full)',
-                background: entry.color || 'var(--secondary-container)',
-                color: getContrastText(entry.color),
-                fontSize: 11, fontWeight: 600, flexShrink: 0,
-              }}>
                 <span>{entry.subjectDisplay}</span>
-                <span style={{ fontFamily: 'var(--mono)', fontSize: 10, opacity: 0.85 }}>
+                <span className="font-mono text-[10px] opacity-85 tabular-nums">
                   · {hoursLabel}
                 </span>
               </span>

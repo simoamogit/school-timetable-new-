@@ -56,35 +56,6 @@ function Icon({ name, size = 20, filled = false, style }) {
   return <span aria-hidden="true" className={`icon${filled ? ' filled' : ''}`} style={{ fontSize: size, ...style }}>{name}</span>;
 }
 
-// ─── Clock ────────────────────────────────────────────────────────────────────
-function ClockWidget() {
-  const [now, setNow] = useState(new Date());
-  useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(t);
-  }, []);
-  return (
-    <div style={{
-      position: 'fixed', bottom: 'var(--space-200)', right: 'var(--space-200)', zIndex: 30,
-      background: 'var(--surface-container)', borderRadius: 'var(--radius-md)',
-      padding: '8px 14px', textAlign: 'right', boxShadow: 'var(--elevation-1)'
-    }}>
-      <div style={{
-        fontFamily: 'var(--mono)', fontSize: 17, fontWeight: 600,
-        color: 'var(--text)', letterSpacing: '0.04em'
-      }}>
-        {now.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-      </div>
-      <div style={{
-        fontFamily: 'var(--mono)', fontSize: 9, color: 'var(--text3)',
-        marginTop: 2, letterSpacing: '0.04em'
-      }}>
-        {now.toLocaleDateString('it-IT', { weekday: 'short', day: '2-digit', month: 'short' }).toUpperCase()}
-      </div>
-    </div>
-  );
-}
-
 // ─── TimetableCell ────────────────────────────────────────────────────────────
 function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [], bellTimeLabel = null, isLocked, isDragOver, isDragging,
   vacation, onExpand, onClick, onDragStart, onDragOver, onDragLeave, onDrop }) {
@@ -144,7 +115,7 @@ function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [
       <div style={{
         background: isFree ? 'var(--free-container)' : isEmpty ? 'var(--surface-container-low)' : slot.color,
         border: isEmpty ? '1px dashed var(--outline-variant)' : 'none',
-        borderRadius: 'var(--radius-md)', padding: '6px 4px', minHeight: 56,
+        borderRadius: 'var(--r-md)', padding: '6px 4px', minHeight: 56,
         display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
       }}>
         {isFree ? (
@@ -189,7 +160,7 @@ function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [
                 title={`Materiale: ${cellMaterials.map(m => m.item).join(', ')}`}
                 style={{
                   display: 'inline-flex', alignItems: 'center', gap: 2, marginTop: 3,
-                  padding: '1px 6px', borderRadius: 'var(--radius-full)',
+                  padding: '1px 6px', borderRadius: 'var(--r-full)',
                   background: 'rgba(0,0,0,0.12)', color: getContrastText(slot.color),
                   fontSize: 9, fontWeight: 700, fontFamily: 'var(--mono)',
                 }}
@@ -210,7 +181,7 @@ function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [
           display: 'flex', alignItems: 'stretch', gap: 0,
           background: current.kind === 'sub' ? 'var(--warning-container)' : taskKind ? `var(--${taskKind}-container)` : 'var(--surface-container-high)',
           color: current.kind === 'sub' ? 'var(--on-warning-container)' : taskKind ? `var(--on-${taskKind}-container)` : 'var(--text2)',
-          borderRadius: 'var(--radius-sm)', minHeight: 26,
+          borderRadius: 'var(--r-sm)', minHeight: 26,
         }}>
           <button
             onClick={e => changePage(e, -1)}
@@ -263,7 +234,7 @@ function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [
         <div style={{
           position: 'absolute', top: 0, left: 0, right: 0, height: 56,
           background: `color-mix(in srgb, ${vacation.color} 6%, transparent)`,
-          borderRadius: 'var(--radius-md)', pointerEvents: 'none',
+          borderRadius: 'var(--r-md)', pointerEvents: 'none',
           display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
           paddingBottom: 3,
         }}>
@@ -326,7 +297,7 @@ function VacationModal({ onClose, onSave, existing }) {
         {nights > 0 && (
           <div style={{
             background: 'var(--secondary-container)', color: 'var(--on-secondary-container)',
-            borderRadius: 'var(--radius-md)', padding: '8px 12px',
+            borderRadius: 'var(--r-md)', padding: '8px 12px',
             marginBottom: 'var(--space-150)', fontSize: 12, fontFamily: 'var(--mono)'
           }}>
             {nights} {nights === 1 ? 'giorno' : 'giorni'} di vacanza
@@ -348,7 +319,7 @@ function VacationModal({ onClose, onSave, existing }) {
         {name && (
           <div style={{
             background: `color-mix(in srgb, ${color} 18%, var(--surface-container-lowest))`,
-            borderRadius: 'var(--radius-md)', padding: '10px 14px', marginBottom: 'var(--space-200)',
+            borderRadius: 'var(--r-md)', padding: '10px 14px', marginBottom: 'var(--space-200)',
             display: 'flex', alignItems: 'center', gap: 10
           }}>
             <div style={{ width: 10, height: 10, borderRadius: '50%', background: color, flexShrink: 0 }} />
@@ -641,18 +612,15 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
   return (
     <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ display: 'flex', flexDirection: 'column', maxHeight: '88dvh', padding: 0, overflow: 'hidden' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', padding: '20px 20px 0' }}>
+        <div className="flex justify-between items-start px-5 pt-5">
           <div>
-            <div style={{
-              fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--text3)',
-              letterSpacing: '0.1em', marginBottom: 4
-            }}>
+            <div className="font-mono text-[10.5px] font-semibold text-on-surface-variant tracking-[0.1em] mb-1">
               {cell.day.toUpperCase()} · ORA {cell.hour}
             </div>
-            <h2 style={{ fontSize: 20, fontWeight: 400 }}>
+            <h2 className="font-display text-xl font-bold text-on-surface">
               {slotType === 'free' ? 'Ora libera' : cell.subject || 'Cella vuota'}
             </h2>
-            {isLocked && <span style={{ fontSize: 11, color: 'var(--warning)', fontFamily: 'var(--mono)' }}>BLOCCATO</span>}
+            {isLocked && <span className="font-mono text-[11px] font-semibold text-warning">BLOCCATO</span>}
           </div>
           <button onClick={onClose} className="btn-icon" aria-label="Chiudi"><Icon name="close" /></button>
         </div>
@@ -728,7 +696,7 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                       {SUBJECT_COLORS.map(c => (
                         <button key={c} type="button" onClick={() => { setColor(c); setColorTouched(true); }}
                           aria-label={`Colore ${c}`} style={{
-                            width: 32, height: 32, borderRadius: 'var(--radius-sm)', background: c, padding: 0,
+                            width: 32, height: 32, borderRadius: 'var(--r-sm)', background: c, padding: 0,
                             border: color === c ? '2px solid var(--text)' : '2px solid transparent',
                           }} />
                       ))}
@@ -736,7 +704,7 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                   </div>
                   <div style={{
                     background: color, padding: '10px 14px', marginBottom: 'var(--space-200)',
-                    borderRadius: 'var(--radius-md)'
+                    borderRadius: 'var(--r-md)'
                   }}>
                     <span style={{ fontWeight: 600, fontSize: 14, color: getContrastText(color) }}>{subject || 'Anteprima'}</span>
                   </div>
@@ -745,7 +713,7 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
 
               {slotType === 'free' && (
                 <div style={{
-                  background: 'var(--free-container)', borderRadius: 'var(--radius-md)',
+                  background: 'var(--free-container)', borderRadius: 'var(--r-md)',
                   padding: '12px 16px', marginBottom: 'var(--space-200)', color: 'var(--on-free-container)', fontSize: 13
                 }}>
                   Mostrata come buco / ora libera nella tabella.
@@ -790,7 +758,7 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                 )}
                 {noteDate && addDateOk && (resolvedAddDay !== cell.day || resolvedAddHour !== cell.hour) && (
                   <div style={{
-                    marginTop: 8, padding: '8px 10px', borderRadius: 'var(--radius-sm)', fontSize: 12,
+                    marginTop: 8, padding: '8px 10px', borderRadius: 'var(--r-sm)', fontSize: 12,
                     background: addPlacement.subjectFoundOnDay ? 'var(--secondary-container)' : 'var(--warning-container)',
                     color: addPlacement.subjectFoundOnDay ? 'var(--on-secondary-container)' : 'var(--on-warning-container)',
                   }}>
@@ -852,7 +820,7 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                         )}
                         {editNoteDate && editDateOk && (editNoteDay !== n.day || editNoteHour !== n.hour) && (
                           <div data-testid="edit-auto-move" style={{
-                            marginTop: 8, padding: '8px 10px', borderRadius: 'var(--radius-sm)', fontSize: 12,
+                            marginTop: 8, padding: '8px 10px', borderRadius: 'var(--r-sm)', fontSize: 12,
                             background: editPlacement?.subjectFoundOnDay ? 'var(--secondary-container)' : 'var(--warning-container)',
                             color: editPlacement?.subjectFoundOnDay ? 'var(--on-secondary-container)' : 'var(--on-warning-container)',
                           }}>
@@ -1419,8 +1387,8 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
   return (
     <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ maxWidth: 440, display: 'flex', flexDirection: 'column', maxHeight: '88dvh', padding: 0, overflow: 'hidden' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '20px 20px 0' }}>
-          <h2 style={{ fontSize: 20, fontWeight: 400 }}>Impostazioni</h2>
+        <div className="flex justify-between items-center px-5 pt-5">
+          <h2 className="font-display text-xl font-bold text-on-surface">Impostazioni</h2>
           <button onClick={onClose} className="btn-icon" aria-label="Chiudi impostazioni"><Icon name="close" /></button>
         </div>
 
@@ -1520,7 +1488,7 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
                 <div>
                   <div style={{
                     background: 'var(--surface-container-low)',
-                    borderRadius: 'var(--radius-md)', padding: '10px 12px', marginBottom: 10,
+                    borderRadius: 'var(--r-md)', padding: '10px 12px', marginBottom: 10,
                     fontFamily: 'var(--mono)', fontSize: 11, wordBreak: 'break-all', color: 'var(--text2)'
                   }}>
                     {shareUrl}
@@ -1540,7 +1508,7 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
             <div style={{ paddingBottom: 16 }}>
               <div style={{
                 background: 'var(--surface-container-low)',
-                borderRadius: 'var(--radius-lg)',
+                borderRadius: 'var(--r-lg)',
                 padding: 14,
                 marginBottom: 16,
               }}>
@@ -1592,7 +1560,7 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
                 {selectedBellDay && (
                   <div style={{
                     display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
-                    padding: '7px 10px', borderRadius: 'var(--radius-md)', marginBottom: 10,
+                    padding: '7px 10px', borderRadius: 'var(--r-md)', marginBottom: 10,
                     background: hasDayOverride ? 'var(--tertiary-container)' : 'var(--surface-container)',
                     color: hasDayOverride ? 'var(--on-tertiary-container)' : 'var(--text2)',
                     fontSize: 11.5,
@@ -1699,7 +1667,7 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
                         gap: 6,
                         padding: '8px 10px',
                         background: 'var(--surface-container-low)',
-                        borderRadius: 'var(--radius-md)',
+                        borderRadius: 'var(--r-md)',
                       }}>
                         <span style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 700, color: 'var(--text)' }}>
                           {entry.hour}ª
@@ -1727,7 +1695,7 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
                       {gap >= 5 && (
                         <div style={{
                           display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-                          padding: '5px 10px', borderRadius: 'var(--radius-full)',
+                          padding: '5px 10px', borderRadius: 'var(--r-full)',
                           background: 'var(--tertiary-container)', color: 'var(--on-tertiary-container)',
                           fontFamily: 'var(--mono)', fontSize: 10, fontWeight: 600, letterSpacing: '0.04em',
                         }}>
@@ -1741,7 +1709,7 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
 
               {!bellValidation.valid && (
                 <div style={{
-                  padding: '9px 12px', borderRadius: 'var(--radius-md)', marginBottom: 12,
+                  padding: '9px 12px', borderRadius: 'var(--r-md)', marginBottom: 12,
                   background: 'var(--error-container)', color: 'var(--on-error-container)',
                   fontSize: 12, fontWeight: 500,
                 }}>
@@ -1782,7 +1750,7 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
                   hiddenHours.sort((a, b) => a - b).map(h => (
                     <div key={h} style={{
                       display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                      padding: '10px 12px', background: 'var(--surface-container-low)', borderRadius: 'var(--radius-md)', marginBottom: 6
+                      padding: '10px 12px', background: 'var(--surface-container-low)', borderRadius: 'var(--r-md)', marginBottom: 6
                     }}>
                       <span style={{ fontFamily: 'var(--mono)', fontSize: 14 }}>{h}ª ora</span>
                       <button className="btn-ghost" onClick={() => onRestoreHour(h)}
@@ -1842,7 +1810,7 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
                   return (
                     <div key={vac.id} style={{
                       background: `color-mix(in srgb, ${vac.color} 12%, var(--surface-container-lowest))`,
-                      borderRadius: 'var(--radius-md)',
+                      borderRadius: 'var(--r-md)',
                       padding: '12px 14px', marginBottom: 8,
                       opacity: isPast ? 0.55 : 1,
                     }}>
@@ -1853,14 +1821,14 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
                             {isActive && (
                               <span style={{
                                 fontFamily: 'var(--mono)', fontSize: 9, fontWeight: 700,
-                                background: vac.color, color: 'var(--surface)', borderRadius: 'var(--radius-xs)',
+                                background: vac.color, color: 'var(--surface)', borderRadius: 'var(--r-xs)',
                                 padding: '1px 5px'
                               }}>IN CORSO</span>
                             )}
                             {isPast && (
                               <span style={{
                                 fontFamily: 'var(--mono)', fontSize: 9, color: 'var(--text3)',
-                                background: 'var(--surface-container-high)', borderRadius: 'var(--radius-xs)', padding: '1px 5px'
+                                background: 'var(--surface-container-high)', borderRadius: 'var(--r-xs)', padding: '1px 5px'
                               }}>PASSATA</span>
                             )}
                           </div>
@@ -2310,486 +2278,828 @@ export default function TimetablePage({
     showSnackbar('Link revocato');
   };
 
+  const [mobileWeekDay, setMobileWeekDay] = useState(null);
+
   if (loading) return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16, justifyContent: 'center', alignItems: 'center', height: '100vh' }}>
+    <div className="min-h-screen bg-surface flex flex-col gap-4 justify-center items-center">
       <LoadingIndicator size={48} contained />
-      <span style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--text3)', letterSpacing: '0.1em' }}>
+      <span className="font-mono text-[11px] font-semibold text-on-surface-variant tracking-[0.12em]">
         CARICAMENTO...
       </span>
     </div>
   );
 
-  const allHours = Array.from({ length: settings?.hoursPerDay || 6 }, (_, i) => i + 1);
   const maxHour = Math.min((settings?.hoursPerDay || 6) + extraHours, 10);
   const allHoursExtended = Array.from({ length: maxHour }, (_, i) => i + 1);
   const hours = allHoursExtended.filter(h => !hiddenHours.includes(h));
   const days = settings?.schoolDays || [];
+  const todayStr = todayIso();
+  const todayDayLabel = ['Domenica', 'Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato'][new Date().getDay()];
+  const activeMobileWeekDay = (mobileWeekDay && days.includes(mobileWeekDay))
+    ? mobileWeekDay
+    : (days.includes(todayDayLabel) ? todayDayLabel : days[0]);
 
   const addExtraHour = () => { const v = extraHours + 1; setExtraHours(v); localStorage.setItem('extra_hours', v); setFabOpen(false); };
   const removeExtraHour = () => { const v = extraHours - 1; setExtraHours(v); localStorage.setItem('extra_hours', v); setFabOpen(false); };
 
-  return (
-    <div style={{ minHeight: '100vh', background: 'var(--bg)', paddingTop: 'var(--header-h)' }}>
+  const openFirstEmptyOrQuickAdd = () => {
+    if (isLocked) {
+      setQuickAdd('homework');
+      return;
+    }
+    const targetDays = activeMobileWeekDay ? [activeMobileWeekDay, ...days.filter(d => d !== activeMobileWeekDay)] : days;
+    for (const d of targetDays) {
+      for (const h of hours) {
+        const sl = getSlot(d, h);
+        if (!sl?.subject && sl?.slot_type !== 'free') {
+          openCell(d, h, 'edit');
+          return;
+        }
+      }
+    }
+    if (days[0] && hours[0]) openCell(activeMobileWeekDay || days[0], hours[0], 'edit');
+  };
 
-      {/* ── Navbar: fixed (non sticky) così resta sempre visibile senza
-          dipendere dal contenitore di scroll di una pagina o di un antenato */}
-      <header style={{
-        background: 'var(--surface-container)', borderBottom: '1px solid var(--border)',
-        padding: '0 8px', height: 'var(--header-h)', gap: 4,
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        position: 'fixed', top: 0, left: 0, right: 0, zIndex: 50, overflowX: 'auto'
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
-          <span style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--text3)', letterSpacing: '0.1em', padding: '0 6px' }}>
+  const navItems = [
+    {
+      id: 'day',
+      label: 'Oggi',
+      icon: 'today',
+      active: view === 'today' || view === 'tomorrow',
+      onClick: () => chooseView('today'),
+    },
+    {
+      id: 'week',
+      label: 'Orario',
+      icon: 'calendar_view_week',
+      active: view === 'week',
+      onClick: () => chooseView('week'),
+    },
+    {
+      id: 'backpack',
+      label: 'Zaino',
+      icon: 'backpack',
+      active: view === 'backpack',
+      onClick: () => chooseView('backpack'),
+    },
+    {
+      id: 'stats',
+      label: 'Statistiche',
+      icon: 'bar_chart',
+      active: view === 'stats',
+      onClick: () => chooseView('stats'),
+    },
+  ];
+
+  const bellCfg = settings?.bellSchedule;
+  const hasCustomBell = hasCustomBellSchedule(bellCfg);
+
+  return (
+    <div className="min-h-screen bg-surface text-on-surface flex flex-col">
+      {/* Desktop Sticky Top Header (>= lg) */}
+      <header className="hidden lg:block sticky top-0 z-40 h-16 bg-surface/92 backdrop-blur-md border-b border-outline-variant">
+        <div className="max-w-7xl mx-auto px-6 h-full flex items-center justify-between gap-4">
+          <div className="flex items-center gap-6 min-w-0">
+            <div className="flex items-center gap-2.5 shrink-0">
+              <div className="w-8 h-8 rounded-lg bg-primary text-on-primary flex items-center justify-center">
+                <Icon name="menu_book" size={18} />
+              </div>
+              <span className="font-display font-bold text-sm tracking-tight text-on-surface whitespace-nowrap">
+                ORARIO SCOLASTICO
+              </span>
+            </div>
+
+            <nav className="flex items-center gap-1" aria-label="Navigazione principale">
+              {navItems.map(item => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={item.onClick}
+                  aria-pressed={item.active}
+                  className={`px-3.5 py-1.5 min-h-[38px] rounded-full text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                    item.active
+                      ? 'bg-secondary-container text-on-secondary-container font-semibold'
+                      : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+                  }`}
+                >
+                  <Icon name={item.icon} size={18} filled={item.active} />
+                  <span>{item.label}</span>
+                </button>
+              ))}
+            </nav>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {!isOnline && (
+              <span className="font-mono text-[10px] font-bold px-2.5 py-1 rounded-full bg-error-container text-on-error-container whitespace-nowrap">
+                OFFLINE
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={toggleLock}
+              title={isLocked ? 'Orario bloccato — tocca per sbloccare' : 'Orario sbloccato — tocca per bloccare'}
+              aria-label={isLocked ? 'Orario bloccato' : 'Orario sbloccato'}
+              className={`btn-icon w-9 h-9 min-w-[36px] min-h-[36px] ${isLocked ? 'text-warning' : ''}`}
+            >
+              <Icon name={isLocked ? 'lock' : 'lock_open'} size={20} filled={isLocked} />
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleTimetableHidden}
+              title={timetableHidden ? 'Mostra tabella' : 'Nascondi tabella'}
+              aria-label={timetableHidden ? 'Mostra tabella' : 'Nascondi tabella'}
+              className={`btn-icon w-9 h-9 min-w-[36px] min-h-[36px] ${timetableHidden ? 'text-primary' : ''}`}
+            >
+              <Icon name={timetableHidden ? 'visibility_off' : 'visibility'} size={20} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setSettingsTab('share'); setShowSettings(true); }}
+              className="btn-ghost px-3.5 py-1.5 min-h-[36px] text-xs font-semibold whitespace-nowrap"
+            >
+              <Icon name="share" size={16} />
+              Condividi
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setSettingsTab('general'); setShowSettings(true); }}
+              title="Impostazioni"
+              aria-label="Impostazioni"
+              className="btn-icon w-9 h-9 min-w-[36px] min-h-[36px]"
+            >
+              <Icon name="settings" size={20} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setSettingsTab('general'); setShowSettings(true); }}
+              title="Profilo e impostazioni"
+              aria-label="Profilo e impostazioni"
+              className="w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold shrink-0 border border-outline-variant/60 transition-transform active:scale-95"
+              style={{ background: avatarColor, color: getContrastText(avatarColor) }}
+            >
+              {(user?.username || '?')[0].toUpperCase()}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Mobile Sticky Compact Header (< lg, 56px) */}
+      <header className="lg:hidden sticky top-0 z-40 h-14 bg-surface/92 backdrop-blur-md border-b border-outline-variant px-4 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-7 h-7 rounded-lg bg-primary text-on-primary flex items-center justify-center shrink-0">
+            <Icon name="menu_book" size={16} />
+          </div>
+          <span className="font-display font-bold text-sm tracking-tight text-on-surface whitespace-nowrap">
             ORARIO
           </span>
-          <button className="hdr-btn" onClick={toggleLock}
-            title={isLocked ? 'Orario bloccato — tocca per sbloccare' : 'Orario sbloccato — tocca per bloccare'}
-            aria-label={isLocked ? 'Orario bloccato' : 'Orario sbloccato'}
-            style={{ color: isLocked ? 'var(--warning)' : 'var(--text2)' }}>
-            <Icon name={isLocked ? 'lock' : 'lock_open'} size={20} filled={isLocked} />
-          </button>
           {!isOnline && (
-            <span style={{
-              fontFamily: 'var(--mono)', fontSize: 9, color: 'var(--on-error-container)',
-              background: 'var(--error-container)', padding: '2px 6px', borderRadius: 'var(--radius-xs)'
-            }}>
+            <span className="font-mono text-[9px] font-bold px-2 py-0.5 rounded-full bg-error-container text-on-error-container whitespace-nowrap">
               OFFLINE
             </span>
           )}
         </div>
 
-        <div style={{ display: 'flex', gap: 2, alignItems: 'center', flexShrink: 0 }}>
-          <div style={{
-            display: 'flex', background: 'var(--surface-container-highest)', borderRadius: 'var(--radius-full)',
-            padding: 2, gap: 1,
-          }}>
-            {[
-              { v: 'week', l: 'Settimana', icon: 'calendar_view_week' },
-              { v: 'today', l: 'Oggi', icon: 'today' },
-              { v: 'tomorrow', l: 'Domani', icon: 'event' },
-              { v: 'backpack', l: 'Zaino', icon: 'backpack' },
-              { v: 'stats', l: 'Statistiche', icon: 'bar_chart' },
-            ].map(opt => (
-              <button key={opt.v} className={`hdr-btn view${view === opt.v ? ' active' : ''}`}
-                onClick={() => chooseView(opt.v)} title={opt.l} aria-label={opt.l} aria-pressed={view === opt.v}>
-                <Icon name={opt.icon} size={20} filled={view === opt.v} />
-                <span className="hdr-label">{opt.l}</span>
-              </button>
-            ))}
-          </div>
-
-          <button className="hdr-btn" onClick={toggleTimetableHidden}
-            title={timetableHidden ? 'Mostra tabella' : 'Nascondi tabella'}
-            aria-label={timetableHidden ? 'Mostra tabella' : 'Nascondi tabella'}
-            style={{ color: timetableHidden ? 'var(--primary)' : 'var(--text2)' }}>
-            <Icon name={timetableHidden ? 'visibility_off' : 'visibility'} />
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={toggleLock}
+            title={isLocked ? 'Orario bloccato' : 'Orario sbloccato'}
+            aria-label={isLocked ? 'Orario bloccato' : 'Orario sbloccato'}
+            className={`btn-icon w-10 h-10 min-w-[40px] min-h-[40px] ${isLocked ? 'text-warning' : ''}`}
+          >
+            <Icon name={isLocked ? 'lock' : 'lock_open'} size={19} filled={isLocked} />
           </button>
 
-          <button onClick={() => { setSettingsTab('general'); setShowSettings(true); }} title="Impostazioni e profilo" aria-label="Impostazioni e profilo"
-            style={{
-              display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0,
-              background: 'var(--surface-container-highest)', border: 'none',
-              borderRadius: 'var(--radius-full)', padding: '3px 8px 3px 3px', cursor: 'pointer'
-            }}>
-            <div style={{
-              width: 26, height: 26, borderRadius: '50%', background: avatarColor,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              fontSize: 11, fontWeight: 700, color: 'var(--text)', flexShrink: 0
-            }}>
-              {(user?.username || '?')[0].toUpperCase()}
-            </div>
-            <Icon name="settings" size={18} style={{ color: 'var(--text2)' }} />
+          <button
+            type="button"
+            onClick={toggleTimetableHidden}
+            title={timetableHidden ? 'Mostra tabella' : 'Nascondi tabella'}
+            aria-label={timetableHidden ? 'Mostra tabella' : 'Nascondi tabella'}
+            className={`btn-icon w-10 h-10 min-w-[40px] min-h-[40px] ${timetableHidden ? 'text-primary' : ''}`}
+          >
+            <Icon name={timetableHidden ? 'visibility_off' : 'visibility'} size={19} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { setSettingsTab('general'); setShowSettings(true); }}
+            title="Impostazioni"
+            aria-label="Impostazioni"
+            className="btn-icon w-10 h-10 min-w-[40px] min-h-[40px]"
+          >
+            <Icon name="settings" size={20} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { setSettingsTab('general'); setShowSettings(true); }}
+            aria-label="Profilo"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0 border border-outline-variant/60 ml-0.5"
+            style={{ background: avatarColor, color: getContrastText(avatarColor) }}
+          >
+            {(user?.username || '?')[0].toUpperCase()}
           </button>
         </div>
       </header>
 
-      {view === 'today' || view === 'tomorrow' ? (
-        <DayView
-          mode={view}
-          settings={settings}
-          slots={slots}
-          notes={notes}
-          substitutions={substitutions}
-          vacations={vacations}
-          hiddenHours={hiddenHours}
-          materials={materials}
-          packedItems={packedItems}
-          isLocked={isLocked}
-          onOpenCell={openCell}
-          extraHours={extraHours}
-          onToggleTask={handleToggleTask}
-          onTogglePack={handleTogglePack}
-          onOpenBackpack={() => chooseView('backpack')}
-          onOpenBellSettings={() => { setSettingsTab('hours'); setShowSettings(true); }}
-          onExpand={(day, hour, iso) => setDetails({ day, hour, iso })}
-        />
-      ) : view === 'backpack' ? (
-        <BackpackPage
-          settings={settings}
-          slots={slots}
-          substitutions={substitutions}
-          vacations={vacations}
-          hiddenHours={hiddenHours}
-          materials={materials}
-          packedItems={packedItems}
-          extraHours={extraHours}
-          onAddMaterial={handleAddMaterial}
-          onUpdateMaterial={handleUpdateMaterial}
-          onDeleteMaterial={handleDeleteMaterial}
-          onTogglePack={handleTogglePack}
-        />
-      ) : view === 'stats' ? (
-        <StatsPage
-          settings={settings}
-          slots={slots}
-          notes={notes}
-          substitutions={substitutions}
-          vacations={vacations}
-          hiddenHours={hiddenHours}
-          onToggleTask={handleToggleTask}
-          onEditNote={n => openCell(n.day, n.hour, 'notes', n.id)}
-        />
-      ) : timetableHidden ? (
-        <div style={{
-          display: 'flex', flexDirection: 'column', alignItems: 'center',
-          justifyContent: 'center', minHeight: '50vh', gap: 12, padding: 20
-        }}>
-          <div style={{ color: 'var(--text3)', fontSize: 13 }}>Orario nascosto</div>
-          <button className="btn-ghost" onClick={toggleTimetableHidden}
-            style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 20px' }}>
-            <Icon name="visibility" size={18} /> Mostra orario
-          </button>
-        </div>
-      ) : (
-        <div style={{ padding: '0 12px 120px' }}>
-          {/* Barra navigazione settimane (< Oggi >) */}
-          <div
-            data-testid="week-nav"
-            style={{
-              position: 'sticky', top: 'var(--header-h)', zIndex: 35,
-              background: 'var(--bg)',
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-              gap: 8, padding: '10px 0',
-            }}
-          >
-            <div style={{
-              display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap',
-              width: '100%', maxWidth: '100%',
-            }}>
-              <div
-                data-testid="week-pill"
-                style={{
-                  display: 'flex', alignItems: 'center', gap: 2,
-                  width: 264, maxWidth: 'calc(100% - 82px)', flexShrink: 0,
-                  background: 'var(--surface-container)',
-                  borderRadius: 'var(--radius-full)', padding: 3,
-                  boxShadow: 'var(--elevation-1)',
-                }}
-              >
-                <button
-                  type="button"
-                  className="btn-icon"
-                  onClick={() => setWeekOffset(w => w - 1)}
-                  aria-label="Settimana precedente"
-                  title="Settimana precedente"
-                  style={{ width: 32, height: 32, minWidth: 32, minHeight: 32, flexShrink: 0 }}
-                >
-                  <Icon name="chevron_left" size={18} />
-                </button>
-                <div style={{ flex: 1, minWidth: 0, padding: '0 4px', textAlign: 'center' }}>
-                  <div data-testid="week-range" style={{
-                    fontFamily: 'var(--mono)', fontSize: 11.5, fontWeight: 700,
-                    color: 'var(--text)', lineHeight: 1.2,
-                    whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-                  }}>
-                    {formatWeekRange(weekDates, days)}
-                  </div>
-                  <div data-testid="week-relative" style={{
-                    fontFamily: 'var(--mono)', fontSize: 9, letterSpacing: '0.06em',
-                    color: weekOffset === 0 ? 'var(--primary)' : 'var(--text3)',
-                    fontWeight: 600, marginTop: 1, textTransform: 'uppercase',
-                    whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-                  }}>
-                    {getWeekRelativeLabel(weekOffset)}
-                  </div>
+      {/* Main Content */}
+      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-5 pb-32 lg:pb-12">
+        {view === 'today' || view === 'tomorrow' ? (
+          <DayView
+            mode={view}
+            onSwitchMode={chooseView}
+            settings={settings}
+            slots={slots}
+            notes={notes}
+            substitutions={substitutions}
+            vacations={vacations}
+            hiddenHours={hiddenHours}
+            materials={materials}
+            packedItems={packedItems}
+            isLocked={isLocked}
+            onOpenCell={openCell}
+            extraHours={extraHours}
+            onToggleTask={handleToggleTask}
+            onTogglePack={handleTogglePack}
+            onOpenBackpack={() => chooseView('backpack')}
+            onOpenBellSettings={() => { setSettingsTab('hours'); setShowSettings(true); }}
+            onExpand={(day, hour, iso) => setDetails({ day, hour, iso })}
+          />
+        ) : view === 'backpack' ? (
+          <BackpackPage
+            settings={settings}
+            slots={slots}
+            substitutions={substitutions}
+            vacations={vacations}
+            hiddenHours={hiddenHours}
+            materials={materials}
+            packedItems={packedItems}
+            extraHours={extraHours}
+            onAddMaterial={handleAddMaterial}
+            onUpdateMaterial={handleUpdateMaterial}
+            onDeleteMaterial={handleDeleteMaterial}
+            onTogglePack={handleTogglePack}
+          />
+        ) : view === 'stats' ? (
+          <StatsPage
+            settings={settings}
+            slots={slots}
+            notes={notes}
+            substitutions={substitutions}
+            vacations={vacations}
+            hiddenHours={hiddenHours}
+            onToggleTask={handleToggleTask}
+            onEditNote={n => openCell(n.day, n.hour, 'notes', n.id)}
+          />
+        ) : timetableHidden ? (
+          <div className="flex flex-col items-center justify-center min-h-[50vh] gap-4 p-6 text-center">
+            <div className="w-12 h-12 rounded-2xl bg-surface-container text-on-surface-variant flex items-center justify-center">
+              <Icon name="visibility_off" size={24} />
+            </div>
+            <div className="text-sm text-on-surface-variant">Orario nascosto per privacy</div>
+            <button type="button" className="btn-tonal px-5 py-2.5" onClick={toggleTimetableHidden}>
+              <Icon name="visibility" size={18} />
+              Mostra orario
+            </button>
+          </div>
+        ) : (
+          <div className="w-full">
+            {/* Weekly Header + Fixed Week Navigation + Actions */}
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-5">
+              <div>
+                <div className="font-mono text-[11px] font-bold tracking-[0.12em] text-primary uppercase mb-1">
+                  {getWeekRelativeLabel(weekOffset)} · {formatWeekRange(weekDates, days)}
                 </div>
-                <button
-                  type="button"
-                  className="btn-icon"
-                  onClick={() => setWeekOffset(w => w + 1)}
-                  aria-label="Settimana successiva"
-                  title="Settimana successiva"
-                  style={{ width: 32, height: 32, minWidth: 32, minHeight: 32, flexShrink: 0 }}
-                >
-                  <Icon name="chevron_right" size={18} />
-                </button>
+                <h1 className="font-display font-bold text-2xl sm:text-[32px] leading-tight text-on-surface">
+                  Orario Settimanale
+                </h1>
               </div>
 
-              <button
-                type="button"
-                className={weekOffset === 0 ? 'chip selected' : 'btn-tonal'}
-                onClick={() => setWeekOffset(0)}
-                disabled={weekOffset === 0}
-                aria-label="Torna a questa settimana"
-                style={{
-                  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5,
-                  padding: '6px 12px', fontSize: 12, fontWeight: 600, flexShrink: 0,
-                  border: 'none', borderRadius: 'var(--radius-full)', minHeight: 34, whiteSpace: 'nowrap',
-                }}
-              >
-                <Icon name="today" size={15} />
-                Oggi
-              </button>
-            </div>
-          </div>
-
-          <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-          {(() => {
-            const bellCfg = settings?.bellSchedule;
-            const hasCustomBell = hasCustomBellSchedule(bellCfg);
-            return (
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: `${hasCustomBell ? 50 : 44}px repeat(${days.length}, minmax(90px, 1fr))`,
-            gap: 4,
-            minWidth: days.length * 93 + (hasCustomBell ? 54 : 47)
-          }}>
-            <div />
-            {days.map(day => {
-              const vac = getVacationForDay(day);
-              const dayDate = weekDates[day];
-              const isTodayCol = dayDate === todayIso();
-              return (
-                <div key={day} style={{
-                  background: vac
-                    ? `color-mix(in srgb, ${vac.color} 16%, var(--surface-container-lowest))`
-                    : isTodayCol
-                      ? 'var(--primary-container)'
-                      : 'var(--surface-container-low)',
-                  borderRadius: 'var(--radius-md)', padding: '6px 4px', textAlign: 'center',
-                  position: 'relative', overflow: 'hidden',
-                }}>
-                  {vac && (
-                    <div style={{
-                      position: 'absolute', top: 0, left: 0, right: 0, height: 2,
-                      background: vac.color,
-                    }} />
-                  )}
-                  <div style={{
-                    fontFamily: 'var(--mono)', fontSize: 10, fontWeight: 600,
-                    color: vac ? vac.color : isTodayCol ? 'var(--on-primary-container)' : 'var(--text)',
-                    letterSpacing: '0.06em'
-                  }}>
-                    {day.slice(0, 3).toUpperCase()}
+              <div className="flex flex-wrap items-center gap-2.5">
+                {/* Fixed-width Week Navigation (< Oggi >) */}
+                <div data-testid="week-nav" className="flex items-center gap-2 max-w-full">
+                  <div
+                    data-testid="week-pill"
+                    className="flex items-center gap-1 w-[240px] sm:w-[264px] shrink-0 bg-surface-container-lowest border border-outline-variant rounded-full p-1"
+                  >
+                    <button
+                      type="button"
+                      className="btn-icon w-8 h-8 min-w-[32px] min-h-[32px] shrink-0"
+                      onClick={() => setWeekOffset(w => w - 1)}
+                      aria-label="Settimana precedente"
+                      title="Settimana precedente"
+                    >
+                      <Icon name="chevron_left" size={18} />
+                    </button>
+                    <div className="flex-1 min-w-0 px-1 text-center">
+                      <div
+                        data-testid="week-range"
+                        className="font-mono text-[11.5px] font-bold text-on-surface leading-tight truncate tabular-nums"
+                      >
+                        {formatWeekRange(weekDates, days)}
+                      </div>
+                      <div
+                        data-testid="week-relative"
+                        className={`font-mono text-[9px] tracking-[0.06em] font-semibold uppercase truncate mt-0.5 ${
+                          weekOffset === 0 ? 'text-primary' : 'text-on-surface-variant'
+                        }`}
+                      >
+                        {getWeekRelativeLabel(weekOffset)}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-icon w-8 h-8 min-w-[32px] min-h-[32px] shrink-0"
+                      onClick={() => setWeekOffset(w => w + 1)}
+                      aria-label="Settimana successiva"
+                      title="Settimana successiva"
+                    >
+                      <Icon name="chevron_right" size={18} />
+                    </button>
                   </div>
-                  {dayDate && (
-                    <div style={{
-                      fontFamily: 'var(--mono)', fontSize: 8,
-                      color: vac ? vac.color : isTodayCol ? 'var(--on-primary-container)' : 'var(--text3)',
-                      marginTop: 1, opacity: isTodayCol ? 0.9 : 0.7
-                    }}>
-                      {fromIso(dayDate).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' })}
-                    </div>
-                  )}
-                  {vac && (
-                    <div style={{
-                      fontSize: 8, fontWeight: 700, color: vac.color, marginTop: 1,
-                      fontFamily: 'var(--mono)', letterSpacing: '0.03em',
-                      whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', padding: '0 2px'
-                    }}>
-                      🏖️ {vac.name}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
 
-            {hours.map((hour, hIdx) => {
-              const bellEntry = hasCustomBell ? getBellEntryForHour(bellCfg, hour) : null;
-              const nextHour = hours[hIdx + 1];
-              const breakRow = hasCustomBell && nextHour ? getWeeklyBreakRow(bellCfg, days, hour, nextHour) : null;
-              return (
-              <Fragment key={hour}>
-                <div
-                  style={{
-                    display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-                    gap: 1, background: 'var(--surface-container-low)', padding: hasCustomBell ? '14px 2px 6px' : '4px 2px',
-                    borderRadius: 'var(--radius-md)', position: 'relative', minHeight: 44, cursor: 'default'
-                  }}
-                  onMouseEnter={e => { const b = e.currentTarget.querySelector('.hhb'); if (b) b.style.opacity = '1'; }}
-                  onMouseLeave={e => { const b = e.currentTarget.querySelector('.hhb'); if (b) b.style.opacity = '0.45'; }}>
-                  <span style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 600, color: 'var(--text2)', lineHeight: 1.1 }}>
-                    {hour}
-                  </span>
-                  {bellEntry && (
-                    <span style={{ fontFamily: 'var(--mono)', fontSize: 9, color: 'var(--text3)', lineHeight: 1 }}>
-                      {bellEntry.start}
-                    </span>
-                  )}
-                  <button className="hhb" onClick={() => toggleHideHour(hour)}
-                    title={`Nascondi ora ${hour}`}
-                    aria-label={`Nascondi ora ${hour}`}
-                    style={{
-                      position: 'absolute', top: 2, right: 2, width: 18, height: 18, minWidth: 0, minHeight: 0,
-                      fontSize: 10, background: 'var(--surface-container-highest)', border: 'none', borderRadius: '50%',
-                      color: 'var(--text3)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      opacity: 0.45, transition: 'opacity var(--motion-effects-fast)', cursor: 'pointer', padding: 0, lineHeight: 1
-                    }}>
-                    <Icon name="close" size={11} />
+                  <button
+                    type="button"
+                    onClick={() => setWeekOffset(0)}
+                    disabled={weekOffset === 0}
+                    aria-label="Torna a questa settimana"
+                    className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-full text-xs font-semibold shrink-0 whitespace-nowrap transition-colors ${
+                      weekOffset === 0
+                        ? 'bg-primary-container text-on-primary-container opacity-90'
+                        : 'bg-secondary-container text-on-secondary-container hover:opacity-90'
+                    }`}
+                  >
+                    <Icon name="today" size={15} />
+                    Oggi
                   </button>
                 </div>
 
-                {days.map(day => {
-                  const slot = getSlot(day, hour);
-                  const cellNotes = filterCellNotesForWeek(notes, {
-                    day, hour, weekStartIso: weekBounds.startIso, weekEndIso: weekBounds.endIso,
-                  });
-                  const cellSubs = filterCellSubsForWeek(substitutions, {
-                    day, hour, weekStartIso: weekBounds.startIso, weekEndIso: weekBounds.endIso,
-                  });
-                  const cellMaterials = slot?.slot_type !== 'free' && slot?.subject
-                    ? getMaterialsForSlot({ subject: slot.subject, day, hour, materials })
-                    : [];
-                  const isOver = dragOver?.day === day && dragOver?.hour === hour;
-                  const isDragging = dragFrom?.day === day && dragFrom?.hour === hour;
-                  const dayEntry = hasCustomBell ? getBellEntryForHour(bellCfg, hour, day) : null;
-                  const bellTimeLabel = bellEntry && dayEntry && (dayEntry.start !== bellEntry.start || dayEntry.end !== bellEntry.end)
-                    ? `${dayEntry.start}–${dayEntry.end}`
-                    : null;
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => { setSettingsTab('hours'); setShowSettings(true); }}
+                    className="btn-ghost px-3.5 py-2 min-h-[40px] text-xs font-semibold whitespace-nowrap"
+                  >
+                    <Icon name="tune" size={16} />
+                    Modifica fasce
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openFirstEmptyOrQuickAdd}
+                    className="btn-primary px-4 py-2 min-h-[40px] text-xs sm:text-sm whitespace-nowrap"
+                  >
+                    <Icon name="add" size={17} />
+                    Aggiungi lezione
+                  </button>
+                </div>
+              </div>
+            </div>
 
+            {/* MOBILE WEEKLY VIEW (< lg): Horizontal Day Pills + Vertical Hour Cards */}
+            <div className="lg:hidden">
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-3 mb-3">
+                {days.map(day => {
+                  const active = day === activeMobileWeekDay;
+                  const dayDate = weekDates[day];
+                  const isTodayCol = dayDate === todayStr;
+                  const vac = getVacationForDay(day);
                   return (
-                    <TimetableCell
-                      key={`${day}-${hour}`}
-                      day={day} hour={hour}
-                      slot={slot}
-                      cellNotes={cellNotes}
-                      cellSubs={cellSubs}
-                      cellMaterials={cellMaterials}
-                      bellTimeLabel={bellTimeLabel}
-                      isLocked={isLocked}
-                      isDragOver={isOver}
-                      isDragging={isDragging}
-                      vacation={getVacationForDay(day)}
-                      onExpand={() => setDetails({
-                        day,
-                        hour,
-                        iso: weekDates[day] || null,
-                        weekRange: { start: weekBounds.startIso, end: weekBounds.endIso },
-                      })}
-                      onClick={() => openCell(day, hour)}
-                      onDragStart={() => setDragFrom({ day, hour })}
-                      onDragOver={() => setDragOver({ day, hour })}
-                      onDragLeave={() => setDragOver(null)}
-                      onDrop={() => {
-                        if (dragFrom) handleSwap(dragFrom, { day, hour });
-                        setDragFrom(null); setDragOver(null);
-                      }}
-                    />
+                    <button
+                      key={day}
+                      type="button"
+                      onClick={() => setMobileWeekDay(day)}
+                      className={`min-h-[44px] px-3.5 py-1.5 rounded-2xl text-xs font-semibold flex flex-col items-center justify-center shrink-0 whitespace-nowrap transition-colors border ${
+                        active
+                          ? 'bg-primary text-on-primary border-primary'
+                          : isTodayCol
+                            ? 'bg-primary-container text-on-primary-container border-primary/30'
+                            : 'bg-surface-container-lowest text-on-surface-variant border-outline-variant'
+                      }`}
+                    >
+                      <span className="font-mono font-bold tracking-wider">
+                        {day.slice(0, 3).toUpperCase()}{vac ? ' 🏖️' : ''}
+                      </span>
+                      {dayDate && (
+                        <span className="font-mono text-[9.5px] opacity-80 tabular-nums">
+                          {fromIso(dayDate).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' })}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {activeMobileWeekDay && (
+                <div className="flex flex-col gap-2.5">
+                  {(() => {
+                    const vac = getVacationForDay(activeMobileWeekDay);
+                    if (!vac) return null;
+                    return (
+                      <div
+                        className="rounded-2xl px-4 py-3 border border-outline-variant flex items-center gap-2.5 text-xs font-semibold"
+                        style={{ background: `color-mix(in srgb, ${vac.color} 15%, var(--surface-container-lowest))`, color: vac.color }}
+                      >
+                        <span>🏖️</span>
+                        <span>Vacanza: {vac.name}</span>
+                      </div>
+                    );
+                  })()}
+
+                  {hours.map((hour, hIdx) => {
+                    const slot = getSlot(activeMobileWeekDay, hour);
+                    const cellNotes = filterCellNotesForWeek(notes, {
+                      day: activeMobileWeekDay, hour, weekStartIso: weekBounds.startIso, weekEndIso: weekBounds.endIso,
+                    });
+                    const cellSubs = filterCellSubsForWeek(substitutions, {
+                      day: activeMobileWeekDay, hour, weekStartIso: weekBounds.startIso, weekEndIso: weekBounds.endIso,
+                    });
+                    const latestSub = cellSubs[0] || null;
+                    const hasSub = !!latestSub;
+                    const isFree = slot?.slot_type === 'free';
+                    const isEmpty = !slot?.subject && !isFree;
+                    const cellMats = !isEmpty && !isFree && !hasSub && slot?.subject
+                      ? getMaterialsForSlot({ subject: slot.subject, day: activeMobileWeekDay, hour, materials })
+                      : [];
+                    const entry = getBellEntryForHour(bellCfg, hour, activeMobileWeekDay);
+                    const nextHour = hours[hIdx + 1];
+                    const nextEntry = nextHour ? getBellEntryForHour(bellCfg, nextHour, activeMobileWeekDay) : null;
+                    const gap = nextEntry ? (parseTimeToMinutes(nextEntry.start) - parseTimeToMinutes(entry.end)) : 0;
+                    const canExpand = cellNotes.length > 0 || cellSubs.length > 0 || cellMats.length > 0;
+
+                    const cardBg = hasSub ? 'var(--warning-container)'
+                      : isFree ? 'var(--free-container)'
+                      : isEmpty ? 'var(--surface-container-low)'
+                      : slot.color;
+                    const cardFg = hasSub ? 'var(--on-warning-container)'
+                      : isFree ? 'var(--on-free-container)'
+                      : isEmpty ? 'var(--on-surface-variant)'
+                      : getContrastText(slot.color);
+
+                    return (
+                      <Fragment key={`${activeMobileWeekDay}-${hour}`}>
+                        <div
+                          onClick={() => openCell(activeMobileWeekDay, hour)}
+                          className="grid grid-cols-[44px_1fr] gap-2.5 cursor-pointer"
+                        >
+                          <div className="flex flex-col items-center pt-3 font-mono tabular-nums">
+                            <span className="text-base font-bold text-on-surface-variant leading-none">{hour}</span>
+                            {hasCustomBell && (
+                              <span className="text-[10px] text-on-surface-variant/80 mt-1">{entry.start}</span>
+                            )}
+                          </div>
+
+                          <div
+                            className="rounded-2xl px-4 py-3.5 min-h-[64px] flex flex-col justify-center gap-1.5 relative"
+                            style={{
+                              background: cardBg,
+                              color: cardFg,
+                              border: isEmpty ? '1px dashed var(--outline-variant)' : 'none',
+                            }}
+                          >
+                            {canExpand && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDetails({
+                                    day: activeMobileWeekDay,
+                                    hour,
+                                    iso: weekDates[activeMobileWeekDay] || null,
+                                    weekRange: { start: weekBounds.startIso, end: weekBounds.endIso },
+                                  });
+                                }}
+                                aria-label="Ingrandisci dettagli"
+                                className="absolute top-1.5 right-1.5 w-9 h-9 rounded-full flex items-center justify-center opacity-80 hover:opacity-100"
+                                style={{ color: 'inherit' }}
+                              >
+                                <Icon name="open_in_full" size={18} />
+                              </button>
+                            )}
+
+                            {isFree ? (
+                              <div className="font-mono text-xs font-bold tracking-wider">ORA LIBERA</div>
+                            ) : isEmpty ? (
+                              <div className="text-sm flex items-center gap-1.5">
+                                <Icon name={isLocked ? 'lock' : 'add'} size={17} />
+                                <span>{isLocked ? 'Vuota' : 'Aggiungi materia'}</span>
+                              </div>
+                            ) : hasSub ? (
+                              <div>
+                                {slot?.subject && (
+                                  <div className="text-xs line-through opacity-75">{slot.subject}</div>
+                                )}
+                                <div className="font-bold text-[15px]">{latestSub.substitute}</div>
+                                <div className="font-mono text-[10.5px] opacity-85 mt-0.5">
+                                  Supplenza · {fromIso(latestSub.sub_date).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' })}
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="font-semibold text-[15px] pr-8">{slot.subject}</div>
+                            )}
+
+                            {hasCustomBell && (
+                              <div className="font-mono text-[10.5px] opacity-75 tabular-nums">
+                                {entry.start} – {entry.end}
+                              </div>
+                            )}
+
+                            {(cellMats.length > 0 || cellNotes.length > 0) && (
+                              <div className="flex flex-wrap gap-1.5 mt-1">
+                                {cellMats.length > 0 && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/15 text-[10.5px] font-mono font-bold tabular-nums">
+                                    <Icon name="backpack" size={12} />
+                                    {cellMats.length}
+                                  </span>
+                                )}
+                                {cellNotes.filter(n => !(isTask(n) && n.done)).map(n => (
+                                  <span
+                                    key={n.id}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-medium max-w-full truncate"
+                                    style={{
+                                      background: isTask(n) ? `var(--${n.kind}-container)` : 'var(--surface-container-lowest)',
+                                      color: isTask(n) ? `var(--on-${n.kind}-container)` : 'var(--on-surface)',
+                                    }}
+                                  >
+                                    {isTask(n) ? `${TASK_KINDS[n.kind].short}: ` : ''}{n.content}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {hasCustomBell && gap >= 5 && (
+                          <div className="grid grid-cols-[44px_1fr] gap-2.5 items-center">
+                            <div className="flex justify-center text-on-surface-variant">
+                              <Icon name="coffee" size={15} />
+                            </div>
+                            <div className="rounded-full bg-tertiary-container text-on-tertiary-container px-3.5 py-1.5 flex items-center justify-between font-mono text-[10.5px] font-semibold tabular-nums">
+                              <span>INTERVALLO · {entry.end}–{nextEntry.start}</span>
+                              <span>{gap} min</span>
+                            </div>
+                          </div>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* DESKTOP WEEKLY VIEW (>= lg): Full Table Grid */}
+            <div className="hidden lg:block overflow-x-auto pb-2">
+              <div
+                className="grid gap-1.5"
+                style={{
+                  gridTemplateColumns: `${hasCustomBell ? 92 : 68}px repeat(${days.length}, minmax(124px, 1fr))`,
+                }}
+              >
+                <div className="rounded-xl bg-surface-container-low border border-outline-variant/70 flex items-center justify-center font-mono text-[10.5px] font-bold tracking-wider text-on-surface-variant">
+                  ORA
+                </div>
+
+                {days.map(day => {
+                  const vac = getVacationForDay(day);
+                  const dayDate = weekDates[day];
+                  const isTodayCol = dayDate === todayStr;
+                  return (
+                    <div
+                      key={day}
+                      className={`rounded-xl py-2.5 px-2 text-center relative overflow-hidden border ${
+                        vac
+                          ? 'border-outline-variant'
+                          : isTodayCol
+                            ? 'bg-primary-container text-on-primary-container border-primary/35'
+                            : 'bg-surface-container-low text-on-surface border-outline-variant/70'
+                      }`}
+                      style={vac ? { background: `color-mix(in srgb, ${vac.color} 16%, var(--surface-container-lowest))` } : undefined}
+                    >
+                      {vac && (
+                        <div className="absolute top-0 inset-x-0 h-1" style={{ background: vac.color }} />
+                      )}
+                      <div
+                        className="font-mono text-xs font-bold tracking-wider"
+                        style={vac ? { color: vac.color } : undefined}
+                      >
+                        {day.slice(0, 3).toUpperCase()}
+                      </div>
+                      {dayDate && (
+                        <div
+                          className="font-mono text-[10px] opacity-80 mt-0.5 tabular-nums"
+                          style={vac ? { color: vac.color } : undefined}
+                        >
+                          {fromIso(dayDate).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' })}
+                        </div>
+                      )}
+                      {vac && (
+                        <div
+                          className="font-mono text-[9px] font-bold mt-0.5 truncate px-1"
+                          style={{ color: vac.color }}
+                        >
+                          🏖️ {vac.name}
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
 
-                {breakRow && (
-                  <>
-                    <div
-                      data-testid={`week-break-${hour}`}
-                      style={{
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        background: 'var(--surface-container-low)', borderRadius: 'var(--radius-sm)',
-                        minHeight: 24, fontSize: 11, opacity: 0.85,
-                      }}
-                    >
-                      ☕
-                    </div>
-                    {breakRow.allUniform ? (
+                {hours.map((hour, hIdx) => {
+                  const bellEntry = hasCustomBell ? getBellEntryForHour(bellCfg, hour) : null;
+                  const nextHour = hours[hIdx + 1];
+                  const breakRow = hasCustomBell && nextHour ? getWeeklyBreakRow(bellCfg, days, hour, nextHour) : null;
+                  return (
+                    <Fragment key={hour}>
                       <div
-                        data-testid={`week-break-uniform-${hour}`}
-                        style={{
-                          gridColumn: `2 / span ${days.length}`,
-                          display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-                          background: 'var(--tertiary-container)', color: 'var(--on-tertiary-container)',
-                          borderRadius: 'var(--radius-sm)', padding: '3px 10px', minHeight: 24,
-                          fontFamily: 'var(--mono)', fontSize: 10, fontWeight: 600, letterSpacing: '0.04em',
-                        }}
+                        className="rounded-xl bg-surface-container-low border border-outline-variant/70 flex flex-col items-center justify-center gap-0.5 px-1.5 py-2 relative min-h-[84px] group"
                       >
-                        INTERVALLO · {breakRow.uniformBreak.start}–{breakRow.uniformBreak.end} · {breakRow.uniformBreak.minutes} min
+                        <span className="font-mono text-sm font-bold text-on-surface tabular-nums leading-none">
+                          {hour}ª
+                        </span>
+                        {bellEntry && (
+                          <span className="font-mono text-[10px] text-on-surface-variant tabular-nums mt-0.5">
+                            {bellEntry.start}–{bellEntry.end}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className="hhb absolute top-1 right-1 w-5 h-5 rounded-full bg-surface-container-highest text-on-surface-variant flex items-center justify-center opacity-35 group-hover:opacity-100 transition-opacity"
+                          onClick={() => toggleHideHour(hour)}
+                          title={`Nascondi ora ${hour}`}
+                          aria-label={`Nascondi ora ${hour}`}
+                        >
+                          <Icon name="close" size={12} />
+                        </button>
                       </div>
-                    ) : (
-                      days.map(day => {
-                        const br = breakRow.byDay[day];
+
+                      {days.map(day => {
+                        const slot = getSlot(day, hour);
+                        const cellNotes = filterCellNotesForWeek(notes, {
+                          day, hour, weekStartIso: weekBounds.startIso, weekEndIso: weekBounds.endIso,
+                        });
+                        const cellSubs = filterCellSubsForWeek(substitutions, {
+                          day, hour, weekStartIso: weekBounds.startIso, weekEndIso: weekBounds.endIso,
+                        });
+                        const cellMaterials = slot?.slot_type !== 'free' && slot?.subject
+                          ? getMaterialsForSlot({ subject: slot.subject, day, hour, materials })
+                          : [];
+                        const isOver = dragOver?.day === day && dragOver?.hour === hour;
+                        const isDragging = dragFrom?.day === day && dragFrom?.hour === hour;
+                        const dayEntry = hasCustomBell ? getBellEntryForHour(bellCfg, hour, day) : null;
+                        const bellTimeLabel = bellEntry && dayEntry && (dayEntry.start !== bellEntry.start || dayEntry.end !== bellEntry.end)
+                          ? `${dayEntry.start}–${dayEntry.end}`
+                          : null;
+
                         return (
-                          <div
-                            key={`week-br-${day}-${hour}`}
-                            data-testid={br ? `week-break-${day}-${hour}` : undefined}
-                            style={{
-                              display: 'flex', alignItems: 'center', justifyContent: 'center',
-                              borderRadius: 'var(--radius-sm)', minHeight: 24, padding: '2px 4px',
-                              background: br ? 'var(--tertiary-container)' : 'var(--surface-container-low)',
-                              color: br ? 'var(--on-tertiary-container)' : 'var(--text3)',
-                              opacity: br ? 1 : 0.4,
-                              fontFamily: 'var(--mono)', fontSize: 9.5, fontWeight: 600,
-                              whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                          <TimetableCell
+                            key={`${day}-${hour}`}
+                            day={day}
+                            hour={hour}
+                            slot={slot}
+                            cellNotes={cellNotes}
+                            cellSubs={cellSubs}
+                            cellMaterials={cellMaterials}
+                            bellTimeLabel={bellTimeLabel}
+                            isLocked={isLocked}
+                            isDragOver={isOver}
+                            isDragging={isDragging}
+                            vacation={getVacationForDay(day)}
+                            onExpand={() => setDetails({
+                              day,
+                              hour,
+                              iso: weekDates[day] || null,
+                              weekRange: { start: weekBounds.startIso, end: weekBounds.endIso },
+                            })}
+                            onClick={() => openCell(day, hour)}
+                            onDragStart={() => setDragFrom({ day, hour })}
+                            onDragOver={() => setDragOver({ day, hour })}
+                            onDragLeave={() => setDragOver(null)}
+                            onDrop={() => {
+                              if (dragFrom) handleSwap(dragFrom, { day, hour });
+                              setDragFrom(null);
+                              setDragOver(null);
                             }}
-                          >
-                            {br ? `Pausa ${br.start}–${br.end}` : '·'}
-                          </div>
+                          />
                         );
-                      })
-                    )}
-                  </>
-                )}
-              </Fragment>
-              );
-            })}
-          </div>
-            );
-          })()}
-          </div>
-        </div>
-      )}
+                      })}
 
-      <ClockWidget />
+                      {breakRow && (
+                        <>
+                          <div
+                            data-testid={`week-break-${hour}`}
+                            className="rounded-lg bg-surface-container-low flex items-center justify-center min-h-[28px] text-on-surface-variant"
+                          >
+                            <Icon name="coffee" size={15} />
+                          </div>
+                          {breakRow.allUniform ? (
+                            <div
+                              data-testid={`week-break-uniform-${hour}`}
+                              style={{ gridColumn: `2 / span ${days.length}` }}
+                              className="rounded-lg bg-tertiary-container text-on-tertiary-container flex items-center justify-center px-3 py-1 min-h-[28px] font-mono text-[10.5px] font-bold tracking-[0.04em] tabular-nums"
+                            >
+                              INTERVALLO · {breakRow.uniformBreak.start}–{breakRow.uniformBreak.end} · {breakRow.uniformBreak.minutes} min
+                            </div>
+                          ) : (
+                            days.map(day => {
+                              const br = breakRow.byDay[day];
+                              return (
+                                <div
+                                  key={`week-br-${day}-${hour}`}
+                                  data-testid={br ? `week-break-${day}-${hour}` : undefined}
+                                  className={`rounded-lg flex items-center justify-center min-h-[28px] px-2 py-1 font-mono text-[10px] font-semibold tabular-nums truncate ${
+                                    br
+                                      ? 'bg-tertiary-container text-on-tertiary-container'
+                                      : 'bg-surface-container-low text-on-surface-variant/45'
+                                  }`}
+                                >
+                                  {br ? `Pausa ${br.start}–${br.end}` : '·'}
+                                </div>
+                              );
+                            })
+                          )}
+                        </>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
 
+      {/* Mobile Fixed Bottom Navigation Bar (< lg, 64px) */}
+      <nav
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-surface-container-lowest/95 backdrop-blur-md border-t border-outline-variant grid grid-cols-4"
+        aria-label="Navigazione mobile"
+      >
+        {navItems.map(item => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={item.onClick}
+            aria-pressed={item.active}
+            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors whitespace-nowrap ${
+              item.active ? 'text-primary font-semibold' : 'text-on-surface-variant font-medium'
+            }`}
+          >
+            <Icon name={item.icon} size={22} filled={item.active} />
+            <span>{item.label}</span>
+          </button>
+        ))}
+      </nav>
+
+      {/* Quick Add FAB */}
       {fabOpen && <div className="fab-scrim" onClick={() => setFabOpen(false)} />}
       {fabOpen && (
         <div className="fab-menu">
-          <div style={{
-            fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--text2)',
-            background: 'var(--surface-container-high)', borderRadius: 'var(--radius-full)',
-            padding: '4px 12px', boxShadow: 'var(--elevation-1)', animation: 'fab-item-in var(--motion-spatial-fast) both'
-          }}>
+          <div className="font-mono text-[10px] font-semibold text-on-surface-variant bg-surface-container-lowest border border-outline-variant rounded-full px-3 py-1 shadow-sm">
             {maxHour} ORE {extraHours > 0 && `(+${extraHours} extra)`}
           </div>
           {['test', 'homework', 'note'].map(k => (
-            <button key={k} className="fab-menu-item" onClick={() => { setFabOpen(false); setQuickAdd(k); }}>
-              <span className="icon-circle" style={k === 'note' ? undefined : {
-                background: `var(--${k}-container)`, color: `var(--on-${k}-container)` }}>
+            <button key={k} type="button" className="fab-menu-item" onClick={() => { setFabOpen(false); setQuickAdd(k); }}>
+              <span
+                className="icon-circle"
+                style={k === 'note' ? undefined : {
+                  background: `var(--${k}-container)`, color: `var(--on-${k}-container)` }}
+              >
                 <Icon name={TASK_KINDS[k].icon} size={18} />
               </span>
               Aggiungi {TASK_KINDS[k].label.toLowerCase()}
             </button>
           ))}
-          <button className="fab-menu-item" onClick={() => { setFabOpen(false); chooseView('backpack'); }}>
+          <button type="button" className="fab-menu-item" onClick={() => { setFabOpen(false); chooseView('backpack'); }}>
             <span className="icon-circle">
               <Icon name="backpack" size={18} />
             </span>
             Prepara lo zaino
           </button>
           {maxHour < 10 && (
-            <button className="fab-menu-item" onClick={addExtraHour}>
+            <button type="button" className="fab-menu-item" onClick={addExtraHour}>
               <span className="icon-circle"><Icon name="add" size={18} /></span>
               Aggiungi ora
             </button>
           )}
           {extraHours > 0 && (
-            <button className="fab-menu-item" onClick={removeExtraHour}>
+            <button type="button" className="fab-menu-item" onClick={removeExtraHour}>
               <span className="icon-circle"><Icon name="remove" size={18} /></span>
               Rimuovi ora extra
             </button>
           )}
         </div>
       )}
-      <button className={`fab${fabOpen ? ' open' : ''}`} onClick={() => setFabOpen(o => !o)} title="Aggiungi" aria-label="Aggiungi">
+      <button
+        type="button"
+        className={`fab${fabOpen ? ' open' : ''}`}
+        onClick={() => setFabOpen(o => !o)}
+        title="Aggiungi"
+        aria-label="Aggiungi"
+      >
         <Icon name="add" size={26} />
       </button>
 

@@ -1,12 +1,17 @@
-// frontend/src/pages/SetupPage.jsx
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import api from '../api/index.js';
+import { generateBellSchedule } from '../utils/bellSchedule.js';
 
 const ALL_DAYS = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato'];
 
 export default function SetupPage({ onComplete }) {
   const [selectedDays, setSelectedDays] = useState(['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì']);
   const [hoursPerDay, setHoursPerDay] = useState(6);
+  const [customizeBell, setCustomizeBell] = useState(false);
+  const [firstStart, setFirstStart] = useState('08:00');
+  const [lessonMin, setLessonMin] = useState(60);
+  const [breakAfter, setBreakAfter] = useState(2);
+  const [breakMin, setBreakMin] = useState(15);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -14,12 +19,26 @@ export default function SetupPage({ onComplete }) {
     prev.includes(day) ? prev.filter(d => d !== day) : [...prev, day]
   );
 
+  const previewSchedule = useMemo(() => generateBellSchedule({
+    firstStart,
+    lessonMinutes: lessonMin,
+    hoursCount: hoursPerDay,
+    breakAfterHour: breakAfter,
+    breakMinutes: breakAfter > 0 ? breakMin : 0,
+  }), [firstStart, lessonMin, hoursPerDay, breakAfter, breakMin]);
+
   const save = async () => {
     if (selectedDays.length === 0) return setError('Seleziona almeno un giorno');
+    setError('');
     setLoading(true);
     try {
       const ordered = ALL_DAYS.filter(d => selectedDays.includes(d));
       await api.post('/timetable/settings', { schoolDays: ordered, hoursPerDay: Number(hoursPerDay) });
+      if (customizeBell) {
+        await api.post('/timetable/settings/bell-schedule', {
+          bellSchedule: { default: previewSchedule, byDay: {} },
+        });
+      }
       onComplete();
     } catch (e) {
       setError(e.response?.data?.error || 'Errore nel salvataggio');
@@ -29,66 +48,188 @@ export default function SetupPage({ onComplete }) {
   };
 
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, background: 'var(--bg)' }}>
-      <div style={{ width: '100%', maxWidth: 420 }}>
-        <div style={{ marginBottom: 24 }}>
-          <div style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--primary)', letterSpacing: '0.12em', marginBottom: 10, fontWeight: 600 }}>
+    <div className="min-h-screen bg-surface text-on-surface flex items-center justify-center p-4 sm:p-6">
+      <div className="w-full max-w-2xl rounded-3xl bg-surface-container-lowest border border-outline-variant p-6 sm:p-8 shadow-sm">
+        <div className="mb-6">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary-container text-on-primary-container font-mono text-[11px] font-bold tracking-[0.1em] mb-3">
             PRIMO ACCESSO
           </div>
-          <h1 style={{ fontSize: 24, fontWeight: 400, color: 'var(--text)', letterSpacing: '-0.01em' }}>Configura il tuo orario</h1>
-          <p style={{ color: 'var(--text2)', fontSize: 14, marginTop: 6 }}>Potrai modificarlo in seguito dalle impostazioni.</p>
+          <h1 className="font-display font-bold text-2xl sm:text-[30px] leading-tight text-on-surface">
+            Configura il tuo orario
+          </h1>
+          <p className="text-sm text-on-surface-variant mt-1.5">
+            Potrai modificare giorni, ore e campanella in seguito dalle impostazioni.
+          </p>
         </div>
 
-        <div className="card-surface" style={{ padding: 24 }}>
-          {error && (
-            <div style={{ background: 'var(--error-container)', borderRadius: 'var(--radius-md)',
-              padding: '12px 14px', marginBottom: 18, color: 'var(--on-error-container)', fontSize: 13 }}>
-              {error}
-            </div>
-          )}
+        {error && (
+          <div className="rounded-xl bg-error-container text-on-error-container px-4 py-3 mb-5 text-sm">
+            {error}
+          </div>
+        )}
 
-          <div className="form-group" style={{ marginBottom: 22 }}>
-            <label className="label">Giorni scolastici</label>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
-              {ALL_DAYS.map(day => (
+        {/* Giorni scolastici */}
+        <div className="mb-6">
+          <label className="label">Giorni scolastici</label>
+          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mt-2">
+            {ALL_DAYS.map(day => {
+              const active = selectedDays.includes(day);
+              return (
                 <button
                   key={day}
+                  type="button"
                   onClick={() => toggleDay(day)}
-                  className={`chip${selectedDays.includes(day) ? ' selected' : ''}`}
+                  aria-pressed={active}
+                  className={`min-h-[44px] px-3 py-2 rounded-xl border text-sm font-medium flex items-center justify-center gap-1.5 transition-colors ${
+                    active
+                      ? 'bg-primary-container border-primary text-on-primary-container font-semibold'
+                      : 'bg-surface-container-low border-outline-variant text-on-surface-variant hover:bg-surface-container'
+                  }`}
                 >
-                  {selectedDays.includes(day) && (
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M20 6 9 17l-5-5" />
-                    </svg>
-                  )}
-                  {day.slice(0, 3)}
+                  {active && <span className="icon text-[16px]">check</span>}
+                  <span>{day.slice(0, 3)}</span>
                 </button>
-              ))}
-            </div>
+              );
+            })}
           </div>
-
-          <div className="form-group">
-            <label className="label">
-              Ore massime per giorno —{' '}
-              <span style={{ color: 'var(--primary)', fontFamily: 'var(--mono)', fontWeight: 700 }}>{hoursPerDay}</span>
-            </label>
-            <input type="range" min="1" max="12" value={hoursPerDay}
-              onChange={e => setHoursPerDay(e.target.value)} style={{ width: '100%' }} />
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text3)', marginTop: 4, fontFamily: 'var(--mono)' }}>
-              <span>1</span><span>12</span>
-            </div>
-          </div>
-
-          <div style={{ background: 'var(--primary-container)', borderRadius: 'var(--radius-md)', padding: '12px 14px', marginBottom: 22,
-            fontSize: 13, color: 'var(--on-primary-container)' }}>
-            {selectedDays.length} giorni × {hoursPerDay} ore max ={' '}
-            <strong style={{ fontFamily: 'var(--mono)' }}>{selectedDays.length * hoursPerDay} celle</strong>
-          </div>
-
-          <button className="btn-primary" onClick={save} disabled={loading} style={{ width: '100%', padding: 14, fontSize: 15 }}>
-            {loading ? 'Salvataggio...' : 'Crea orario'}
-          </button>
         </div>
+
+        {/* Stepper Ore massime */}
+        <div className="mb-6">
+          <label className="label">Ore massime per giorno</label>
+          <div className="flex items-center justify-between gap-4 rounded-2xl bg-surface-container-low border border-outline-variant p-3 mt-2">
+            <div className="text-sm text-on-surface-variant pl-1">
+              Numero di ore nella griglia giornaliera
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                aria-label="Diminuisci ore"
+                disabled={hoursPerDay <= 1}
+                onClick={() => setHoursPerDay(h => Math.max(1, Number(h) - 1))}
+                className="w-11 h-11 rounded-xl border border-outline-variant bg-surface-container-lowest text-on-surface flex items-center justify-center disabled:opacity-40 hover:bg-surface-container transition-colors"
+              >
+                <span className="icon text-[20px]">remove</span>
+              </button>
+              <span className="font-mono text-lg font-bold text-primary min-w-[40px] text-center tabular-nums">
+                {hoursPerDay}
+              </span>
+              <button
+                type="button"
+                aria-label="Aumenta ore"
+                disabled={hoursPerDay >= 12}
+                onClick={() => setHoursPerDay(h => Math.min(12, Number(h) + 1))}
+                className="w-11 h-11 rounded-xl border border-outline-variant bg-surface-container-lowest text-on-surface flex items-center justify-center disabled:opacity-40 hover:bg-surface-container transition-colors"
+              >
+                <span className="icon text-[20px]">add</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Opzione campanella e intervallo */}
+        <div className="mb-6 rounded-2xl border border-outline-variant bg-surface-container-low p-4">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-semibold text-on-surface">Orari campanella e intervallo</div>
+              <div className="text-xs text-on-surface-variant">
+                {customizeBell
+                  ? 'Personalizzazione attiva: moduli e pausa configurabili subito.'
+                  : 'Standard (08:00, moduli da 60 min). Attiva per impostare la tua campanella.'}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCustomizeBell(v => !v)}
+              aria-pressed={customizeBell}
+              className={`px-3.5 py-2 min-h-[40px] rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
+                customizeBell
+                  ? 'bg-primary text-on-primary'
+                  : 'bg-surface-container-lowest border border-outline-variant text-on-surface hover:bg-surface-container'
+              }`}
+            >
+              {customizeBell ? 'Attiva' : 'Personalizza'}
+            </button>
+          </div>
+
+          {customizeBell && (
+            <div className="mt-4 pt-4 border-t border-outline-variant/60 space-y-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label htmlFor="setup-first-start" className="label">Inizio 1ª ora</label>
+                  <input
+                    id="setup-first-start"
+                    type="time"
+                    value={firstStart}
+                    onChange={e => setFirstStart(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="setup-lesson-min" className="label">Modulo</label>
+                  <select
+                    id="setup-lesson-min"
+                    value={lessonMin}
+                    onChange={e => setLessonMin(Number(e.target.value))}
+                  >
+                    {[40, 45, 50, 55, 60].map(m => <option key={m} value={m}>{m} min</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="setup-break-after" className="label">Intervallo</label>
+                  <select
+                    id="setup-break-after"
+                    value={breakAfter}
+                    onChange={e => setBreakAfter(Number(e.target.value))}
+                  >
+                    <option value={0}>Nessuno</option>
+                    {Array.from({ length: Math.max(0, hoursPerDay - 1) }, (_, i) => i + 1).map(h => (
+                      <option key={h} value={h}>Dopo {h}ª ora</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="setup-break-min" className="label">Pausa</label>
+                  <select
+                    id="setup-break-min"
+                    value={breakMin}
+                    disabled={breakAfter === 0}
+                    onChange={e => setBreakMin(Number(e.target.value))}
+                  >
+                    {[10, 15, 20, 25, 30].map(m => <option key={m} value={m}>{m} min</option>)}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {previewSchedule.map(slot => (
+                  <span
+                    key={slot.hour}
+                    className="font-mono text-[11px] tabular-nums px-2.5 py-1 rounded-lg bg-surface-container-lowest border border-outline-variant text-on-surface-variant"
+                  >
+                    <strong className="text-on-surface">{slot.hour}ª</strong> {slot.start}–{slot.end}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Summary pill */}
+        <div className="rounded-2xl bg-primary-container text-on-primary-container px-4 py-3 mb-5 text-sm flex items-center justify-between gap-2">
+          <span>Configurazione griglia settimanale</span>
+          <strong className="font-mono tabular-nums">
+            {selectedDays.length} giorni × {hoursPerDay} ore = {selectedDays.length * hoursPerDay} celle
+          </strong>
+        </div>
+
+        <button
+          type="button"
+          onClick={save}
+          disabled={loading}
+          className="btn-primary w-full min-h-[48px] text-[15px]"
+        >
+          {loading ? 'Salvataggio...' : 'Salva e vai all\'orario'}
+        </button>
       </div>
     </div>
   );

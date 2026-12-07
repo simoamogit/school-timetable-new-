@@ -1,4 +1,3 @@
-// frontend/src/pages/AuthPage.jsx
 import { useState, useEffect } from 'react';
 import api, { prewarmBackend } from '../api/index.js';
 import TextField from '../components/TextField.jsx';
@@ -16,7 +15,8 @@ export default function AuthPage({ onLogin, onBack }) {
 
   const update = k => e => setForm(f => ({ ...f, [k]: e.target.value }));
 
-  const submit = async () => {
+  const submit = async (e) => {
+    e?.preventDefault();
     if (loading) return;
     setError('');
     setLoading(true);
@@ -29,11 +29,11 @@ export default function AuthPage({ onLogin, onBack }) {
         : { username: form.username, email: form.email, password: form.password };
       const res = await api.post(endpoint, payload);
       onLogin(res.data);
-    } catch (e) {
+    } catch (err) {
       setError(
-        e.isUnreachable
+        err.isUnreachable
           ? 'Il server non risponde. Se non usi l\'app da un po\', potrebbe doversi "svegliare": riprova tra circa un minuto.'
-          : e.response?.data?.error || 'Errore di rete'
+          : err.response?.data?.error || 'Errore di rete'
       );
     } finally {
       clearTimeout(slowTimer);
@@ -43,72 +43,113 @@ export default function AuthPage({ onLogin, onBack }) {
   };
 
   return (
-    <div style={{
-      minHeight: '100vh', display: 'flex',
-      alignItems: 'center', justifyContent: 'center', padding: 16,
-      background: 'var(--bg)'
-    }}>
-      <div style={{ width: '100%', maxWidth: 360 }}>
-        <div style={{ marginBottom: 36 }}>
-          <div style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--primary)', letterSpacing: '0.12em', marginBottom: 10, fontWeight: 600 }}>
-            ORARIO SCOLASTICO
+    <div className="min-h-screen bg-surface text-on-surface flex items-center justify-center p-4 sm:p-6">
+      <div className="w-full max-w-md rounded-3xl bg-surface-container-lowest border border-outline-variant p-6 sm:p-8 shadow-sm">
+        <div className="flex items-start justify-between gap-3 mb-6">
+          <div>
+            <div className="w-11 h-11 rounded-xl bg-primary text-on-primary flex items-center justify-center mb-4">
+              <span className="icon text-[22px]">school</span>
+            </div>
+            <div className="font-mono text-[11px] font-bold tracking-[0.12em] text-primary mb-1">
+              ORARIO SCOLASTICO
+            </div>
+            <h1 className="font-display font-bold text-2xl sm:text-[28px] leading-tight text-on-surface">
+              {mode === 'login' ? 'Accedi al tuo orario' : 'Crea il tuo account'}
+            </h1>
+            <p className="text-sm text-on-surface-variant mt-1">
+              {mode === 'login' ? 'Bentornato, riprendi da dove avevi lasciato.' : 'Bastano trenta secondi per iniziare.'}
+            </p>
           </div>
-          <h1 style={{ fontSize: 28, fontWeight: 400, color: 'var(--text)', letterSpacing: '-0.01em' }}>
-            {mode === 'login' ? 'Bentornato' : 'Crea account'}
-          </h1>
-          <p style={{ fontSize: 14, color: 'var(--text2)', marginTop: 6 }}>
-            {mode === 'login' ? 'Accedi per continuare' : 'Ci vuole un minuto'}
-          </p>
-          {onBack && (
-            <button onClick={onBack} style={{
-              background: 'none', border: 'none', color: 'var(--text3)',
-              fontSize: 12, cursor: 'pointer', padding: '18px 0 0 0', borderRadius: 0,
-              fontFamily: 'var(--mono)', letterSpacing: '0.08em',
-              display: 'flex', alignItems: 'center', gap: 4
-            }}>
-              ← torna alla home
-            </button>
-          )}
+        </div>
+
+        {/* Segmented Control Accedi / Registrati */}
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-full bg-surface-container mb-5">
+          <button
+            type="button"
+            onClick={() => { setMode('login'); setError(''); }}
+            className={`min-h-[40px] rounded-full text-sm font-semibold transition-all whitespace-nowrap ${
+              mode === 'login'
+                ? 'bg-surface-container-lowest text-primary shadow-xs'
+                : 'text-on-surface-variant hover:text-on-surface'
+            }`}
+          >
+            Accedi
+          </button>
+          <button
+            type="button"
+            onClick={() => { setMode('register'); setError(''); }}
+            className={`min-h-[40px] rounded-full text-sm font-semibold transition-all whitespace-nowrap ${
+              mode === 'register'
+                ? 'bg-surface-container-lowest text-primary shadow-xs'
+                : 'text-on-surface-variant hover:text-on-surface'
+            }`}
+          >
+            Registrati
+          </button>
         </div>
 
         {error && (
-          <div style={{
-            background: 'var(--error-container)', border: 'none',
-            borderRadius: 'var(--radius-md)', padding: '12px 14px',
-            marginBottom: 18, color: 'var(--on-error-container)', fontSize: 13, lineHeight: 1.5
-          }}>
+          <div className="rounded-xl bg-error-container text-on-error-container px-3.5 py-3 mb-4 text-sm leading-snug">
             {error}
           </div>
         )}
 
-        {mode === 'register' && (
-          <TextField label="Username" placeholder="username" value={form.username} onChange={update('username')}
-            style={{ marginBottom: 14 }} />
-        )}
-        <TextField label="Email" type="email" placeholder="nome@email.it" value={form.email} onChange={update('email')}
-          style={{ marginBottom: 14 }} />
-        <TextField label="Password" type="password" placeholder="••••••••" value={form.password}
-          onChange={update('password')} onKeyDown={e => e.key === 'Enter' && submit()}
-          style={{ marginBottom: 24 }} />
+        <form onSubmit={submit} className="flex flex-col gap-4">
+          {mode === 'register' && (
+            <TextField
+              label="Username"
+              placeholder="username"
+              value={form.username}
+              onChange={update('username')}
+              autoComplete="username"
+            />
+          )}
 
-        <button className="btn-primary" onClick={submit} disabled={loading}
-          style={{ width: '100%', padding: 14, marginBottom: 16, fontSize: 15 }}>
-          {loading ? 'Attendi...' : mode === 'login' ? 'Accedi' : 'Registrati'}
-        </button>
+          <TextField
+            label="Email"
+            type="email"
+            placeholder="nome@email.it"
+            value={form.email}
+            onChange={update('email')}
+            autoComplete="email"
+          />
+
+          <TextField
+            label="Password"
+            type="password"
+            placeholder="••••••••"
+            value={form.password}
+            onChange={update('password')}
+            autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+          />
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="btn-primary w-full min-h-[48px] text-[15px] mt-1"
+          >
+            {loading ? 'Attendi...' : mode === 'login' ? 'Accedi' : 'Registrati'}
+          </button>
+        </form>
 
         {loading && slow && (
-          <p style={{ fontSize: 12, color: 'var(--text3)', textAlign: 'center', marginBottom: 12, lineHeight: 1.5 }}>
+          <p className="text-xs text-on-surface-variant text-center mt-3 leading-relaxed">
             Il server si sta svegliando, quasi pronto...
           </p>
         )}
 
-        <button onClick={() => { setMode(m => m === 'login' ? 'register' : 'login'); setError(''); }}
-          style={{
-            background: 'none', border: 'none', color: 'var(--primary)', fontSize: 13, fontWeight: 500,
-            cursor: 'pointer', padding: '8px 4px', borderRadius: 'var(--radius-sm)', width: '100%'
-          }}>
-          {mode === 'login' ? 'Non hai un account? Registrati' : 'Hai già un account? Accedi'}
-        </button>
+        {onBack && (
+          <div className="mt-5 pt-4 border-t border-outline-variant/60 flex justify-center">
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold tracking-wider text-on-surface-variant hover:text-primary py-2 px-3 rounded-full transition-colors"
+            >
+              <span className="icon text-[16px]">arrow_back</span>
+              Torna alla home
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

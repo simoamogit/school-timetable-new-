@@ -16,23 +16,17 @@ import {
 // Loading screen — mostrato solo al primissimo accesso senza cache locale
 function LoadingScreen({ slow }) {
   return (
-    <div style={{
-      display: 'flex', flexDirection: 'column', justifyContent: 'center',
-      alignItems: 'center', height: '100vh', gap: 28,
-      background: 'var(--bg)',
-    }}>
+    <div className="min-h-screen flex flex-col items-center justify-center gap-7 bg-surface px-4">
       <LoadingIndicator size={64} contained duration={2.6} />
 
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
-        <div style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--text3)',
-          letterSpacing: '0.15em' }}>
+      <div className="flex flex-col items-center gap-3">
+        <div className="font-mono text-[11px] font-semibold tracking-[0.15em] text-on-surface-variant">
           ORARIO SCOLASTICO
         </div>
         {slow && (
-          <div style={{ fontSize: 12, color: 'var(--text3)', textAlign: 'center',
-            maxWidth: 240, lineHeight: 1.7 }}>
+          <div className="text-xs text-on-surface-variant text-center max-w-[240px] leading-relaxed">
             Il server si sta svegliando.<br />
-            <span style={{ color: 'var(--primary)' }}>Attendi qualche secondo...</span>
+            <span className="text-primary font-medium">Attendi qualche secondo...</span>
           </div>
         )}
       </div>
@@ -65,6 +59,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
+    document.documentElement.classList.toggle('dark', theme === 'dark');
     localStorage.setItem('theme', theme);
   }, [theme]);
 

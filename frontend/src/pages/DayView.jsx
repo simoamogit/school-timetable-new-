@@ -11,10 +11,27 @@ import {
   parseTimeToMinutes,
 } from '../utils/bellSchedule.js';
 
-// Vista di un singolo giorno: mode='today' (oggi) oppure 'tomorrow' (domani).
-export default function DayView({ mode = 'tomorrow', settings, slots, notes, substitutions, vacations = [],
-  hiddenHours = [], materials = [], packedItems = [], isLocked, onOpenCell, extraHours = 0,
-  onToggleTask, onTogglePack, onOpenBackpack, onOpenBellSettings, onExpand }) {
+// Vista giornaliera responsive: Oggi / Domani
+export default function DayView({
+  mode = 'tomorrow',
+  onSwitchMode,
+  settings,
+  slots,
+  notes,
+  substitutions,
+  vacations = [],
+  hiddenHours = [],
+  materials = [],
+  packedItems = [],
+  isLocked,
+  onOpenCell,
+  extraHours = 0,
+  onToggleTask,
+  onTogglePack,
+  onOpenBackpack,
+  onOpenBellSettings,
+  onExpand,
+}) {
   const [now, setNow] = useState(() => new Date());
 
   const isToday = mode === 'today';
@@ -37,7 +54,6 @@ export default function DayView({ mode = 'tomorrow', settings, slots, notes, sub
   }, [isToday, isSchoolDay, activeVacation]);
 
   const getSlot = (hour) => slots.find(s => s.day === name && s.hour === hour);
-  // Solo ciò che riguarda QUESTA data (o ciò che non ha data).
   const getCellNotes = (hour) => notes
     .filter(n => n.day === name && n.hour === hour && (!n.note_date || n.note_date === iso))
     .sort((a, b) => Number(isTask(b)) - Number(isTask(a)) || new Date(b.created_at) - new Date(a.created_at));
@@ -90,46 +106,166 @@ export default function DayView({ mode = 'tomorrow', settings, slots, notes, sub
     return `${h}ª ora`;
   };
 
-  return (
-    <div style={{ padding: '24px 16px', maxWidth: 560, margin: '0 auto', paddingBottom: 100 }}>
-      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 20 }}>
-        <div>
-          <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--primary)',
-            letterSpacing: '0.12em', marginBottom: 6, fontWeight: 600 }}>
-            {isToday ? 'OGGI' : 'DOMANI'} · {dateLabel}
+  const bellBanner = liveStatus && (
+    <div
+      data-testid="bell-countdown-banner"
+      className={`rounded-2xl p-4 sm:p-5 border transition-colors ${
+        liveStatus.kind === 'in_lesson'
+          ? 'bg-primary-container text-on-primary-container border-primary/25'
+          : liveStatus.kind === 'in_break'
+            ? 'bg-tertiary-container text-on-tertiary-container border-tertiary/25'
+            : 'bg-surface-container-lowest text-on-surface border-outline-variant'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="font-mono text-[10px] font-bold tracking-[0.09em] opacity-85 uppercase mb-1">
+            {liveStatus.kind === 'in_lesson' && `● ${liveStatus.currentHour}ª ORA IN CORSO · ${liveStatus.start}–${liveStatus.end}`}
+            {liveStatus.kind === 'in_break' && (liveStatus.isLongBreak ? `☕ INTERVALLO · ${liveStatus.start}–${liveStatus.end}` : `CAMBIO ORA · ${liveStatus.start}–${liveStatus.end}`)}
+            {liveStatus.kind === 'before_school' && 'PRIMA DELLA CAMPANELLA'}
+            {liveStatus.kind === 'after_school' && 'GIORNATA SCOLASTICA CONCLUSA'}
           </div>
-          <h2 style={{ fontSize: 24, fontWeight: 400, color: 'var(--text)', letterSpacing: '-0.01em' }}>{name}</h2>
+          <div className="font-display font-bold text-base sm:text-lg truncate">
+            {liveStatus.kind === 'in_lesson' && describeHourSubject(liveStatus.currentHour)}
+            {liveStatus.kind === 'in_break' && `Prossima: ${describeHourSubject(liveStatus.nextHour)} (${liveStatus.nextHour}ª ora)`}
+            {liveStatus.kind === 'before_school' && `Prima ora alle ${liveStatus.nextBellTime} · ${describeHourSubject(liveStatus.nextHour)}`}
+            {liveStatus.kind === 'after_school' && `Ultima campanella alle ${liveStatus.lastBellTime}`}
+          </div>
         </div>
-        {onOpenBellSettings && (
-          <button
-            type="button"
-            className="btn-tonal"
-            onClick={onOpenBellSettings}
-            aria-label="Imposta orari campanella"
-            title="Imposta orari e intervallo"
-            style={{
-              display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0,
-              padding: '7px 12px', fontSize: 12, fontWeight: 600, borderRadius: 'var(--radius-full)',
-            }}
-          >
-            <IconSchedule />
-            Campanella
-          </button>
+
+        {liveStatus.kind !== 'after_school' && (
+          <div className="text-right shrink-0">
+            <div
+              data-testid="bell-countdown-value"
+              className="font-mono text-2xl font-bold leading-none tabular-nums"
+            >
+              {formatCountdown(liveStatus.remainingSec)}
+            </div>
+            <div className="font-mono text-[10px] opacity-80 mt-1 tabular-nums">
+              {liveStatus.kind === 'in_lesson'
+                ? `campanella ${liveStatus.nextBellTime}`
+                : `inizio ${liveStatus.nextBellTime}`}
+            </div>
+          </div>
         )}
       </div>
 
+      {(liveStatus.kind === 'in_lesson' || liveStatus.kind === 'in_break') && (
+        <div className="mt-3 h-1.5 rounded-full bg-black/15 dark:bg-white/15 overflow-hidden">
+          <div
+            className={`h-full rounded-full transition-all duration-300 ${
+              liveStatus.kind === 'in_lesson' ? 'bg-primary' : 'bg-tertiary'
+            }`}
+            style={{ width: `${Math.round((liveStatus.progress || 0) * 100)}%` }}
+          />
+        </div>
+      )}
+    </div>
+  );
+
+  const backpackSection = !activeVacation && (
+    packing.total > 0 && onTogglePack ? (
+      <BackpackCard
+        title={`PREPARA LA CARTELLA · ${isToday ? 'OGGI' : 'DOMANI'}`}
+        dateIso={iso}
+        packing={packing}
+        onTogglePack={onTogglePack}
+        onResetPack={resetPackForDay}
+        onOpenManage={onOpenBackpack}
+        compact
+      />
+    ) : materials.length === 0 && onOpenBackpack ? (
+      <button
+        type="button"
+        onClick={onOpenBackpack}
+        className="w-full flex items-center justify-between gap-3 bg-surface-container-low hover:bg-surface-container text-on-surface-variant border border-dashed border-outline-variant rounded-2xl px-4 py-3.5 text-left transition-colors min-h-[52px]"
+      >
+        <span className="flex items-center gap-2.5 text-xs sm:text-sm min-w-0">
+          <span className="icon text-[20px] text-primary">backpack</span>
+          <span className="truncate">Hai materiale da non scordare (es. camice, scarpe)?</span>
+        </span>
+        <span className="text-xs font-semibold text-primary shrink-0 whitespace-nowrap">
+          Configura →
+        </span>
+      </button>
+    ) : null
+  );
+
+  return (
+    <div className="w-full">
+      {/* Header Section */}
+      <div className="flex flex-wrap items-end justify-between gap-3 mb-6">
+        <div>
+          <div className="font-mono text-[11px] font-bold tracking-[0.12em] text-primary mb-1">
+            {isToday ? 'OGGI' : 'DOMANI'} · {dateLabel}
+          </div>
+          <h1 className="font-display font-bold text-2xl sm:text-[32px] leading-tight text-on-surface">
+            {name}
+          </h1>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          {onSwitchMode && (
+            <div className="flex items-center p-1 rounded-full bg-surface-container-highest">
+              <button
+                type="button"
+                onClick={() => onSwitchMode('today')}
+                className={`px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
+                  isToday
+                    ? 'bg-surface-container-lowest text-primary shadow-xs'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                Oggi
+              </button>
+              <button
+                type="button"
+                onClick={() => onSwitchMode('tomorrow')}
+                className={`px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
+                  !isToday
+                    ? 'bg-surface-container-lowest text-primary shadow-xs'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                Domani
+              </button>
+            </div>
+          )}
+
+          {onOpenBellSettings && (
+            <button
+              type="button"
+              onClick={onOpenBellSettings}
+              aria-label="Imposta orari campanella"
+              title="Imposta orari e intervallo"
+              className="btn-tonal px-3.5 py-2 min-h-[40px] text-xs font-semibold whitespace-nowrap"
+            >
+              <span className="icon text-[17px]">schedule</span>
+              Campanella
+            </button>
+          )}
+        </div>
+      </div>
+
       {activeVacation && (
-        <div style={{
-          background: `color-mix(in srgb, ${activeVacation.color} 14%, var(--surface-container-lowest))`,
-          borderRadius: 'var(--radius-lg)', padding: '16px 18px', marginBottom: 20,
-          display: 'flex', alignItems: 'center', gap: 14,
-        }}>
-          <div style={{ fontSize: 28 }}>🏖️</div>
+        <div
+          className="rounded-2xl p-4 sm:p-5 mb-6 flex items-center gap-3.5 border border-outline-variant"
+          style={{
+            background: `color-mix(in srgb, ${activeVacation.color} 14%, var(--surface-container-lowest))`,
+          }}
+        >
+          <span className="text-3xl">🏖️</span>
           <div>
-            <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: activeVacation.color,
-              letterSpacing: '0.1em', fontWeight: 700, marginBottom: 3 }}>VACANZA IN CORSO</div>
-            <div style={{ fontSize: 15, fontWeight: 600, color: activeVacation.color }}>{activeVacation.name}</div>
-            <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--text3)', marginTop: 3 }}>
+            <div
+              className="font-mono text-[10px] font-bold tracking-[0.1em] mb-0.5"
+              style={{ color: activeVacation.color }}
+            >
+              VACANZA IN CORSO
+            </div>
+            <div className="font-display font-bold text-base" style={{ color: activeVacation.color }}>
+              {activeVacation.name}
+            </div>
+            <div className="font-mono text-[11px] text-on-surface-variant mt-0.5">
               fino al {new Date(activeVacation.end_date + 'T00:00:00').toLocaleDateString('it-IT', { day: '2-digit', month: 'long' })}
             </div>
           </div>
@@ -137,126 +273,25 @@ export default function DayView({ mode = 'tomorrow', settings, slots, notes, sub
       )}
 
       {!isSchoolDay ? (
-        <div style={{ textAlign: 'center', padding: '56px 20px' }}>
-          <div style={{ fontSize: 40, marginBottom: 14 }}>🎉</div>
-          <div style={{ fontSize: 16, fontWeight: 500, marginBottom: 6, color: 'var(--text)' }}>
+        <div className="rounded-3xl bg-surface-container-low border border-outline-variant py-14 px-6 text-center max-w-xl mx-auto">
+          <div className="text-4xl mb-3">🎉</div>
+          <div className="font-display font-bold text-lg text-on-surface mb-1">
             {isToday ? 'Oggi non si va a scuola' : 'Domani non si va a scuola'}
           </div>
-          <div style={{ fontSize: 13, color: 'var(--text3)' }}>{name} non è tra i giorni scolastici.</div>
+          <div className="text-sm text-on-surface-variant">
+            {name} non è tra i giorni scolastici configurati.
+          </div>
         </div>
       ) : (
-        <>
-          {liveStatus && (
-            <div
-              data-testid="bell-countdown-banner"
-              style={{
-                borderRadius: 'var(--radius-lg)',
-                padding: '14px 16px',
-                marginBottom: 16,
-                background: liveStatus.kind === 'in_lesson'
-                  ? 'var(--primary-container)'
-                  : liveStatus.kind === 'in_break'
-                    ? 'var(--tertiary-container)'
-                    : 'var(--surface-container)',
-                color: liveStatus.kind === 'in_lesson'
-                  ? 'var(--on-primary-container)'
-                  : liveStatus.kind === 'in_break'
-                    ? 'var(--on-tertiary-container)'
-                    : 'var(--text)',
-                boxShadow: 'var(--elevation-1)',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                <div style={{ minWidth: 0 }}>
-                  <div style={{
-                    fontFamily: 'var(--mono)', fontSize: 9.5, fontWeight: 700,
-                    letterSpacing: '0.09em', opacity: 0.85, textTransform: 'uppercase', marginBottom: 3,
-                  }}>
-                    {liveStatus.kind === 'in_lesson' && `● ${liveStatus.currentHour}ª ORA IN CORSO · ${liveStatus.start}–${liveStatus.end}`}
-                    {liveStatus.kind === 'in_break' && (liveStatus.isLongBreak ? `☕ INTERVALLO · ${liveStatus.start}–${liveStatus.end}` : `CAMBIO ORA · ${liveStatus.start}–${liveStatus.end}`)}
-                    {liveStatus.kind === 'before_school' && 'PRIMA DELLA CAMPANELLA'}
-                    {liveStatus.kind === 'after_school' && 'GIORNATA SCOLASTICA CONCLUSA'}
-                  </div>
-                  <div style={{
-                    fontSize: 15, fontWeight: 600,
-                    whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-                  }}>
-                    {liveStatus.kind === 'in_lesson' && describeHourSubject(liveStatus.currentHour)}
-                    {liveStatus.kind === 'in_break' && `Prossima: ${describeHourSubject(liveStatus.nextHour)} (${liveStatus.nextHour}ª ora)`}
-                    {liveStatus.kind === 'before_school' && `Prima ora alle ${liveStatus.nextBellTime} · ${describeHourSubject(liveStatus.nextHour)}`}
-                    {liveStatus.kind === 'after_school' && `Ultima campanella alle ${liveStatus.lastBellTime}`}
-                  </div>
-                </div>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+          {/* Mobile top widgets (Live Bell + Backpack) */}
+          <div className="lg:hidden space-y-4">
+            {bellBanner}
+            {backpackSection}
+          </div>
 
-                {liveStatus.kind !== 'after_school' && (
-                  <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                    <div
-                      data-testid="bell-countdown-value"
-                      style={{
-                        fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700,
-                        lineHeight: 1.05, fontVariantNumeric: 'tabular-nums',
-                      }}
-                    >
-                      {formatCountdown(liveStatus.remainingSec)}
-                    </div>
-                    <div style={{ fontFamily: 'var(--mono)', fontSize: 9.5, opacity: 0.8, marginTop: 2 }}>
-                      {liveStatus.kind === 'in_lesson'
-                        ? `campanella ${liveStatus.nextBellTime}`
-                        : `inizio ${liveStatus.nextBellTime}`}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {(liveStatus.kind === 'in_lesson' || liveStatus.kind === 'in_break') && (
-                <div style={{
-                  marginTop: 10, height: 4, borderRadius: 'var(--radius-full)',
-                  background: 'rgba(128,128,128,0.22)', overflow: 'hidden',
-                }}>
-                  <div style={{
-                    height: '100%',
-                    width: `${Math.round((liveStatus.progress || 0) * 100)}%`,
-                    background: liveStatus.kind === 'in_lesson' ? 'var(--primary)' : 'var(--tertiary)',
-                    borderRadius: 'var(--radius-full)',
-                    transition: 'width 0.4s linear',
-                  }} />
-                </div>
-              )}
-            </div>
-          )}
-
-          {!activeVacation && packing.total > 0 && onTogglePack && (
-            <BackpackCard
-              title={`PREPARA LA CARTELLA · ${isToday ? 'OGGI' : 'DOMANI'}`}
-              dateIso={iso}
-              packing={packing}
-              onTogglePack={onTogglePack}
-              onResetPack={resetPackForDay}
-              onOpenManage={onOpenBackpack}
-              compact
-            />
-          )}
-          {!activeVacation && materials.length === 0 && onOpenBackpack && (
-            <button
-              type="button"
-              onClick={onOpenBackpack}
-              style={{
-                width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
-                background: 'var(--surface-container-low)', color: 'var(--text2)',
-                border: '1px dashed var(--outline-variant)', borderRadius: 'var(--radius-md)',
-                padding: '10px 14px', marginBottom: 16, textAlign: 'left', cursor: 'pointer',
-              }}
-            >
-              <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-                <span className="icon" style={{ fontSize: 18, color: 'var(--primary)' }}>backpack</span>
-                <span>Hai materiale da non scordare (es. camice, scarpe)?</span>
-              </span>
-              <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary)', flexShrink: 0 }}>
-                Configura →
-              </span>
-            </button>
-          )}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {/* Left Column on Desktop: Vertical Timeline */}
+          <div className="lg:col-span-7 flex flex-col gap-2.5">
             {hours.map((hour, idx) => {
               const slot = getSlot(hour);
               const cellNotes = getCellNotes(hour);
@@ -285,87 +320,106 @@ export default function DayView({ mode = 'tomorrow', settings, slots, notes, sub
                 : (slot?.color || 'var(--surface-container)');
               const cardFg = hasSub ? 'var(--on-warning-container)'
                 : isFree ? 'var(--on-free-container)'
-                : isEmpty ? 'var(--text)'
+                : isEmpty ? 'var(--on-surface)'
                 : getContrastText(slot?.color);
 
               return (
                 <Fragment key={hour}>
-                  <div onClick={() => onOpenCell(name, hour)}
-                    style={{
-                      display: 'grid', gridTemplateColumns: '48px 1fr', gap: 10, cursor: 'pointer',
-                      borderRadius: 'var(--radius-lg)', padding: '2px 0', opacity: activeVacation ? 0.6 : 1,
-                    }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', paddingTop: 12 }}>
-                      <div style={{ fontFamily: 'var(--mono)', fontSize: 17, fontWeight: 700,
-                        color: isCurrent ? 'var(--primary)' : 'var(--text3)', lineHeight: 1 }}>{hour}</div>
-                      <div style={{ fontFamily: 'var(--mono)', fontSize: 9.5, color: isCurrent ? 'var(--primary)' : 'var(--text3)', marginTop: 4, fontWeight: 600 }}>
+                  <div
+                    onClick={() => onOpenCell(name, hour)}
+                    className={`grid grid-cols-[44px_1fr] lg:grid-cols-[56px_1fr] gap-2.5 lg:gap-3.5 cursor-pointer group ${
+                      activeVacation ? 'opacity-60' : ''
+                    }`}
+                  >
+                    {/* Left Hour & Time Column */}
+                    <div className="flex flex-col items-center pt-3 font-mono tabular-nums">
+                      <span className={`text-base lg:text-lg font-bold leading-none ${isCurrent ? 'text-primary' : 'text-on-surface-variant'}`}>
+                        {hour}
+                      </span>
+                      <span className={`text-[10px] font-semibold mt-1 ${isCurrent ? 'text-primary' : 'text-on-surface-variant'}`}>
                         {entry.start}
-                      </div>
-                      <div style={{ fontFamily: 'var(--mono)', fontSize: 8.5, color: 'var(--text3)', opacity: 0.75 }}>
+                      </span>
+                      <span className="text-[9px] text-on-surface-variant/75">
                         {entry.end}
-                      </div>
+                      </span>
                     </div>
 
-                    <div style={{
-                      background: cardBg, color: cardFg, borderRadius: 'var(--radius-lg)', padding: '12px 16px',
-                      minHeight: 56, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 4,
-                      position: 'relative', overflow: 'hidden',
-                      outline: isCurrent ? '2px solid var(--primary)' : 'none', outlineOffset: -2,
-                    }}>
+                    {/* Right Lesson Card */}
+                    <div
+                      className={`rounded-2xl px-4 py-3.5 min-h-[64px] flex flex-col justify-center gap-1.5 relative overflow-hidden transition-transform group-active:scale-[0.99] ${
+                        isCurrent ? 'ring-2 ring-primary' : ''
+                      }`}
+                      style={{
+                        background: cardBg,
+                        color: cardFg,
+                        border: isEmpty ? '1px dashed var(--outline-variant)' : 'none',
+                      }}
+                    >
                       {isCurrent && (
-                        <span style={{ position: 'absolute', top: 8, right: canExpand ? 46 : 10, fontFamily: 'var(--mono)', fontSize: 9,
-                          fontWeight: 700, letterSpacing: '0.08em', color: 'var(--primary)' }}>● IN CORSO</span>
+                        <span
+                          className="absolute top-2 font-mono text-[9.5px] font-bold tracking-[0.08em] text-primary bg-surface-container-lowest/90 px-2 py-0.5 rounded-full"
+                          style={{ right: canExpand ? 44 : 10 }}
+                        >
+                          ● IN CORSO
+                        </span>
                       )}
+
                       {canExpand && (
-                        <button onClick={e => { e.stopPropagation(); onExpand(name, hour, iso); }}
-                          title="Ingrandisci" aria-label="Ingrandisci dettagli"
-                          style={{ position: 'absolute', top: 4, right: 6, width: 34, height: 34, minWidth: 0, minHeight: 0, padding: 0,
-                            border: 'none', borderRadius: '50%', background: 'transparent', color: 'inherit', opacity: 0.8,
-                            display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', zIndex: 1 }}>
-                          <span className="icon" style={{ fontSize: 20 }}>open_in_full</span>
+                        <button
+                          type="button"
+                          onClick={e => { e.stopPropagation(); onExpand(name, hour, iso); }}
+                          title="Ingrandisci"
+                          aria-label="Ingrandisci dettagli"
+                          className="absolute top-1.5 right-1.5 w-9 h-9 rounded-full flex items-center justify-center opacity-80 hover:opacity-100 hover:bg-black/10 transition-colors z-10"
+                          style={{ color: 'inherit' }}
+                        >
+                          <span className="icon text-[19px]">open_in_full</span>
                         </button>
                       )}
-                      {!isEmpty && !isFree && !hasSub && slot?.color && (
-                        <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, background: slot.color }} />
-                      )}
+
                       {isFree ? (
                         <div>
-                          <div style={{ fontSize: 12, fontWeight: 700, fontFamily: 'var(--mono)', letterSpacing: '0.06em' }}>ORA LIBERA</div>
-                          <div style={{ fontSize: 10.5, fontFamily: 'var(--mono)', opacity: 0.75, marginTop: 1 }}>{timeRange}</div>
+                          <div className="font-mono text-xs font-bold tracking-wider">ORA LIBERA</div>
+                          <div className="font-mono text-[11px] opacity-80 tabular-nums mt-0.5">{timeRange}</div>
                         </div>
                       ) : isEmpty ? (
                         <div>
-                          <div style={{ fontSize: 13, color: 'var(--text3)' }}>{isLocked ? '—' : 'Vuota · tocca per aggiungere'}</div>
-                          <div style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--text3)', opacity: 0.7, marginTop: 1 }}>{timeRange}</div>
+                          <div className="text-sm text-on-surface-variant">
+                            {isLocked ? '—' : 'Vuota · tocca per aggiungere'}
+                          </div>
+                          <div className="font-mono text-[11px] text-on-surface-variant/75 tabular-nums mt-0.5">
+                            {timeRange}
+                          </div>
                         </div>
                       ) : hasSub ? (
-                        <div style={{ paddingLeft: 4 }}>
+                        <div>
                           {slot?.subject && (
-                            <div style={{ fontSize: 11, textDecoration: 'line-through', opacity: 0.75, marginBottom: 2 }}>{slot.subject}</div>
+                            <div className="text-xs line-through opacity-75 mb-0.5">{slot.subject}</div>
                           )}
-                          <div style={{ fontSize: 14, fontWeight: 700 }}>{latestSub.substitute}</div>
-                          <div style={{ fontSize: 11, fontFamily: 'var(--mono)', marginTop: 2, opacity: 0.85 }}>
+                          <div className="font-bold text-[15px]">{latestSub.substitute}</div>
+                          <div className="font-mono text-[11px] opacity-85 tabular-nums mt-0.5">
                             {timeRange} · Supplenza{latestSub.hour_to && latestSub.hour_to !== latestSub.hour ? ` · ore ${latestSub.hour}–${latestSub.hour_to}` : ''}
                           </div>
                         </div>
                       ) : (
-                        <div style={{ paddingLeft: 4 }}>
-                          <div style={{ fontSize: 14, fontWeight: 600 }}>{slot.subject}</div>
-                          <div style={{ fontSize: 11, opacity: 0.72, fontFamily: 'var(--mono)', marginTop: 1 }}>{timeRange}</div>
+                        <div>
+                          <div className="font-semibold text-[15px] pr-8">{slot.subject}</div>
+                          <div className="font-mono text-[11px] opacity-75 tabular-nums mt-0.5">{timeRange}</div>
+
                           {cellMats.length > 0 && (
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
+                            <div className="flex flex-wrap gap-1.5 mt-2">
                               {cellMats.map(m => {
                                 const isPacked = packedIdSet.has(Number(m.id));
                                 return (
-                                  <span key={m.id} style={{
-                                    display: 'inline-flex', alignItems: 'center', gap: 4,
-                                    fontSize: 11, fontWeight: 600,
-                                    padding: '2px 7px', borderRadius: 'var(--radius-full)',
-                                    background: isPacked ? 'var(--success-container)' : 'var(--surface-container-lowest)',
-                                    color: isPacked ? 'var(--on-success-container)' : 'var(--text)',
-                                    textDecoration: isPacked ? 'line-through' : 'none',
-                                  }}>
-                                    <span className="icon" style={{ fontSize: 12 }}>
+                                  <span
+                                    key={m.id}
+                                    className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
+                                      isPacked
+                                        ? 'bg-success-container text-on-success-container line-through'
+                                        : 'bg-surface-container-lowest text-on-surface'
+                                    }`}
+                                  >
+                                    <span className="icon text-[12px]">
                                       {isPacked ? 'check' : 'backpack'}
                                     </span>
                                     {m.item}
@@ -378,28 +432,39 @@ export default function DayView({ mode = 'tomorrow', settings, slots, notes, sub
                       )}
 
                       {cellNotes.length > 0 && (
-                        <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 4, paddingLeft: 4 }}>
+                        <div className="mt-1.5 flex flex-col gap-1.5">
                           {cellNotes.map(n => {
                             const task = isTask(n);
                             const kind = n.kind || 'note';
                             const noteSubj = getNoteSubject(n, slots);
                             const diffSubj = noteSubj && normalizeSubject(noteSubj) !== normalizeSubject(slot?.subject);
                             return (
-                              <div key={n.id} onClick={e => { e.stopPropagation(); onExpand ? onExpand(name, hour, iso) : onOpenCell(name, hour); }} style={{
-                                cursor: 'zoom-in', fontSize: 12, lineHeight: 1.5, borderRadius: 'var(--radius-xs)', padding: '5px 8px',
-                                display: 'flex', alignItems: 'center', gap: 8,
-                                background: task ? `var(--${kind}-container)` : 'var(--surface-container-lowest)',
-                                color: task ? `var(--on-${kind}-container)` : 'var(--text2)',
-                                opacity: task && n.done ? 0.6 : 1,
-                              }}>
+                              <div
+                                key={n.id}
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  onExpand ? onExpand(name, hour, iso) : onOpenCell(name, hour);
+                                }}
+                                className={`cursor-zoom-in text-xs leading-snug rounded-lg px-2.5 py-2 flex items-center gap-2 ${
+                                  task && n.done ? 'opacity-60' : ''
+                                }`}
+                                style={{
+                                  background: task ? `var(--${kind}-container)` : 'var(--surface-container-lowest)',
+                                  color: task ? `var(--on-${kind}-container)` : 'var(--on-surface-variant)',
+                                }}
+                              >
                                 {task && (
-                                  <button className={`task-check${n.done ? ' on' : ''}`} title={n.done ? 'Segna come da fare' : 'Segna come fatto'}
-                                    onClick={e => { e.stopPropagation(); onToggleTask?.(n.id, !n.done); }}>
-                                    {n.done && <span className="icon" style={{ fontSize: 14 }}>check</span>}
+                                  <button
+                                    type="button"
+                                    className={`task-check${n.done ? ' on' : ''}`}
+                                    title={n.done ? 'Segna come da fare' : 'Segna come fatto'}
+                                    onClick={e => { e.stopPropagation(); onToggleTask?.(n.id, !n.done); }}
+                                  >
+                                    {n.done && <span className="icon text-[14px]">check</span>}
                                   </button>
                                 )}
                                 {task && <span className={`kind-tag ${kind}`}>{TASK_KINDS[kind].short}</span>}
-                                <span style={{ flex: 1, textDecoration: task && n.done ? 'line-through' : 'none' }}>
+                                <span className={`flex-1 ${task && n.done ? 'line-through' : ''}`}>
                                   {diffSubj ? `${noteSubj}: ` : ''}{n.content}
                                 </span>
                               </div>
@@ -413,24 +478,22 @@ export default function DayView({ mode = 'tomorrow', settings, slots, notes, sub
                   {breakGapMin >= 5 && (
                     <div
                       data-testid={`break-divider-${hour}`}
-                      style={{
-                        display: 'grid', gridTemplateColumns: '48px 1fr', gap: 10, alignItems: 'center',
-                      }}
+                      className="grid grid-cols-[44px_1fr] lg:grid-cols-[56px_1fr] gap-2.5 lg:gap-3.5 items-center"
                     >
-                      <div style={{ textAlign: 'center', fontSize: 12, opacity: 0.7 }}>☕</div>
-                      <div style={{
-                        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
-                        padding: '6px 12px',
-                        borderRadius: 'var(--radius-full)',
-                        background: isBreakActive ? 'var(--tertiary-container)' : 'var(--surface-container-low)',
-                        color: isBreakActive ? 'var(--on-tertiary-container)' : 'var(--text3)',
-                        border: isBreakActive ? '1px solid var(--tertiary)' : '1px dashed var(--outline-variant)',
-                        fontFamily: 'var(--mono)', fontSize: 10.5, fontWeight: 600,
-                      }}>
-                        <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      <div className="flex justify-center text-on-surface-variant">
+                        <span className="icon text-[16px]">coffee</span>
+                      </div>
+                      <div
+                        className={`flex items-center justify-between gap-2 px-3.5 py-1.5 rounded-full font-mono text-[10.5px] font-semibold tabular-nums border ${
+                          isBreakActive
+                            ? 'bg-tertiary-container text-on-tertiary-container border-tertiary'
+                            : 'bg-surface-container-low text-on-surface-variant border-dashed border-outline-variant'
+                        }`}
+                      >
+                        <span className="truncate">
                           {isBreakActive ? '● INTERVALLO' : 'INTERVALLO'} · {entry.end}–{nextEntry.start}
                         </span>
-                        <span style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
+                        <span className="shrink-0 whitespace-nowrap">
                           {isBreakActive ? formatCountdown(liveStatus.remainingSec) : `${breakGapMin} min`}
                         </span>
                       </div>
@@ -440,12 +503,14 @@ export default function DayView({ mode = 'tomorrow', settings, slots, notes, sub
               );
             })}
           </div>
-        </>
+
+          {/* Right Column on Desktop: Sticky Bell Countdown + Backpack */}
+          <div className="hidden lg:flex lg:col-span-5 flex-col gap-5 sticky top-20">
+            {bellBanner}
+            {backpackSection}
+          </div>
+        </div>
       )}
     </div>
   );
-}
-
-function IconSchedule() {
-  return <span aria-hidden="true" className="icon" style={{ fontSize: 16 }}>schedule</span>;
 }

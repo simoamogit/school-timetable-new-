@@ -1,428 +1,244 @@
-import { Fragment, useState, useEffect } from 'react';
-
-const FEATURES = [
-  { icon: '📅', title: 'Orario Settimanale', desc: 'Visualizza tutte le materie in una griglia chiara, personalizzata per i tuoi giorni e ore.' },
-  { icon: '📝', title: 'Note per Lezione', desc: 'Aggiungi promemoria e note a ogni singola ora. Vengono eliminate automaticamente dopo la data.' },
-  { icon: '🔄', title: 'Supplenze', desc: 'Registra le supplenze con nome del prof e data. Visibili direttamente nella cella.' },
-  { icon: '🏖️', title: 'Vacanze', desc: 'Imposta periodi di vacanza con nome e colore. Ogni giorno in vacanza viene evidenziato.' },
-  { icon: '🎨', title: 'Colori & Temi', desc: 'Personalizza ogni materia con un colore. Tema chiaro o scuro a tua scelta.' },
-  { icon: '📤', title: 'Condivisione', desc: 'Genera un link sola lettura per condividere il tuo orario con chiunque, senza account.' },
-];
-
-const STEPS = [
-  { n: '01', title: 'Crea l\'account', desc: 'Registrati in 30 secondi. Solo username, email e password.' },
-  { n: '02', title: 'Configura l\'orario', desc: 'Scegli i giorni e il numero di ore massime. Si fa una volta sola.' },
-  { n: '03', title: 'Riempi le materie', desc: 'Clicca su ogni cella e aggiungi la materia con il colore che preferisci.' },
-];
-
-// Mini mockup cell
-function MockCell({ color, label, delay, hasNote }) {
-  return (
-    <div style={{
-      background: color || 'var(--mock-bg)',
-      borderRadius: 4,
-      padding: '6px 4px',
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 2,
-      minHeight: 52,
-      animation: `fadeInUp 0.4s ease ${delay}s both`,
-      border: color ? 'none' : '1px solid rgba(255,255,255,0.08)',
-    }}>
-      {label && (
-        <span style={{ fontSize: 9, fontWeight: 700, color: 'white',
-          textAlign: 'center', opacity: 0.95, lineHeight: 1.2,
-          textShadow: '0 1px 3px rgba(0,0,0,0.4)', padding: '0 2px' }}>
-          {label}
-        </span>
-      )}
-      {hasNote && (
-        <span style={{ fontSize: 8, background: 'rgba(0,0,0,0.25)',
-          borderRadius: 2, padding: '1px 3px', color: 'white', fontFamily: 'monospace' }}>
-          2n
-        </span>
-      )}
-    </div>
-  );
-}
-
-function AppMockup() {
-  const days = ['LUN', 'MAR', 'MER', 'GIO', 'VEN'];
-  const rows = [
-    ['#2563eb', '#7c3aed', '#16a34a', '#dc2626', '#ea580c'],
-    ['#2563eb', '#7c3aed', '#ca8a04', '#dc2626', '#ea580c'],
-    ['#0d9488', '#db2777', '#16a34a', null, '#ea580c'],
-    ['#0d9488', '#db2777', '#ca8a04', '#dc2626', null],
-    ['#2563eb', null, '#16a34a', '#dc2626', '#ea580c'],
-    ['#2563eb', '#7c3aed', '#ca8a04', null, '#ea580c'],
-  ];
-  const labels = [
-    ['Mat', 'Ita', 'Fis', 'Geo', 'Sto'],
-    ['Mat', 'Ita', 'Lat', 'Geo', 'Sto'],
-    ['Sci', 'Art', 'Fis', '', 'Sto'],
-    ['Sci', 'Art', 'Lat', 'Geo', ''],
-    ['Mat', '', 'Fis', 'Geo', 'Sto'],
-    ['Mat', 'Ita', 'Lat', '', 'Sto'],
-  ];
-
-  return (
-    <div style={{
-      background: '#1e293b',
-      borderRadius: 12,
-      padding: 12,
-      border: '1px solid rgba(255,255,255,0.08)',
-      boxShadow: '0 20px 60px rgba(0,0,0,0.5)',
-      maxWidth: 340,
-      width: '100%',
-    }}>
-      {/* Mock header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-        marginBottom: 10, paddingBottom: 8, borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
-        <span style={{ fontFamily: 'monospace', fontSize: 10, color: 'rgba(255,255,255,0.4)',
-          letterSpacing: '0.1em' }}>ORARIO</span>
-        <div style={{ display: 'flex', gap: 4 }}>
-          {['#ef4444','#f59e0b','#22c55e'].map((c,i) => (
-            <div key={i} style={{ width: 8, height: 8, borderRadius: '50%', background: c }} />
-          ))}
-        </div>
-      </div>
-      {/* Grid */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: '20px repeat(5, 1fr)',
-        gap: 2,
-      }}>
-        {/* Header */}
-        <div />
-        {days.map((d, i) => (
-          <div key={d} style={{
-            background: i === 1 ? 'rgba(124,58,237,0.2)' : 'rgba(255,255,255,0.05)',
-            borderRadius: 3, padding: '4px 2px', textAlign: 'center',
-            border: i === 1 ? '1px solid rgba(124,58,237,0.4)' : '1px solid rgba(255,255,255,0.06)',
-          }}>
-            <span style={{ fontSize: 8, fontFamily: 'monospace', fontWeight: 700,
-              color: i === 1 ? '#a78bfa' : 'rgba(255,255,255,0.5)' }}>{d}</span>
-          </div>
-        ))}
-        {/* Rows */}
-        {rows.map((row, ri) => (
-          <Fragment key={ri}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center',
-              background: 'rgba(255,255,255,0.04)', borderRadius: 3 }}>
-              <span style={{ fontSize: 8, fontFamily: 'monospace', color: 'rgba(255,255,255,0.3)',
-                fontWeight: 700 }}>{ri + 1}</span>
-            </div>
-            {row.map((color, ci) => (
-              <MockCell key={`${ri}-${ci}`} color={color}
-                label={labels[ri][ci]}
-                delay={0.05 * (ri * 5 + ci)}
-                hasNote={ri === 0 && ci === 0} />
-            ))}
-          </Fragment>
-        ))}
-      </div>
-      {/* Mock stats */}
-      <div style={{ display: 'flex', gap: 12, marginTop: 8, paddingTop: 8,
-        borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-        {[['5','giorni'],['28','ore'],['8','materie']].map(([v,l]) => (
-          <div key={l} style={{ display: 'flex', gap: 3, alignItems: 'baseline' }}>
-            <span style={{ fontFamily: 'monospace', fontSize: 12, fontWeight: 700, color: '#3b82f6' }}>{v}</span>
-            <span style={{ fontSize: 9, color: 'rgba(255,255,255,0.3)' }}>{l}</span>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 export default function LandingPage({ onGetStarted }) {
-  const [scrolled, setScrolled] = useState(false);
-
-  useEffect(() => {
-    const h = () => setScrolled(window.scrollY > 20);
-    window.addEventListener('scroll', h);
-    return () => window.removeEventListener('scroll', h);
-  }, []);
+  const scrollToFeatures = () => {
+    document.getElementById('features')?.scrollIntoView({ behavior: 'smooth' });
+  };
 
   return (
-    <div style={{
-      minHeight: '100vh',
-      background: '#0f172a',
-      color: '#f1f5f9',
-      fontFamily: "'IBM Plex Sans', system-ui, sans-serif",
-    }}>
-      <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@300;400;500;600;700&display=swap');
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        ::-webkit-scrollbar { width: 4px; }
-        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 2px; }
-        
-        @keyframes fadeInUp {
-          from { opacity: 0; transform: translateY(10px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
-        @keyframes float {
-          0%, 100% { transform: translateY(0px); }
-          50% { transform: translateY(-8px); }
-        }
-        @keyframes pulse-glow {
-          0%, 100% { box-shadow: 0 0 20px rgba(59,130,246,0.3); }
-          50% { box-shadow: 0 0 40px rgba(59,130,246,0.6); }
-        }
-        @keyframes slideIn {
-          from { opacity: 0; transform: translateX(-20px); }
-          to { opacity: 1; transform: translateX(0); }
-        }
-        
-        --mock-bg: rgba(255,255,255,0.04);
-        
-        .landing-btn-primary {
-          background: #3b82f6;
-          color: white;
-          border: none;
-          border-radius: 8px;
-          padding: 12px 28px;
-          font-size: 15px;
-          font-weight: 600;
-          cursor: pointer;
-          transition: all 0.2s;
-          font-family: inherit;
-          animation: pulse-glow 3s ease-in-out infinite;
-        }
-        .landing-btn-primary:hover { background: #2563eb; transform: translateY(-1px); }
-        
-        .landing-btn-ghost {
-          background: transparent;
-          color: #94a3b8;
-          border: 1px solid #334155;
-          border-radius: 8px;
-          padding: 12px 28px;
-          font-size: 15px;
-          font-weight: 500;
-          cursor: pointer;
-          transition: all 0.2s;
-          font-family: inherit;
-        }
-        .landing-btn-ghost:hover { border-color: #94a3b8; color: #f1f5f9; }
-        
-        .feature-card {
-          background: #1e293b;
-          border: 1px solid #334155;
-          border-radius: 10px;
-          padding: 24px;
-          transition: all 0.2s;
-        }
-        .feature-card:hover {
-          border-color: #3b82f6;
-          transform: translateY(-2px);
-          box-shadow: 0 8px 24px rgba(59,130,246,0.1);
-        }
-        
-        @media (max-width: 768px) {
-          .hero-grid { grid-template-columns: 1fr !important; }
-          .features-grid { grid-template-columns: 1fr !important; }
-          .steps-grid { grid-template-columns: 1fr !important; }
-          .hero-mockup { display: none !important; }
-        }
-      `}</style>
-
-      {/* Navbar */}
-      <nav style={{
-        position: 'sticky', top: 0, zIndex: 100,
-        padding: '0 24px',
-        height: 56,
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        background: scrolled ? 'rgba(15,23,42,0.95)' : 'transparent',
-        backdropFilter: scrolled ? 'blur(12px)' : 'none',
-        borderBottom: scrolled ? '1px solid #1e293b' : 'none',
-        transition: 'all 0.3s',
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontSize: 20 }}>📚</span>
-          <span style={{ fontFamily: 'IBM Plex Mono, monospace', fontSize: 12,
-            fontWeight: 600, color: '#f1f5f9', letterSpacing: '0.08em' }}>
-            ORARIO SCOLASTICO
-          </span>
-        </div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <button className="landing-btn-ghost" onClick={onGetStarted}
-            style={{ padding: '8px 20px', fontSize: 14 }}>
-            Accedi
-          </button>
-          <button className="landing-btn-primary" onClick={onGetStarted}
-            style={{ padding: '8px 20px', fontSize: 14, animation: 'none' }}>
-            Inizia gratis
-          </button>
-        </div>
-      </nav>
-
-      {/* Hero */}
-      <section style={{ padding: '80px 24px 60px', maxWidth: 1100, margin: '0 auto' }}>
-        <div className="hero-grid" style={{
-          display: 'grid', gridTemplateColumns: '1fr 1fr',
-          gap: 60, alignItems: 'center'
-        }}>
-          <div style={{ animation: 'slideIn 0.6s ease both' }}>
-            <div style={{ fontFamily: 'IBM Plex Mono, monospace', fontSize: 11,
-              color: '#3b82f6', letterSpacing: '0.15em', marginBottom: 16,
-              background: 'rgba(59,130,246,0.1)', border: '1px solid rgba(59,130,246,0.2)',
-              borderRadius: 4, padding: '4px 10px', display: 'inline-block' }}>
-              IL TUO ORARIO DIGITALE
+    <div className="min-h-screen bg-surface text-on-surface flex flex-col">
+      {/* Sticky Minimal Header */}
+      <header className="sticky top-0 z-40 h-16 bg-surface/92 backdrop-blur-md border-b border-outline-variant/60">
+        <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-primary text-on-primary flex items-center justify-center shrink-0">
+              <span className="icon text-[18px]">menu_book</span>
             </div>
-            <h1 style={{ fontSize: 48, fontWeight: 700, lineHeight: 1.15,
-              marginBottom: 20, color: '#f8fafc' }}>
-              Organizza il tuo{' '}
-              <span style={{ color: '#3b82f6', display: 'inline-block' }}>
-                anno scolastico
-              </span>
-            </h1>
-            <p style={{ fontSize: 17, color: '#94a3b8', lineHeight: 1.7, marginBottom: 32 }}>
-              Materie, supplenze, note, vacanze — tutto in un'app web gratuita, 
-              accessibile da smartphone e computer senza installare nulla.
-            </p>
-            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-              <button className="landing-btn-primary" onClick={onGetStarted} style={{ fontSize: 16, padding: '14px 32px' }}>
-                Crea il tuo orario →
-              </button>
-              <button className="landing-btn-ghost" onClick={() => document.getElementById('features').scrollIntoView({ behavior: 'smooth' })}
-                style={{ fontSize: 15 }}>
-                Scopri le funzioni
-              </button>
-            </div>
-            <div style={{ display: 'flex', gap: 20, marginTop: 32, paddingTop: 24,
-              borderTop: '1px solid #1e293b' }}>
-              {[['Gratuito', '100%'], ['Nessuna', 'installazione'], ['Sempre', 'sincronizzato']].map(([a,b]) => (
-                <div key={a}>
-                  <div style={{ fontFamily: 'IBM Plex Mono, monospace', fontSize: 11,
-                    fontWeight: 700, color: '#3b82f6' }}>{a}</div>
-                  <div style={{ fontSize: 12, color: '#64748b', marginTop: 1 }}>{b}</div>
+            <span className="font-display font-bold text-sm sm:text-base tracking-tight text-on-surface truncate">
+              ORARIO SCOLASTICO
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onGetStarted}
+              className="px-3.5 py-2 min-h-[40px] rounded-full text-sm font-medium text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors whitespace-nowrap"
+            >
+              Accedi
+            </button>
+            <button
+              type="button"
+              onClick={onGetStarted}
+              className="btn-primary px-4 sm:px-5 py-2 min-h-[40px] text-sm whitespace-nowrap"
+            >
+              Inizia ora
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1">
+        {/* Hero Section: Desktop 12-col, Mobile stacked */}
+        <section className="max-w-6xl mx-auto px-4 sm:px-6 py-10 sm:py-14 lg:py-20">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+            <div className="lg:col-span-6">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary-container text-on-primary-container font-mono text-[11px] font-bold tracking-[0.08em] mb-5">
+                <span className="w-2 h-2 rounded-full bg-primary" />
+                ORGANIZZAZIONE SCOLASTICA
+              </div>
+
+              <h1 className="font-display font-bold text-[34px] leading-[40px] sm:text-[42px] sm:leading-[48px] lg:text-[48px] lg:leading-[54px] tracking-tight text-on-surface">
+                Il tuo orario scolastico,{' '}
+                <span className="text-primary">chiaro ogni giorno.</span>
+              </h1>
+
+              <p className="text-base sm:text-lg text-on-surface-variant mt-4 leading-relaxed max-w-xl">
+                Orari reali delle lezioni con campanella live, compiti per data, supplenze, ore libere e zaino interattivo in un'unica app web veloce su telefono e desktop.
+              </p>
+
+              <div className="mt-7 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={onGetStarted}
+                  className="btn-primary px-7 py-3.5 min-h-[48px] text-[15px] whitespace-nowrap"
+                >
+                  Inizia ora
+                  <span className="icon text-[18px]">arrow_forward</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={scrollToFeatures}
+                  className="btn-ghost px-6 py-3.5 min-h-[48px] text-[15px] whitespace-nowrap"
+                >
+                  Scopri le funzioni
+                </button>
+              </div>
+
+              <div className="mt-8 pt-6 border-t border-outline-variant/60 grid grid-cols-3 gap-4 max-w-md">
+                <div>
+                  <div className="font-mono text-xs font-bold text-primary">100% GRATIS</div>
+                  <div className="text-xs text-on-surface-variant mt-0.5">Nessuna pubblicità</div>
                 </div>
-              ))}
+                <div>
+                  <div className="font-mono text-xs font-bold text-primary">CAMPANELLA</div>
+                  <div className="text-xs text-on-surface-variant mt-0.5">Conto alla rovescia</div>
+                </div>
+                <div>
+                  <div className="font-mono text-xs font-bold text-primary">MOBILE &amp; PC</div>
+                  <div className="text-xs text-on-surface-variant mt-0.5">Sempre sincronizzato</div>
+                </div>
+              </div>
+            </div>
+
+            {/* Interactive Day Card Preview */}
+            <div className="lg:col-span-6">
+              <div className="rounded-3xl bg-surface-container-low border border-outline-variant p-5 sm:p-6 shadow-md">
+                {/* Live Bell Preview Header */}
+                <div className="rounded-2xl bg-primary-container text-on-primary-container p-4 mb-4 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-mono text-[10px] font-bold tracking-[0.09em] opacity-85">
+                      ● 2ª ORA · 09:00–10:00
+                    </div>
+                    <div className="font-display font-bold text-base sm:text-lg truncate mt-0.5">
+                      Matematica
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="font-mono text-xl font-bold tabular-nums leading-none">24:10</div>
+                    <div className="font-mono text-[10px] opacity-80 mt-1">campanella 10:00</div>
+                  </div>
+                </div>
+
+                {/* Semantic Slots Preview */}
+                <div className="flex flex-col gap-2.5">
+                  {/* Slot 1: Regular lesson + Backpack green badge */}
+                  <div className="grid grid-cols-[44px_1fr] gap-2.5 items-stretch">
+                    <div className="flex flex-col items-center justify-center font-mono text-xs text-primary font-bold tabular-nums">
+                      <span>2ª</span>
+                      <span className="text-[10px] opacity-75">09:00</span>
+                    </div>
+                    <div className="rounded-xl bg-surface-container-lowest border-2 border-primary p-3.5 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-sm text-on-surface">Matematica</div>
+                        <div className="font-mono text-[11px] text-on-surface-variant tabular-nums mt-0.5">
+                          09:00 – 10:00 · Aula 2B
+                        </div>
+                      </div>
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-success-container text-on-success-container text-[11px] font-semibold shrink-0 whitespace-nowrap">
+                        <span className="icon text-[13px]">backpack</span>
+                        Calcolatrice
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Break divider */}
+                  <div className="grid grid-cols-[44px_1fr] gap-2.5 items-center">
+                    <div className="flex justify-center text-on-surface-variant">
+                      <span className="icon text-[15px]">coffee</span>
+                    </div>
+                    <div className="rounded-full bg-tertiary-container text-on-tertiary-container px-3 py-1.5 flex items-center justify-between font-mono text-[10px] font-semibold tabular-nums">
+                      <span>INTERVALLO · 10:00–10:15</span>
+                      <span>15 min</span>
+                    </div>
+                  </div>
+
+                  {/* Slot 2: Supplenza warning */}
+                  <div className="grid grid-cols-[44px_1fr] gap-2.5 items-stretch">
+                    <div className="flex flex-col items-center justify-center font-mono text-xs text-on-surface-variant font-semibold tabular-nums">
+                      <span>3ª</span>
+                      <span className="text-[10px] opacity-75">10:15</span>
+                    </div>
+                    <div className="rounded-xl bg-warning-container text-on-warning-container p-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] line-through opacity-75">Storia</span>
+                        <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-black/10 whitespace-nowrap">
+                          SUPPLENZA
+                        </span>
+                      </div>
+                      <div className="font-semibold text-sm mt-0.5">Prof. Conti</div>
+                      <div className="font-mono text-[11px] opacity-80 tabular-nums mt-0.5">10:15 – 11:05</div>
+                    </div>
+                  </div>
+
+                  {/* Slot 3: Ora libera */}
+                  <div className="grid grid-cols-[44px_1fr] gap-2.5 items-stretch">
+                    <div className="flex flex-col items-center justify-center font-mono text-xs text-on-surface-variant font-semibold tabular-nums">
+                      <span>4ª</span>
+                      <span className="text-[10px] opacity-75">11:05</span>
+                    </div>
+                    <div className="rounded-xl bg-free-container text-on-free-container p-3.5 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-mono text-xs font-bold tracking-wider">ORA LIBERA</div>
+                        <div className="font-mono text-[11px] opacity-80 tabular-nums mt-0.5">11:05 – 11:55</div>
+                      </div>
+                      <span className="icon text-[20px] opacity-80">event_available</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
+        </section>
 
-          <div className="hero-mockup" style={{ display: 'flex', justifyContent: 'center',
-            animation: 'float 4s ease-in-out infinite' }}>
-            <AppMockup />
-          </div>
-        </div>
-      </section>
-
-      {/* Features */}
-      <section id="features" style={{ padding: '60px 24px', maxWidth: 1100, margin: '0 auto' }}>
-        <div style={{ textAlign: 'center', marginBottom: 48 }}>
-          <div style={{ fontFamily: 'IBM Plex Mono, monospace', fontSize: 11,
-            color: '#3b82f6', letterSpacing: '0.12em', marginBottom: 12 }}>FUNZIONALITÀ</div>
-          <h2 style={{ fontSize: 32, fontWeight: 700, color: '#f1f5f9' }}>
-            Tutto quello che ti serve
-          </h2>
-        </div>
-        <div className="features-grid" style={{
-          display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 16
-        }}>
-          {FEATURES.map((f, i) => (
-            <div key={f.title} className="feature-card"
-              style={{ animation: `fadeInUp 0.4s ease ${i * 0.08}s both` }}>
-              <div style={{ fontSize: 28, marginBottom: 12 }}>{f.icon}</div>
-              <h3 style={{ fontSize: 15, fontWeight: 600, color: '#f1f5f9', marginBottom: 8 }}>
-                {f.title}
-              </h3>
-              <p style={{ fontSize: 13, color: '#64748b', lineHeight: 1.6 }}>{f.desc}</p>
+        {/* 3-Column Feature Grid */}
+        <section id="features" className="max-w-6xl mx-auto px-4 sm:px-6 py-12 lg:py-16 border-t border-outline-variant/60">
+          <div className="max-w-2xl mb-8">
+            <div className="font-mono text-[11px] font-bold tracking-[0.12em] text-primary uppercase mb-2">
+              FUNZIONALITÀ PRINCIPALI
             </div>
-          ))}
-        </div>
-      </section>
-
-      {/* How it works */}
-      <section style={{ padding: '60px 24px', background: '#0d1526', borderTop: '1px solid #1e293b', borderBottom: '1px solid #1e293b' }}>
-        <div style={{ maxWidth: 900, margin: '0 auto' }}>
-          <div style={{ textAlign: 'center', marginBottom: 48 }}>
-            <div style={{ fontFamily: 'IBM Plex Mono, monospace', fontSize: 11,
-              color: '#3b82f6', letterSpacing: '0.12em', marginBottom: 12 }}>COME FUNZIONA</div>
-            <h2 style={{ fontSize: 32, fontWeight: 700, color: '#f1f5f9' }}>
-              Pronto in 2 minuti
+            <h2 className="font-display font-bold text-2xl sm:text-3xl text-on-surface tracking-tight">
+              Progettata per la routine scolastica reale
             </h2>
           </div>
-          <div className="steps-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 24 }}>
-            {STEPS.map((s, i) => (
-              <div key={s.n} style={{ textAlign: 'center', animation: `fadeInUp 0.5s ease ${i * 0.15}s both` }}>
-                <div style={{ fontFamily: 'IBM Plex Mono, monospace', fontSize: 36,
-                  fontWeight: 700, color: 'rgba(59,130,246,0.15)', marginBottom: 12, lineHeight: 1 }}>
-                  {s.n}
-                </div>
-                <h3 style={{ fontSize: 16, fontWeight: 600, color: '#f1f5f9', marginBottom: 8 }}>{s.title}</h3>
-                <p style={{ fontSize: 13, color: '#64748b', lineHeight: 1.6 }}>{s.desc}</p>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <article className="rounded-2xl bg-surface-container-low border border-outline-variant p-6 flex flex-col gap-3">
+              <div className="w-11 h-11 rounded-xl bg-primary-container text-on-primary-container flex items-center justify-center">
+                <span className="icon text-[22px]">calendar_month</span>
               </div>
-            ))}
+              <h3 className="font-display font-bold text-lg text-on-surface">
+                Ore, supplenze e ore libere
+              </h3>
+              <p className="text-sm text-on-surface-variant leading-relaxed">
+                Naviga tra le settimane, imposta gli orari esatti di campanella e intervallo anche diversi per giorno, e tieni traccia di compiti e verifiche.
+              </p>
+            </article>
+
+            <article className="rounded-2xl bg-surface-container-low border border-outline-variant p-6 flex flex-col gap-3">
+              <div className="w-11 h-11 rounded-xl bg-success-container text-on-success-container flex items-center justify-center">
+                <span className="icon text-[22px]">backpack</span>
+              </div>
+              <h3 className="font-display font-bold text-lg text-on-surface">
+                Zaino sempre pronto
+              </h3>
+              <p className="text-sm text-on-surface-variant leading-relaxed">
+                Associa materiale ricorrente a ogni materia o ora e spunta la checklist di oggi e domani prima di uscire di casa.
+              </p>
+            </article>
+
+            <article className="rounded-2xl bg-surface-container-low border border-outline-variant p-6 flex flex-col gap-3">
+              <div className="w-11 h-11 rounded-xl bg-secondary-container text-on-secondary-container flex items-center justify-center">
+                <span className="icon text-[22px]">share</span>
+              </div>
+              <h3 className="font-display font-bold text-lg text-on-surface">
+                Condivisione istantanea
+              </h3>
+              <p className="text-sm text-on-surface-variant leading-relaxed">
+                Genera un link pubblico in sola lettura con un tocco per condividere il tuo orario settimanale con compagni e famiglia.
+              </p>
+            </article>
           </div>
-        </div>
-      </section>
+        </section>
+      </main>
 
-      {/* Download section */}
-      <section id="download" style={{ padding: '60px 24px', maxWidth: 900, margin: '0 auto', textAlign: 'center' }}>
-        <div style={{ fontFamily: 'IBM Plex Mono, monospace', fontSize: 11,
-          color: '#94a3b8', letterSpacing: '0.12em', marginBottom: 12 }}>PROSSIMAMENTE</div>
-        <h2 style={{ fontSize: 28, fontWeight: 700, color: '#f1f5f9', marginBottom: 12 }}>
-          App Desktop & Mobile
-        </h2>
-        <p style={{ fontSize: 14, color: '#64748b', marginBottom: 32, lineHeight: 1.7, maxWidth: 500, margin: '0 auto 32px' }}>
-          Stiamo sviluppando app native per Linux, Windows e smartphone.
-          Iscriviti per essere avvisato al lancio.
-        </p>
-        <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap', marginBottom: 16 }}>
-          {[
-            { icon: '🐧', label: 'Linux (Fedora)', soon: true },
-            { icon: '🪟', label: 'Windows', soon: true },
-            { icon: '📱', label: 'iOS & Android', soon: true },
-          ].map(app => (
-            <div key={app.label} style={{
-              background: '#1e293b', border: '1px solid #334155',
-              borderRadius: 8, padding: '14px 20px',
-              display: 'flex', alignItems: 'center', gap: 10,
-              opacity: 0.7,
-            }}>
-              <span style={{ fontSize: 20 }}>{app.icon}</span>
-              <div style={{ textAlign: 'left' }}>
-                <div style={{ fontSize: 13, fontWeight: 600, color: '#f1f5f9' }}>{app.label}</div>
-                <div style={{ fontFamily: 'IBM Plex Mono, monospace', fontSize: 9,
-                  color: '#f59e0b', letterSpacing: '0.08em' }}>COMING SOON</div>
-              </div>
-            </div>
-          ))}
+      {/* Minimal Footer */}
+      <footer className="border-t border-outline-variant/60 py-6 px-4 sm:px-6">
+        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-on-surface-variant">
+          <div className="flex items-center gap-2 font-mono font-semibold tracking-wider">
+            <span className="icon text-[16px] text-primary">menu_book</span>
+            ORARIO SCOLASTICO
+          </div>
+          <div>Web app gratuita per studenti · Nessuna installazione richiesta</div>
         </div>
-        <p style={{ fontSize: 12, color: '#475569' }}>
-          Nel frattempo, l'app web funziona perfettamente su tutti i dispositivi.
-        </p>
-      </section>
-
-      {/* CTA finale */}
-      <section style={{ padding: '60px 24px', background: 'linear-gradient(135deg, #1e1b4b 0%, #0f172a 100%)',
-        borderTop: '1px solid #1e293b', textAlign: 'center' }}>
-        <h2 style={{ fontSize: 32, fontWeight: 700, color: '#f1f5f9', marginBottom: 12 }}>
-          Inizia adesso, è gratis
-        </h2>
-        <p style={{ fontSize: 15, color: '#64748b', marginBottom: 28 }}>
-          Nessuna carta di credito. Nessuna pubblicità. Solo il tuo orario.
-        </p>
-        <button className="landing-btn-primary" onClick={onGetStarted} style={{ fontSize: 16, padding: '14px 40px' }}>
-          Crea account gratuito →
-        </button>
-      </section>
-
-      {/* Footer */}
-      <footer style={{ padding: '24px', borderTop: '1px solid #1e293b',
-        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-        flexWrap: 'wrap', gap: 12 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span>📚</span>
-          <span style={{ fontFamily: 'IBM Plex Mono, monospace', fontSize: 10,
-            color: '#475569', letterSpacing: '0.08em' }}>ORARIO SCOLASTICO</span>
-        </div>
-        <span style={{ fontSize: 12, color: '#475569' }}>
-          Fatto con ❤️ per gli studenti
-        </span>
       </footer>
     </div>
   );
