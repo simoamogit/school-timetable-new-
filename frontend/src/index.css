@@ -544,6 +544,30 @@
     }
   }
 
+  .modal.modal-flush {
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    max-height: 88dvh;
+  }
+  .modal.modal-flush::before {
+    margin: 12px auto 4px;
+    flex-shrink: 0;
+  }
+  .modal.settings-modal {
+    height: 82dvh;
+    max-height: 82dvh;
+  }
+  @media (min-width: 641px) {
+    .modal.settings-modal {
+      width: 480px;
+      max-width: calc(100vw - 32px);
+      height: 600px;
+      max-height: 88dvh;
+    }
+  }
+
   .label {
     display: block;
     font-family: var(--mono);

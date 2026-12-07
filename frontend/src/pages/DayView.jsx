@@ -163,17 +163,21 @@ export default function DayView({
     </div>
   );
 
-  const backpackSection = !activeVacation && (
+  const allPacked = packing.total > 0 && packing.packedCount >= packing.total;
+
+  const renderBackpackSection = ({ hideWhenDone = false } = {}) => !activeVacation && (
     packing.total > 0 && onTogglePack ? (
-      <BackpackCard
-        title={`PREPARA LA CARTELLA · ${isToday ? 'OGGI' : 'DOMANI'}`}
-        dateIso={iso}
-        packing={packing}
-        onTogglePack={onTogglePack}
-        onResetPack={resetPackForDay}
-        onOpenManage={onOpenBackpack}
-        compact
-      />
+      hideWhenDone && allPacked ? null : (
+        <BackpackCard
+          title={`PREPARA LA CARTELLA · ${isToday ? 'OGGI' : 'DOMANI'}`}
+          dateIso={iso}
+          packing={packing}
+          onTogglePack={onTogglePack}
+          onResetPack={resetPackForDay}
+          onOpenManage={onOpenBackpack}
+          compact
+        />
+      )
     ) : materials.length === 0 && onOpenBackpack ? (
       <button
         type="button"
@@ -182,7 +186,7 @@ export default function DayView({
       >
         <span className="flex items-center gap-2.5 text-xs sm:text-sm min-w-0">
           <span className="icon text-[20px] text-primary">backpack</span>
-          <span className="truncate">Hai materiale da non scordare (es. camice, scarpe)?</span>
+          <span className="truncate">Hai materiale da ricordare per le lezioni?</span>
         </span>
         <span className="text-xs font-semibold text-primary shrink-0 whitespace-nowrap">
           Configura →
@@ -190,6 +194,9 @@ export default function DayView({
       </button>
     ) : null
   );
+
+  const backpackSection = renderBackpackSection();
+  const mobileBackpackSection = renderBackpackSection({ hideWhenDone: true });
 
   return (
     <div className="w-full">
@@ -231,19 +238,6 @@ export default function DayView({
               </button>
             </div>
           )}
-
-          {onOpenBellSettings && (
-            <button
-              type="button"
-              onClick={onOpenBellSettings}
-              aria-label="Imposta orari campanella"
-              title="Imposta orari e intervallo"
-              className="btn-tonal px-3.5 py-2 min-h-[40px] text-xs font-semibold whitespace-nowrap"
-            >
-              <span className="icon text-[17px]">schedule</span>
-              Campanella
-            </button>
-          )}
         </div>
       </div>
 
@@ -284,13 +278,7 @@ export default function DayView({
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
-          {/* Mobile top widgets (Live Bell + Backpack) */}
-          <div className="lg:hidden space-y-4">
-            {bellBanner}
-            {backpackSection}
-          </div>
-
-          {/* Left Column on Desktop: Vertical Timeline */}
+          {/* Left Column on Desktop (and First on Mobile): Vertical Timeline */}
           <div className="lg:col-span-7 flex flex-col gap-2.5">
             {hours.map((hour, idx) => {
               const slot = getSlot(hour);
@@ -503,6 +491,14 @@ export default function DayView({
               );
             })}
           </div>
+
+          {/* Mobile bottom widgets: Backpack (hidden once done) then Bell Banner */}
+          {(mobileBackpackSection || bellBanner) && (
+            <div className="lg:hidden space-y-4">
+              {mobileBackpackSection}
+              {bellBanner}
+            </div>
+          )}
 
           {/* Right Column on Desktop: Sticky Bell Countdown + Backpack */}
           <div className="hidden lg:flex lg:col-span-5 flex-col gap-5 sticky top-20">

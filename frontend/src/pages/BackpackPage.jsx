@@ -2,7 +2,6 @@ import { useState, useMemo, useEffect } from 'react';
 import BackpackCard from '../components/BackpackCard.jsx';
 import { addDays, autoDayView, dayName, toIso } from '../utils/dates.js';
 import {
-  MATERIAL_SUGGESTIONS,
   buildPackingListForDay,
   getUniqueSubjects,
   normalizeSubject,
@@ -45,6 +44,7 @@ export default function BackpackPage({
   const [scopeDay, setScopeDay] = useState(() => schoolDays[0] || 'Lunedì');
   const [scopeHour, setScopeHour] = useState('');
   const [busy, setBusy] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
 
   const [editingId, setEditingId] = useState(null);
   const [editSubject, setEditSubject] = useState('__custom__');
@@ -192,10 +192,10 @@ export default function BackpackPage({
         </div>
       </div>
 
-      {/* Desktop 12-col (7+5) | Mobile stacked */}
+      {/* Desktop 12-col (7+5) | Mobile stacked with collapsible Add box first */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
-        {/* Left: Checklist + Grouped Materials */}
-        <div className="lg:col-span-7 space-y-6">
+        {/* Left on Desktop / Second on Mobile: Checklist + Grouped Materials */}
+        <div className="order-2 lg:order-1 lg:col-span-7 space-y-6">
           {packing.vacation ? (
             <div className="card-surface p-5 flex items-center gap-3.5">
               <span className="text-3xl">🏖️</span>
@@ -223,11 +223,11 @@ export default function BackpackPage({
               <div className="flex items-center gap-2.5 mb-1.5">
                 <span className="icon text-[22px] text-primary">backpack</span>
                 <span className="font-display font-bold text-base text-on-surface">
-                  Nessun materiale speciale per {dayMode === 'today' ? 'oggi' : 'domani'} ({targetDayName})
+                  Nessun materiale previsto per {dayMode === 'today' ? 'oggi' : 'domani'} ({targetDayName})
                 </span>
               </div>
               <p className="text-sm text-on-surface-variant leading-relaxed">
-                Aggiungi gli oggetti da non dimenticare per le tue materie (es. camice per chimica, scarpe di cambio per motoria).
+                Aggiungi gli oggetti da ricordare per le tue materie dal pannello di inserimento.
               </p>
             </div>
           ) : (
@@ -296,7 +296,7 @@ export default function BackpackPage({
                                   <label className="label" htmlFor={`bp-edit-custom-subject-${m.id}`}>Nome materia</label>
                                   <input
                                     id={`bp-edit-custom-subject-${m.id}`}
-                                    placeholder="es. Laboratorio di chimica"
+                                    placeholder="Nome materia"
                                     value={editCustomSubject}
                                     onChange={e => setEditCustomSubject(e.target.value)}
                                   />
@@ -308,23 +308,10 @@ export default function BackpackPage({
                               <label className="label" htmlFor={`bp-edit-item-${m.id}`}>Cosa devi portare</label>
                               <input
                                 id={`bp-edit-item-${m.id}`}
-                                placeholder="es. Camice, Scarpe di cambio..."
+                                placeholder="Nome oggetto o materiale"
                                 value={editItemText}
                                 onChange={e => setEditItemText(e.target.value)}
                               />
-                            </div>
-
-                            <div className="flex flex-wrap gap-1.5">
-                              {MATERIAL_SUGGESTIONS.slice(0, 6).map(sug => (
-                                <button
-                                  key={sug}
-                                  type="button"
-                                  className={`chip py-1 px-2.5 text-[11px]${editItemText.trim().toLowerCase() === sug.toLowerCase() ? ' selected' : ''}`}
-                                  onClick={() => setEditItemText(sug)}
-                                >
-                                  + {sug}
-                                </button>
-                              ))}
                             </div>
 
                             <div>
@@ -434,14 +421,32 @@ export default function BackpackPage({
           </div>
         </div>
 
-        {/* Right Column on Desktop: Sticky Add Material Form */}
-        <div className="lg:col-span-5 lg:sticky lg:top-20">
-          <div className="card-surface p-5">
-            <div className="font-mono text-[11px] font-bold tracking-[0.12em] text-on-surface-variant mb-4">
-              AGGIUNGI MATERIALE RICORRENTE
-            </div>
+        {/* Right Column on Desktop (Always open) / First on Mobile (Collapsible Dropdown) */}
+        <div className="order-1 lg:order-2 lg:col-span-5 lg:sticky lg:top-20">
+          <div className="card-surface p-4 sm:p-5">
+            <button
+              type="button"
+              onClick={() => setAddOpen(o => !o)}
+              aria-expanded={addOpen}
+              className="w-full flex items-center justify-between gap-3 text-left lg:pointer-events-none"
+            >
+              <span className="flex items-center gap-2 font-mono text-[11px] font-bold tracking-[0.12em] text-on-surface-variant">
+                <span className="icon text-[18px] text-primary">add_circle</span>
+                AGGIUNGI MATERIALE RICORRENTE
+              </span>
+              <span
+                className={`icon text-[20px] text-on-surface-variant lg:hidden transition-transform ${
+                  addOpen ? 'rotate-180' : ''
+                }`}
+              >
+                expand_more
+              </span>
+            </button>
 
-            <form onSubmit={submitMaterial} className="space-y-4">
+            <form
+              onSubmit={submitMaterial}
+              className={`${addOpen ? 'block' : 'hidden'} lg:block space-y-4 mt-4`}
+            >
               <div>
                 <label className="label" htmlFor="bp-subject">Materia</label>
                 <select
@@ -461,7 +466,7 @@ export default function BackpackPage({
                   <label className="label" htmlFor="bp-custom-subject">Nome materia</label>
                   <input
                     id="bp-custom-subject"
-                    placeholder="es. Laboratorio di chimica"
+                    placeholder="Nome materia"
                     value={customSubject}
                     onChange={e => setCustomSubject(e.target.value)}
                   />
@@ -472,23 +477,10 @@ export default function BackpackPage({
                 <label className="label" htmlFor="bp-item">Cosa devi portare</label>
                 <input
                   id="bp-item"
-                  placeholder="es. Camice, Scarpe di cambio, Calcolatrice..."
+                  placeholder="Nome oggetto o materiale"
                   value={itemText}
                   onChange={e => setItemText(e.target.value)}
                 />
-              </div>
-
-              <div className="flex flex-wrap gap-1.5">
-                {MATERIAL_SUGGESTIONS.map(sug => (
-                  <button
-                    key={sug}
-                    type="button"
-                    className={`chip py-1 px-2.5 text-[11.5px]${itemText.trim().toLowerCase() === sug.toLowerCase() ? ' selected' : ''}`}
-                    onClick={() => setItemText(sug)}
-                  >
-                    + {sug}
-                  </button>
-                ))}
               </div>
 
               <div>

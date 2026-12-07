@@ -11,7 +11,6 @@ import {
   getUniqueSubjects,
   findMatchingSubject,
   filterSubjectSuggestions,
-  MATERIAL_SUGGESTIONS,
   normalizeSubject,
   applyMaterialUpdate,
   buildMaterialPayload,
@@ -611,7 +610,7 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
 
   return (
     <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
-      <div className="modal" style={{ display: 'flex', flexDirection: 'column', maxHeight: '88dvh', padding: 0, overflow: 'hidden' }}>
+      <div className="modal modal-flush">
         <div className="flex justify-between items-start px-5 pt-5">
           <div>
             <div className="font-mono text-[10.5px] font-semibold text-on-surface-variant tracking-[0.1em] mb-1">
@@ -1005,24 +1004,11 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                     <label className="label" htmlFor="cm-mat-item">Materiale da portare per {cell.subject}</label>
                     <input
                       id="cm-mat-item"
-                      placeholder="es. Camice, Scarpe di cambio..."
+                      placeholder="Nome oggetto o materiale"
                       value={matItem}
                       onChange={e => setMatItem(e.target.value)}
                       onKeyDown={e => e.key === 'Enter' && addMat()}
                     />
-                  </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 'var(--space-150)' }}>
-                    {MATERIAL_SUGGESTIONS.slice(0, 6).map(sug => (
-                      <button
-                        key={sug}
-                        type="button"
-                        className={`chip${matItem.trim().toLowerCase() === sug.toLowerCase() ? ' selected' : ''}`}
-                        style={{ padding: '4px 10px', fontSize: 11 }}
-                        onClick={() => setMatItem(sug)}
-                      >
-                        + {sug}
-                      </button>
-                    ))}
                   </div>
                   <div style={{ display: 'flex', gap: 6, marginBottom: 'var(--space-150)' }}>
                     <button
@@ -1386,13 +1372,13 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
 
   return (
     <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
-      <div className="modal" style={{ maxWidth: 440, display: 'flex', flexDirection: 'column', maxHeight: '88dvh', padding: 0, overflow: 'hidden' }}>
-        <div className="flex justify-between items-center px-5 pt-5">
+      <div className="modal modal-flush settings-modal" data-testid="settings-modal">
+        <div className="flex justify-between items-center px-6 pt-3 sm:pt-5 pb-4 border-b border-outline-variant/60 shrink-0">
           <h2 className="font-display text-xl font-bold text-on-surface">Impostazioni</h2>
           <button onClick={onClose} className="btn-icon" aria-label="Chiudi impostazioni"><Icon name="close" /></button>
         </div>
 
-        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '16px 20px 0' }}>
+        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
           {tab === 'general' && (
             <div>
               <div style={{
@@ -1505,7 +1491,7 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
           )}
 
           {tab === 'hours' && (
-            <div style={{ paddingBottom: 16 }}>
+            <div>
               <div style={{
                 background: 'var(--surface-container-low)',
                 borderRadius: 'var(--r-lg)',
@@ -1899,7 +1885,7 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
           )}
         </div>
 
-        <div style={{ padding: '12px 20px calc(12px + env(safe-area-inset-bottom,0px))', borderTop: '1px solid var(--outline-variant)', flexShrink: 0 }}>
+        <div className="px-4 pt-2.5 pb-[calc(10px+env(safe-area-inset-bottom,0px))] border-t border-outline-variant/60 shrink-0">
           <div className="bottom-nav" style={{ boxShadow: 'none', background: 'transparent' }}>
             {settingsTabs.map(t => (
               <button key={t.id} className={`bottom-nav-item${tab === t.id ? ' active' : ''}`}
@@ -2570,18 +2556,36 @@ export default function TimetablePage({
           </div>
         ) : (
           <div className="w-full">
-            {/* Weekly Header + Fixed Week Navigation + Actions */}
-            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-5">
-              <div>
-                <div className="font-mono text-[11px] font-bold tracking-[0.12em] text-primary uppercase mb-1">
-                  {getWeekRelativeLabel(weekOffset)} · {formatWeekRange(weekDates, days)}
-                </div>
+            {/* Weekly Header + Fixed Week Navigation + Compact Corner Actions */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 mb-5">
+              <div className="flex items-center justify-between gap-3">
                 <h1 className="font-display font-bold text-2xl sm:text-[32px] leading-tight text-on-surface">
                   Orario Settimanale
                 </h1>
+
+                <div className="flex lg:hidden items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => { setSettingsTab('hours'); setShowSettings(true); }}
+                    title="Modifica fasce"
+                    aria-label="Modifica fasce"
+                    className="btn-icon w-9 h-9 min-w-[36px] min-h-[36px] text-on-surface-variant"
+                  >
+                    <Icon name="tune" size={19} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openFirstEmptyOrQuickAdd}
+                    title="Aggiungi lezione"
+                    aria-label="Aggiungi lezione"
+                    className="btn-icon w-9 h-9 min-w-[36px] min-h-[36px] text-primary"
+                  >
+                    <Icon name="add" size={21} />
+                  </button>
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex items-center justify-center lg:justify-end gap-2">
                 {/* Fixed-width Week Navigation (< Oggi >) */}
                 <div data-testid="week-nav" className="flex items-center gap-2 max-w-full">
                   <div
@@ -2640,59 +2644,66 @@ export default function TimetablePage({
                   </button>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="hidden lg:flex items-center gap-1 shrink-0 ml-1">
                   <button
                     type="button"
                     onClick={() => { setSettingsTab('hours'); setShowSettings(true); }}
-                    className="btn-ghost px-3.5 py-2 min-h-[40px] text-xs font-semibold whitespace-nowrap"
+                    title="Modifica fasce"
+                    aria-label="Modifica fasce"
+                    className="btn-icon w-9 h-9 min-w-[36px] min-h-[36px] text-on-surface-variant"
                   >
-                    <Icon name="tune" size={16} />
-                    Modifica fasce
+                    <Icon name="tune" size={19} />
                   </button>
                   <button
                     type="button"
                     onClick={openFirstEmptyOrQuickAdd}
-                    className="btn-primary px-4 py-2 min-h-[40px] text-xs sm:text-sm whitespace-nowrap"
+                    title="Aggiungi lezione"
+                    aria-label="Aggiungi lezione"
+                    className="btn-icon w-9 h-9 min-w-[36px] min-h-[36px] text-primary"
                   >
-                    <Icon name="add" size={17} />
-                    Aggiungi lezione
+                    <Icon name="add" size={21} />
                   </button>
                 </div>
               </div>
             </div>
 
-            {/* MOBILE WEEKLY VIEW (< lg): Horizontal Day Pills + Vertical Hour Cards */}
+            {/* MOBILE WEEKLY VIEW (< lg): Centered Day Pills + Vertical Hour Cards */}
             <div className="lg:hidden">
-              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-3 mb-3">
-                {days.map(day => {
-                  const active = day === activeMobileWeekDay;
-                  const dayDate = weekDates[day];
-                  const isTodayCol = dayDate === todayStr;
-                  const vac = getVacationForDay(day);
-                  return (
-                    <button
-                      key={day}
-                      type="button"
-                      onClick={() => setMobileWeekDay(day)}
-                      className={`min-h-[44px] px-3.5 py-1.5 rounded-2xl text-xs font-semibold flex flex-col items-center justify-center shrink-0 whitespace-nowrap transition-colors border ${
-                        active
-                          ? 'bg-primary text-on-primary border-primary'
-                          : isTodayCol
-                            ? 'bg-primary-container text-on-primary-container border-primary/30'
-                            : 'bg-surface-container-lowest text-on-surface-variant border-outline-variant'
-                      }`}
-                    >
-                      <span className="font-mono font-bold tracking-wider">
-                        {day.slice(0, 3).toUpperCase()}{vac ? ' 🏖️' : ''}
-                      </span>
-                      {dayDate && (
-                        <span className="font-mono text-[9.5px] opacity-80 tabular-nums">
-                          {fromIso(dayDate).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' })}
+              <div className="overflow-x-auto no-scrollbar pb-3 mb-3">
+                <div
+                  data-testid="mobile-day-pills"
+                  className="flex items-center justify-center gap-1.5 w-max mx-auto px-1"
+                >
+                  {days.map(day => {
+                    const active = day === activeMobileWeekDay;
+                    const dayDate = weekDates[day];
+                    const isTodayCol = dayDate === todayStr;
+                    const vac = getVacationForDay(day);
+                    return (
+                      <button
+                        key={day}
+                        type="button"
+                        onClick={() => setMobileWeekDay(day)}
+                        className={`min-h-[44px] px-3 py-1.5 rounded-2xl text-xs font-semibold flex flex-col items-center justify-center shrink-0 whitespace-nowrap transition-colors border ${
+                          active
+                            ? 'bg-primary text-on-primary border-primary'
+                            : isTodayCol
+                              ? 'bg-primary-container text-on-primary-container border-primary/30'
+                              : 'bg-surface-container-lowest text-on-surface-variant border-outline-variant'
+                        }`}
+                      >
+                        <span className="font-mono font-bold tracking-wider">
+                          {day.slice(0, 3).toUpperCase()}{vac ? ' 🏖️' : ''}
                         </span>
-                      )}
-                    </button>
-                  );
-                })}
+                        {dayDate && (
+                          <span className="font-mono text-[9.5px] opacity-80 tabular-nums">
+                            {fromIso(dayDate).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' })}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {activeMobileWeekDay && (
