@@ -6,6 +6,11 @@ import {
   findSubjectSlotsOnDay,
   resolveTaskPlacement,
   getNoteSubject,
+  getUpcomingLessonDates,
+  nextLessonDate,
+  sortTasksByUrgency,
+  groupTasksByHorizon,
+  summarizeTasks,
 } from './tasks.js';
 
 const schoolDays = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì'];
@@ -114,3 +119,76 @@ test('getSubjectDays, findSubjectSlotsOnDay, and getNoteSubject ignore free/hidd
   assert.equal(getNoteSubject({ day: 'Lunedì', hour: 2, subject: '' }, slots), 'Matematica');
   assert.equal(getNoteSubject({ day: 'Martedì', hour: 3, subject: 'Matematica' }, slots), 'Matematica');
 });
+
+test('nextLessonDate and getUpcomingLessonDates skip today and return next real lesson dates', () => {
+  // Monday 2026-12-14: Matematica is on Mon, Wed, Fri -> next lesson must be Wed 2026-12-16 (not today Mon 14)
+  const mon = new Date(2026, 11, 14);
+  assert.equal(nextLessonDate({ subject: 'Matematica', slots, schoolDays, fromDate: mon }), '2026-12-16');
+
+  const upcomingMath = getUpcomingLessonDates({
+    subject: 'Matematica',
+    slots,
+    schoolDays,
+    fromDate: mon,
+    limit: 3,
+  });
+  assert.deepEqual(upcomingMath.map(u => u.iso), ['2026-12-16', '2026-12-18', '2026-12-21']);
+  assert.deepEqual(upcomingMath[0].hours, [1, 2]);
+  assert.equal(upcomingMath[0].isTomorrow, false);
+
+  // Storia is on Tuesday -> from Monday 14, next lesson is tomorrow Tue 15
+  const upcomingHistory = getUpcomingLessonDates({
+    subject: 'Storia',
+    slots,
+    schoolDays,
+    fromDate: mon,
+    limit: 2,
+  });
+  assert.equal(upcomingHistory[0].iso, '2026-12-15');
+  assert.equal(upcomingHistory[0].isTomorrow, true);
+});
+
+test('groupTasksByHorizon buckets overdue, today, tomorrow, thisWeek, later, undated and prioritizes tests', () => {
+  const sampleNotes = [
+    { id: 1, kind: 'homework', done: false, note_date: '2026-12-13', hour: 1, content: 'Late hw' },
+    { id: 2, kind: 'homework', done: false, note_date: '2026-12-14', hour: 2, content: 'Today hw' },
+    { id: 3, kind: 'test', done: false, note_date: '2026-12-14', hour: 3, content: 'Today test' },
+    { id: 4, kind: 'homework', done: false, note_date: '2026-12-15', hour: 1, content: 'Tomorrow hw' },
+    { id: 5, kind: 'test', done: false, note_date: '2026-12-18', hour: 4, content: 'Week test' },
+    { id: 6, kind: 'homework', done: false, note_date: '2026-12-23', hour: 2, content: 'Later hw' },
+    { id: 7, kind: 'homework', done: false, note_date: null, hour: 1, content: 'Undated hw' },
+    { id: 8, kind: 'homework', done: true, note_date: '2026-12-14', hour: 1, content: 'Done hw' },
+    { id: 9, kind: 'note', done: false, note_date: '2026-12-14', hour: 1, content: 'Plain note' },
+  ];
+
+  const grouped = groupTasksByHorizon(sampleNotes, {
+    todayIso: '2026-12-14',
+    tomorrowIso: '2026-12-15',
+    weekEndIso: '2026-12-20',
+  });
+
+  assert.deepEqual(grouped.overdue.map(x => x.id), [1]);
+  // On same day, test comes before homework
+  assert.deepEqual(grouped.today.map(x => x.id), [3, 2]);
+  assert.deepEqual(grouped.tomorrow.map(x => x.id), [4]);
+  assert.deepEqual(grouped.thisWeek.map(x => x.id), [5]);
+  assert.deepEqual(grouped.later.map(x => x.id), [6]);
+  assert.deepEqual(grouped.undated.map(x => x.id), [7]);
+  assert.equal(sortTasksByUrgency(sampleNotes[1], sampleNotes[2]) > 0, true);
+
+  const summary = summarizeTasks(sampleNotes, {
+    todayIso: '2026-12-14',
+    tomorrowIso: '2026-12-15',
+  });
+  assert.deepEqual(summary, {
+    todoCount: 7,
+    doneCount: 1,
+    overdueCount: 1,
+    dueTodayCount: 2,
+    dueTomorrowCount: 1,
+    urgentCount: 4,
+    testsCount: 2,
+    homeworkCount: 5,
+  });
+});
+

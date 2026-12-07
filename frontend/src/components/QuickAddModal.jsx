@@ -1,55 +1,118 @@
 import { useState, useMemo } from 'react';
 import DatePicker from './DatePicker.jsx';
-import { fromIso, TASK_KINDS } from '../utils/dates.js';
+import { addDays, dayName, fromIso, toIso, TASK_KINDS } from '../utils/dates.js';
 import { getUniqueSubjects, normalizeSubject } from '../utils/materials.js';
-import { getSubjectDays, nextDateForDay, resolveTaskPlacement } from '../utils/tasks.js';
+import {
+  getNoteSubject,
+  getSubjectDays,
+  getUpcomingLessonDates,
+  nextLessonDate,
+  resolveTaskPlacement,
+} from '../utils/tasks.js';
+import { useConfirm } from './ConfirmProvider.jsx';
 import { getContrastText } from '../constants/colors.js';
 
 function defaultDay(schoolDays) {
   const today = new Date();
-  for (let i = 0; i < 7; i++) {
-    const candidate = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
-    const name = ['Domenica', 'Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato'][candidate.getDay()];
+  for (let i = 1; i <= 7; i++) {
+    const candidate = addDays(today, i);
+    const name = dayName(candidate);
     if (schoolDays.includes(name)) return name;
   }
   return schoolDays[0] || '';
 }
 
-// Modal per aggiungere rapidamente una verifica, un compito o una nota:
-// ricava automaticamente il giorno della settimana dalla data e trova l'ora
-// corrispondente alla materia scelta.
+function formatShortChipDate(iso, isTomorrow) {
+  const dt = fromIso(iso);
+  const wd = dt.toLocaleDateString('it-IT', { weekday: 'short' }).replace('.', '');
+  const dm = dt.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' }).replace('.', '');
+  const capWd = wd.charAt(0).toUpperCase() + wd.slice(1);
+  return isTomorrow ? `Domani · ${dm}` : `${capWd} ${dm}`;
+}
+
+// Modal unificata per creare o modificare rapidamente una verifica, un compito o una nota:
+// propone materie rapide, prossime date reali di lezione e aggiorna automaticamente giorno/ora.
 export default function QuickAddModal({
-  initialKind = 'test',
+  initialKind = 'homework',
+  initialTask = null,
+  initialSubject = '',
   schoolDays = [],
   hours = [],
   hiddenHours = [],
   slots = [],
   onClose,
   onAdd,
+  onEdit,
+  onDelete,
 }) {
+  const confirmDialog = useConfirm();
+  const isEdit = Boolean(initialTask?.id);
   const subjects = useMemo(() => getUniqueSubjects(slots), [slots]);
   const hasSubjects = subjects.length > 0;
 
-  const initialSubject = useMemo(() => {
+  const computedInitialSubject = useMemo(() => {
+    if (isEdit) {
+      const existingSubj = getNoteSubject(initialTask, slots);
+      if (existingSubj) {
+        const match = subjects.find(s => normalizeSubject(s.subject) === normalizeSubject(existingSubj));
+        if (match) return match.subject;
+      }
+      return '__manual__';
+    }
     if (!hasSubjects) return '__manual__';
+    if (initialSubject) {
+      const match = subjects.find(s => normalizeSubject(s.subject) === normalizeSubject(initialSubject));
+      if (match) return match.subject;
+    }
+    const tomorrowDay = dayName(addDays(new Date(), 1));
+    const onTomorrow = slots.find(s => s.day === tomorrowDay && s.slot_type !== 'free' && s.subject?.trim());
+    if (onTomorrow) return onTomorrow.subject.trim();
     const d0 = defaultDay(schoolDays);
     const onD0 = slots.find(s => s.day === d0 && s.slot_type !== 'free' && s.subject?.trim());
     return onD0 ? onD0.subject.trim() : subjects[0].subject;
-  }, [hasSubjects, schoolDays, slots, subjects]);
+  }, [isEdit, initialTask, initialSubject, hasSubjects, schoolDays, slots, subjects]);
 
-  const [kind, setKind] = useState(initialKind);
-  const [subjectChoice, setSubjectChoice] = useState(initialSubject);
+  const initialKindValue = isEdit ? (initialTask.kind || 'homework') : initialKind;
+  const fallbackCustomSubject = isEdit && computedInitialSubject === '__manual__'
+    ? (initialTask.subject || '')
+    : '';
+
+  const [kind, setKind] = useState(initialKindValue);
+  const [subjectChoice, setSubjectChoice] = useState(computedInitialSubject);
+  const [dateTouched, setDateTouched] = useState(isEdit);
   const [date, setDate] = useState(() => {
-    if (initialKind === 'note') return '';
-    if (initialSubject !== '__manual__') {
-      const subjDays = getSubjectDays({ subject: initialSubject, slots, hiddenHours, schoolDays });
-      if (subjDays.length > 0) return nextDateForDay(subjDays[0]);
-    }
-    return nextDateForDay(defaultDay(schoolDays));
+    if (isEdit) return initialTask.note_date || '';
+    if (initialKindValue === 'note') return '';
+    return nextLessonDate({
+      subject: computedInitialSubject !== '__manual__' ? computedInitialSubject : '',
+      slots,
+      hiddenHours,
+      schoolDays,
+    });
   });
-  const [manualDay, setManualDay] = useState(() => defaultDay(schoolDays));
-  const [selectedHour, setSelectedHour] = useState(hours[0] || 1);
-  const [content, setContent] = useState('');
+  const [manualDay, setManualDay] = useState(() => (
+    isEdit ? (initialTask.day || defaultDay(schoolDays)) : defaultDay(schoolDays)
+  ));
+  const [selectedHour, setSelectedHour] = useState(() => {
+    if (isEdit && initialTask.hour) return Number(initialTask.hour);
+    const subj = computedInitialSubject !== '__manual__' ? computedInitialSubject : '';
+    const initDate = initialKindValue === 'note'
+      ? ''
+      : nextLessonDate({ subject: subj, slots, hiddenHours, schoolDays });
+    if (initDate && subj) {
+      const p = resolveTaskPlacement({
+        dateIso: initDate,
+        subject: subj,
+        schoolDays,
+        slots,
+        hiddenHours,
+        availableHours: hours,
+      });
+      return p.hour;
+    }
+    return hours[0] || 1;
+  });
+  const [content, setContent] = useState(() => (isEdit ? (initialTask.content || '') : ''));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -59,6 +122,16 @@ export default function QuickAddModal({
   const subjectDays = useMemo(() => (
     isManual ? [] : getSubjectDays({ subject: activeSubject, slots, hiddenHours, schoolDays })
   ), [isManual, activeSubject, slots, hiddenHours, schoolDays]);
+
+  const upcomingDates = useMemo(() => (
+    getUpcomingLessonDates({
+      subject: activeSubject,
+      slots,
+      hiddenHours,
+      schoolDays,
+      limit: 4,
+    })
+  ), [activeSubject, slots, hiddenHours, schoolDays]);
 
   const placement = useMemo(() => resolveTaskPlacement({
     dateIso: date,
@@ -90,13 +163,45 @@ export default function QuickAddModal({
 
   const changeKind = (k) => {
     setKind(k);
+    if (!isEdit && !dateTouched) {
+      if (k === 'note') {
+        setDate('');
+      } else {
+        const nextIso = nextLessonDate({
+          subject: activeSubject,
+          slots,
+          hiddenHours,
+          schoolDays,
+        });
+        setDate(nextIso);
+        const next = resolveTaskPlacement({
+          dateIso: nextIso,
+          subject: activeSubject,
+          currentDay: manualDay,
+          currentHour: null,
+          schoolDays,
+          slots,
+          hiddenHours,
+          availableHours: hours,
+        });
+        if (next.day) setManualDay(next.day);
+        setSelectedHour(next.hour);
+      }
+      return;
+    }
     if (k !== 'note' && !date) {
-      const nextD = subjectDays[0] || defaultDay(schoolDays);
-      setDate(nextDateForDay(nextD));
+      const nextIso = nextLessonDate({
+        subject: activeSubject,
+        slots,
+        hiddenHours,
+        schoolDays,
+      });
+      setDate(nextIso);
     }
   };
 
   const handleDateChange = (iso) => {
+    setDateTouched(true);
     setDate(iso);
     if (iso) {
       const next = resolveTaskPlacement({
@@ -116,9 +221,20 @@ export default function QuickAddModal({
 
   const handleSubjectChange = (nextSubj) => {
     setSubjectChoice(nextSubj);
-    if (nextSubj !== '__manual__') {
+    const isNextManual = nextSubj === '__manual__';
+    let targetDate = date;
+    if (!isEdit && !dateTouched && kind !== 'note') {
+      targetDate = nextLessonDate({
+        subject: isNextManual ? '' : nextSubj,
+        slots,
+        hiddenHours,
+        schoolDays,
+      });
+      setDate(targetDate);
+    }
+    if (!isNextManual) {
       const next = resolveTaskPlacement({
-        dateIso: date,
+        dateIso: targetDate,
         subject: nextSubj,
         currentDay: manualDay,
         currentHour: null,
@@ -127,6 +243,7 @@ export default function QuickAddModal({
         hiddenHours,
         availableHours: hours,
       });
+      if (next.day) setManualDay(next.day);
       setSelectedHour(next.hour);
     }
   };
@@ -158,17 +275,39 @@ export default function QuickAddModal({
     setError('');
     try {
       const targetSlotSubject = slotOf(resolvedDay, resolvedHour)?.subject || '';
-      await onAdd({
+      const payload = {
         day: resolvedDay,
         hour: resolvedHour,
         content: content.trim(),
         note_date: date || null,
         kind,
-        subject: activeSubject || targetSlotSubject || null,
-      });
+        subject: activeSubject || fallbackCustomSubject || targetSlotSubject || null,
+      };
+      if (isEdit && onEdit) {
+        await onEdit(initialTask.id, payload);
+      } else if (onAdd) {
+        await onAdd(payload);
+      }
       onClose();
     } catch {
       setError('Non sono riuscito a salvare. Riprova.');
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!isEdit || !onDelete || busy) return;
+    const ok = await confirmDialog(
+      `Eliminare "${initialTask.content}"?`,
+      { title: `Eliminare ${meta.label.toLowerCase()}?`, danger: true, confirmLabel: 'Elimina' }
+    );
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await onDelete(initialTask.id);
+      onClose();
+    } catch {
+      setError('Errore durante l\'eliminazione.');
       setBusy(false);
     }
   };
@@ -187,20 +326,35 @@ export default function QuickAddModal({
   const dateHuman = date
     ? fromIso(date).toLocaleDateString('it-IT', { day: '2-digit', month: 'short', year: 'numeric' })
     : '';
+  const todayStr = toIso(new Date());
+  const isOverdueEdit = isEdit && date && date < todayStr && !initialTask?.done;
 
   return (
     <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-label="Aggiungi nota, compito o verifica"
-        style={{ maxHeight: '90dvh', overflowY: 'auto', maxWidth: 520 }}>
+      <div
+        className="modal"
+        role="dialog"
+        aria-label={isEdit ? `Modifica ${meta.label.toLowerCase()}` : 'Aggiungi nota, compito o verifica'}
+        style={{ maxHeight: '90dvh', overflowY: 'auto', maxWidth: 520 }}
+      >
         <div className="flex justify-between items-center mb-4">
-          <h2 className="font-display text-xl font-bold text-on-surface">Aggiungi</h2>
-          <button className="btn-icon" onClick={onClose} aria-label="Chiudi"><span className="icon">close</span></button>
+          <h2 className="font-display text-xl font-bold text-on-surface">
+            {isEdit ? `Modifica ${meta.label.toLowerCase()}` : 'Aggiungi'}
+          </h2>
+          <button type="button" className="btn-icon" onClick={onClose} aria-label="Chiudi">
+            <span className="icon">close</span>
+          </button>
         </div>
 
         <div className="flex gap-1.5 mb-4">
           {Object.entries(TASK_KINDS).map(([k, v]) => (
-            <button key={k} type="button" onClick={() => changeKind(k)} className={kind === k ? 'btn-tonal' : 'btn-ghost'}
-              style={{ flex: 1, padding: '9px 10px', fontSize: 13 }}>
+            <button
+              key={k}
+              type="button"
+              onClick={() => changeKind(k)}
+              className={kind === k ? 'btn-tonal' : 'btn-ghost'}
+              style={{ flex: 1, padding: '9px 10px', fontSize: 13 }}
+            >
               <span className="icon" style={{ fontSize: 16 }}>{v.icon}</span> {v.label}
             </button>
           ))}
@@ -218,41 +372,98 @@ export default function QuickAddModal({
           />
         </div>
 
+        {hasSubjects && (
+          <div className="form-group">
+            <label className="label">Materia</label>
+            <div data-testid="qa-subject-chips" className="flex flex-wrap gap-1.5">
+              {subjects.map(s => {
+                const selected = subjectChoice === s.subject;
+                return (
+                  <button
+                    key={s.subject}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => handleSubjectChange(s.subject)}
+                    className={`chip${selected ? ' selected' : ''}`}
+                    style={{
+                      padding: '6px 12px',
+                      fontSize: 12.5,
+                      minHeight: 36,
+                      borderColor: selected ? s.color : undefined,
+                    }}
+                  >
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: '50%',
+                        background: s.color,
+                        flexShrink: 0,
+                      }}
+                    />
+                    {s.subject}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                aria-pressed={subjectChoice === '__manual__'}
+                onClick={() => handleSubjectChange('__manual__')}
+                className={`chip${subjectChoice === '__manual__' ? ' selected' : ''}`}
+                style={{ padding: '6px 12px', fontSize: 12.5, minHeight: 36 }}
+              >
+                Altro
+              </button>
+            </div>
+            {!isManual && subjectDays.length > 0 && (
+              <div style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--text3)', marginTop: 6 }}>
+                In orario: {subjectDays.join(', ')}
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="form-group">
           <label className="label" htmlFor="qa-date">{dateLabel}</label>
+
+          {upcomingDates.length > 0 && (
+            <div data-testid="qa-quick-dates" className="flex flex-wrap gap-1.5 mb-2">
+              {upcomingDates.map(u => {
+                const selected = date === u.iso;
+                return (
+                  <button
+                    key={u.iso}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => handleDateChange(u.iso)}
+                    className={`chip${selected ? ' selected' : ''}`}
+                    style={{ padding: '5px 11px', fontSize: 12, minHeight: 34 }}
+                  >
+                    {formatShortChipDate(u.iso, u.isTomorrow)}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <DatePicker
             value={date}
             onChange={handleDateChange}
             allowClear={kind === 'note'}
             placeholder={kind === 'note' ? 'Nessuna data' : 'Seleziona data'}
           />
+          {isOverdueEdit && (
+            <div style={{ fontSize: 12, color: 'var(--error)', marginTop: 6, fontWeight: 500 }}>
+              Questa data è già passata: usa le date rapide qui sopra per spostarla alla prossima lezione.
+            </div>
+          )}
           {date && !dateOk && (
             <div style={{ fontSize: 12, color: 'var(--error)', marginTop: 6 }}>
               {placement.day} non è un giorno di scuola: scegli un'altra data.
             </div>
           )}
         </div>
-
-        {hasSubjects && (
-          <div className="form-group">
-            <label className="label" htmlFor="qa-subject">Materia</label>
-            <select
-              id="qa-subject"
-              value={subjectChoice}
-              onChange={e => handleSubjectChange(e.target.value)}
-            >
-              {subjects.map(s => (
-                <option key={s.subject} value={s.subject}>{s.subject}</option>
-              ))}
-              <option value="__manual__">Scegli giorno/ora manualmente...</option>
-            </select>
-            {!isManual && subjectDays.length > 0 && (
-              <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--text3)', marginTop: 5 }}>
-                In orario: {subjectDays.join(', ')}
-              </div>
-            )}
-          </div>
-        )}
 
         {/* Automatic placement summary OR manual fallback */}
         {isManual ? (
@@ -355,10 +566,24 @@ export default function QuickAddModal({
 
         {error && <div style={{ fontSize: 12, color: 'var(--error)', marginBottom: 8 }}>{error}</div>}
 
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button type="button" className="btn-ghost" onClick={onClose} style={{ flex: 1, padding: 12 }}>Annulla</button>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          {isEdit && onDelete && (
+            <button
+              type="button"
+              className="btn-danger"
+              onClick={handleDelete}
+              disabled={busy}
+              aria-label={`Elimina ${meta.label.toLowerCase()}`}
+              style={{ padding: '12px 14px' }}
+            >
+              <span className="icon" style={{ fontSize: 18 }}>delete</span>
+            </button>
+          )}
+          <button type="button" className="btn-ghost" onClick={onClose} style={{ flex: 1, padding: 12 }}>
+            Annulla
+          </button>
           <button type="button" className="btn-primary" onClick={submit} disabled={!canSave} style={{ flex: 2, padding: 12 }}>
-            {busy ? 'Salvataggio...' : `Aggiungi ${meta.label.toLowerCase()}`}
+            {busy ? 'Salvataggio...' : isEdit ? 'Salva modifiche' : `Aggiungi ${meta.label.toLowerCase()}`}
           </button>
         </div>
       </div>

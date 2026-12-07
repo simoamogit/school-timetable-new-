@@ -314,7 +314,7 @@ export default function DayView({
               return (
                 <Fragment key={hour}>
                   <div
-                    onClick={() => onOpenCell(name, hour)}
+                    onClick={() => onOpenCell(name, hour, isEmpty ? 'edit' : 'notes')}
                     className={`grid grid-cols-[44px_1fr] lg:grid-cols-[56px_1fr] gap-2.5 lg:gap-3.5 cursor-pointer group ${
                       activeVacation ? 'opacity-60' : ''
                     }`}

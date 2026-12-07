@@ -1,11 +1,12 @@
 import { Fragment, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import api from '../api/index.js';
 import DayView from './DayView.jsx';
+import CompitiPage from './CompitiPage.jsx';
 import StatsPage from './StatsPage.jsx';
 import BackpackPage from './BackpackPage.jsx';
 import QuickAddModal from '../components/QuickAddModal.jsx';
 import DetailsModal from '../components/DetailsModal.jsx';
-import { todayIso, fromIso, autoDayView, isSmallScreen, TASK_KINDS, isTask } from '../utils/dates.js';
+import { addDays, fromIso, todayIso, toIso, autoDayView, isSmallScreen, TASK_KINDS, isTask } from '../utils/dates.js';
 import {
   getMaterialsForSlot,
   getUniqueSubjects,
@@ -16,7 +17,13 @@ import {
   buildMaterialPayload,
   formatMaterialScope,
 } from '../utils/materials.js';
-import { getNoteSubject, resolveTaskPlacement } from '../utils/tasks.js';
+import {
+  getNoteSubject,
+  getUpcomingLessonDates,
+  nextLessonDate,
+  resolveTaskPlacement,
+  summarizeTasks,
+} from '../utils/tasks.js';
 import { readTimetableCache, writeTimetableCache } from '../utils/cache.js';
 import {
   getWeekBounds,
@@ -379,6 +386,7 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
   const [noteDate, setNoteDate] = useState('');
   const [noteKind, setNoteKind] = useState('note');
   const [noteTargetHour, setNoteTargetHour] = useState(cell.hour);
+  const [showCompletedNotes, setShowCompletedNotes] = useState(false);
 
   const [editingNoteId, setEditingNoteId] = useState(() => initialEditTarget?.id || null);
   const [editNoteKind, setEditNoteKind] = useState(() => initialEditTarget?.kind || 'note');
@@ -420,6 +428,17 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
       if (b.note_date) return 1;
       return new Date(b.created_at) - new Date(a.created_at);
     });
+  const activeCellNotes = cellNotes.filter(n => !(isTask(n) && n.done));
+  const completedCellNotes = cellNotes.filter(n => isTask(n) && n.done);
+  const cellUpcomingDates = useMemo(() => (
+    getUpcomingLessonDates({
+      subject: cell.subject || '',
+      slots,
+      hiddenHours,
+      schoolDays,
+      limit: 3,
+    })
+  ), [cell.subject, slots, hiddenHours, schoolDays]);
 
   const cellSubs = substitutions
     .filter(s => s.day === cell.day && s.hour === cell.hour)
@@ -497,6 +516,37 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
     });
     if (next.day) setEditNoteDay(next.day);
     setEditNoteHour(next.hour);
+  };
+
+  const handleEditSubjectChange = (nextSubj) => {
+    setEditNoteSubject(nextSubj);
+    if (editNoteDate) {
+      const next = resolveTaskPlacement({
+        dateIso: editNoteDate,
+        subject: nextSubj,
+        currentDay: editNoteDay,
+        currentHour: editNoteHour,
+        schoolDays,
+        slots,
+        hiddenHours,
+        availableHours: hours,
+      });
+      if (next.day) setEditNoteDay(next.day);
+      setEditNoteHour(next.hour);
+    }
+  };
+
+  const handleSelectNoteKind = (k) => {
+    setNoteKind(k);
+    if (k !== 'note' && !noteDate) {
+      const suggested = nextLessonDate({
+        subject: cell.subject || '',
+        slots,
+        hiddenHours,
+        schoolDays,
+      });
+      if (suggested) handleNoteDateChange(suggested);
+    }
   };
 
   const editDateOk = !editNoteDate || !editPlacement || editPlacement.isSchoolDay;
@@ -735,7 +785,7 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
             <div>
               <div style={{ display: 'flex', gap: 6, marginBottom: 'var(--space-200)' }}>
                 {Object.entries(TASK_KINDS).map(([k, v]) => (
-                  <button key={k} onClick={() => setNoteKind(k)} className={noteKind === k ? 'btn-tonal' : 'btn-ghost'}
+                  <button key={k} onClick={() => handleSelectNoteKind(k)} className={noteKind === k ? 'btn-tonal' : 'btn-ghost'}
                     style={{ flex: 1, padding: 9, fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
                     <Icon name={v.icon} size={16} /> {v.label}
                   </button>
@@ -749,6 +799,27 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
               </div>
               <div className="form-group">
                 <label className="label">{noteKind === 'note' ? 'Data (eliminata il giorno dopo)' : noteKind === 'test' ? 'Data della verifica' : 'Data di consegna'}</label>
+                {noteKind !== 'note' && cellUpcomingDates.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                    {cellUpcomingDates.map(u => {
+                      const dt = fromIso(u.iso);
+                      const wd = dt.toLocaleDateString('it-IT', { weekday: 'short' }).replace('.', '');
+                      const dm = dt.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' }).replace('.', '');
+                      const label = u.isTomorrow ? `Domani · ${dm}` : `${wd.charAt(0).toUpperCase() + wd.slice(1)} ${dm}`;
+                      return (
+                        <button
+                          key={u.iso}
+                          type="button"
+                          onClick={() => handleNoteDateChange(u.iso)}
+                          className={`chip${noteDate === u.iso ? ' selected' : ''}`}
+                          style={{ padding: '4px 10px', fontSize: 11.5 }}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
                 <DatePicker value={noteDate} onChange={handleNoteDateChange} allowClear={noteKind === 'note'} placeholder="Nessuna scadenza" />
                 {noteDate && !addDateOk && (
                   <div style={{ fontSize: 12, color: 'var(--error)', marginTop: 6 }}>
@@ -799,16 +870,28 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                 {noteKind === 'note' ? 'Aggiungi nota' : `Aggiungi ${TASK_KINDS[noteKind].label.toLowerCase()}`}
               </button>
 
-              {cellNotes.length === 0
-                ? <div className="empty-state">Nessuna nota.</div>
-                : cellNotes.map(n => (
+              {(() => {
+                const renderCellNoteRow = (n) => (
                   <div key={n.id} className="note-card" style={isTask(n) ? {
                     background: `var(--${n.kind}-container)`, color: `var(--on-${n.kind}-container)`, opacity: n.done ? 0.65 : 1 } : undefined}>
                     {editingNoteId === n.id ? (
                       <div style={{ width: '100%' }}>
-                        <select value={editNoteKind} onChange={e => setEditNoteKind(e.target.value)} style={{ marginBottom: 8 }}>
-                          {Object.entries(TASK_KINDS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
-                        </select>
+                        <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+                          <select value={editNoteKind} onChange={e => setEditNoteKind(e.target.value)} style={{ flex: 1 }}>
+                            {Object.entries(TASK_KINDS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+                          </select>
+                          {existingSubjects.length > 0 && (
+                            <select
+                              aria-label="Materia"
+                              value={editNoteSubject || ''}
+                              onChange={e => handleEditSubjectChange(e.target.value)}
+                              style={{ flex: 1 }}
+                            >
+                              <option value="">Nessuna materia</option>
+                              {existingSubjects.map(s => <option key={s.subject} value={s.subject}>{s.subject}</option>)}
+                            </select>
+                          )}
+                        </div>
                         <textarea value={editNoteContent} onChange={e => setEditNoteContent(e.target.value)}
                           rows={2} style={{ resize: 'vertical', marginBottom: 8 }} />
                         <DatePicker value={editNoteDate} onChange={handleEditDateChange} allowClear={editNoteKind === 'note'} placeholder="Nessuna scadenza" />
@@ -889,8 +972,39 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                       </div>
                     )}
                   </div>
-                ))
-              }
+                );
+
+                if (cellNotes.length === 0) {
+                  return <div className="empty-state">Nessuna nota o compito per questa cella.</div>;
+                }
+                return (
+                  <>
+                    {activeCellNotes.length === 0 ? (
+                      <div className="empty-state" style={{ marginBottom: 8 }}>Nessuna attività da fare.</div>
+                    ) : (
+                      activeCellNotes.map(renderCellNoteRow)
+                    )}
+                    {completedCellNotes.length > 0 && (
+                      <div style={{ marginTop: 10 }}>
+                        <button
+                          type="button"
+                          onClick={() => setShowCompletedNotes(v => !v)}
+                          className="btn-ghost"
+                          style={{ width: '100%', padding: '8px 12px', fontSize: 12, justifyContent: 'space-between' }}
+                        >
+                          <span>Completati ({completedCellNotes.length})</span>
+                          <Icon name={showCompletedNotes ? 'expand_less' : 'expand_more'} size={18} />
+                        </button>
+                        {showCompletedNotes && (
+                          <div style={{ marginTop: 8 }}>
+                            {completedCellNotes.map(renderCellNoteRow)}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
           )}
 
@@ -1962,7 +2076,8 @@ export default function TimetablePage({
   );
   const [fabOpen, setFabOpen] = useState(false);
   const [details, setDetails] = useState(null); // { day, hour, iso } vista ingrandita
-  const [quickAdd, setQuickAdd] = useState(null); // null | 'note' | 'homework' | 'test'
+  const [quickAdd, setQuickAdd] = useState(null); // null | 'note' | 'homework' | 'test' | { kind, subject }
+  const [quickEditTask, setQuickEditTask] = useState(null);
   const fileInputRef = useRef(null);
 
   const applyBundle = useCallback((data) => {
@@ -2018,7 +2133,7 @@ export default function TimetablePage({
     const handler = (e) => {
       const tag = e.target.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.key === 'Escape') { setSelectedCell(null); setShowSettings(false); setFabOpen(false); setQuickAdd(null); setDetails(null); }
+      if (e.key === 'Escape') { setSelectedCell(null); setShowSettings(false); setFabOpen(false); setQuickAdd(null); setQuickEditTask(null); setDetails(null); }
       if (selectedCell && (e.key === 'n' || e.key === 'N')) setModalInitialTab('notes');
       if (selectedCell && (e.key === 's' || e.key === 'S')) setModalInitialTab('subs');
     };
@@ -2101,9 +2216,15 @@ export default function TimetablePage({
   };
 
   const handleDeleteNote = async (id) => {
+    const target = notes.find(n => n.id === id);
     await api.delete(`/timetable/notes/${id}`);
     setNotes(prev => prev.filter(n => n.id !== id));
-    showSnackbar('Nota eliminata');
+    const msg = target?.kind === 'test'
+      ? 'Verifica eliminata'
+      : target?.kind === 'homework'
+        ? 'Compito eliminato'
+        : 'Nota eliminata';
+    showSnackbar(msg);
   };
 
   const handleAddSub = async (data) => {
@@ -2306,6 +2427,12 @@ export default function TimetablePage({
     if (days[0] && hours[0]) openCell(activeMobileWeekDay || days[0], hours[0], 'edit');
   };
 
+  const tomorrowStr = toIso(addDays(fromIso(todayStr), 1));
+  const taskSummary = useMemo(
+    () => summarizeTasks(notes, { todayIso: todayStr, tomorrowIso: tomorrowStr }),
+    [notes, todayStr, tomorrowStr]
+  );
+
   const navItems = [
     {
       id: 'day',
@@ -2320,6 +2447,15 @@ export default function TimetablePage({
       icon: 'calendar_view_week',
       active: view === 'week',
       onClick: () => chooseView('week'),
+    },
+    {
+      id: 'tasks',
+      label: 'Compiti',
+      icon: 'assignment',
+      active: view === 'tasks',
+      badge: taskSummary.urgentCount,
+      badgeTone: taskSummary.overdueCount > 0 ? 'error' : 'primary',
+      onClick: () => chooseView('tasks'),
     },
     {
       id: 'backpack',
@@ -2370,6 +2506,18 @@ export default function TimetablePage({
                 >
                   <Icon name={item.icon} size={18} filled={item.active} />
                   <span>{item.label}</span>
+                  {item.badge > 0 && (
+                    <span
+                      data-testid={`nav-badge-${item.id}`}
+                      className={`font-mono text-[10px] font-bold px-1.5 py-0.5 min-w-[18px] leading-none rounded-full text-center tabular-nums ${
+                        item.badgeTone === 'error'
+                          ? 'bg-error text-on-error'
+                          : 'bg-primary text-on-primary'
+                      }`}
+                    >
+                      {item.badge > 99 ? '99+' : item.badge}
+                    </span>
+                  )}
                 </button>
               ))}
             </nav>
@@ -2517,6 +2665,19 @@ export default function TimetablePage({
             onOpenBellSettings={() => { setSettingsTab('hours'); setShowSettings(true); }}
             onExpand={(day, hour, iso) => setDetails({ day, hour, iso })}
           />
+        ) : view === 'tasks' ? (
+          <CompitiPage
+            settings={settings}
+            slots={slots}
+            notes={notes}
+            hiddenHours={hiddenHours}
+            extraHours={extraHours}
+            onToggleTask={handleToggleTask}
+            onQuickAdd={(kind = 'homework', subject = '') => setQuickAdd({ kind, subject })}
+            onEditNote={n => setQuickEditTask(n)}
+            onRescheduleNote={handleEditNote}
+            onDeleteNote={handleDeleteNote}
+          />
         ) : view === 'backpack' ? (
           <BackpackPage
             settings={settings}
@@ -2541,7 +2702,8 @@ export default function TimetablePage({
             vacations={vacations}
             hiddenHours={hiddenHours}
             onToggleTask={handleToggleTask}
-            onEditNote={n => openCell(n.day, n.hour, 'notes', n.id)}
+            onEditNote={n => setQuickEditTask(n)}
+            onOpenTasks={() => chooseView('tasks')}
           />
         ) : timetableHidden ? (
           <div className="flex flex-col items-center justify-center min-h-[50vh] gap-4 p-6 text-center">
@@ -3046,7 +3208,7 @@ export default function TimetablePage({
 
       {/* Mobile Fixed Bottom Navigation Bar (< lg, 64px) */}
       <nav
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-surface-container-lowest/95 backdrop-blur-md border-t border-outline-variant grid grid-cols-4"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-surface-container-lowest/95 backdrop-blur-md border-t border-outline-variant grid grid-cols-5"
         aria-label="Navigazione mobile"
       >
         {navItems.map(item => (
@@ -3055,11 +3217,25 @@ export default function TimetablePage({
             type="button"
             onClick={item.onClick}
             aria-pressed={item.active}
-            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors whitespace-nowrap ${
+            className={`flex flex-col items-center justify-center gap-0.5 text-[10px] px-0.5 transition-colors whitespace-nowrap ${
               item.active ? 'text-primary font-semibold' : 'text-on-surface-variant font-medium'
             }`}
           >
-            <Icon name={item.icon} size={22} filled={item.active} />
+            <span className="relative inline-flex">
+              <Icon name={item.icon} size={21} filled={item.active} />
+              {item.badge > 0 && (
+                <span
+                  data-testid={`mobile-nav-badge-${item.id}`}
+                  className={`absolute -top-1 -right-2 font-mono text-[9px] font-bold px-1 min-w-[15px] h-[15px] leading-none rounded-full flex items-center justify-center tabular-nums ${
+                    item.badgeTone === 'error'
+                      ? 'bg-error text-on-error'
+                      : 'bg-primary text-on-primary'
+                  }`}
+                >
+                  {item.badge > 9 ? '9+' : item.badge}
+                </span>
+              )}
+            </span>
             <span>{item.label}</span>
           </button>
         ))}
@@ -3120,20 +3296,27 @@ export default function TimetablePage({
           slots={slots} notes={notes} substitutions={substitutions} materials={materials}
           onClose={() => setDetails(null)}
           onToggleTask={handleToggleTask}
-          onEditNote={n => { setDetails(null); openCell(n.day, n.hour, 'notes', n.id); }}
+          onEditNote={n => { setDetails(null); setQuickEditTask(n); }}
           onEdit={() => { const { day, hour } = details; setDetails(null); openCell(day, hour, 'notes'); }}
         />
       )}
 
-      {quickAdd && (
+      {(quickAdd || quickEditTask) && (
         <QuickAddModal
-          initialKind={quickAdd}
+          key={quickEditTask
+            ? `edit-${quickEditTask.id}`
+            : `add-${typeof quickAdd === 'string' ? quickAdd : quickAdd?.kind}-${typeof quickAdd === 'object' ? quickAdd?.subject || '' : ''}`}
+          initialKind={typeof quickAdd === 'string' ? quickAdd : (quickAdd?.kind || 'homework')}
+          initialSubject={typeof quickAdd === 'object' && quickAdd ? (quickAdd.subject || '') : ''}
+          initialTask={quickEditTask}
           schoolDays={days}
           hours={hours}
           hiddenHours={hiddenHours}
           slots={slots}
-          onClose={() => setQuickAdd(null)}
+          onClose={() => { setQuickAdd(null); setQuickEditTask(null); }}
           onAdd={handleAddNote}
+          onEdit={handleEditNote}
+          onDelete={handleDeleteNote}
         />
       )}
 

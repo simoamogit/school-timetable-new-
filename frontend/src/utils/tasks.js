@@ -118,3 +118,163 @@ export function getNoteSubject(note, slots = []) {
   const slot = slots.find(s => s.day === note.day && s.hour === note.hour && s.slot_type !== 'free');
   return slot?.subject ? String(slot.subject).trim() : '';
 }
+
+/**
+ * Restituisce le prossime date ISO (a partire da domani) in cui la materia
+ * selezionata è effettivamente in orario (oppure i prossimi giorni scolastici se
+ * la materia non ha slot assegnati).
+ */
+export function getUpcomingLessonDates({
+  subject = '',
+  slots = [],
+  hiddenHours = [],
+  schoolDays = [],
+  fromDate = new Date(),
+  limit = 4,
+  minDaysAhead = 1,
+  maxLookahead = 21,
+}) {
+  const norm = normalizeSubject(subject);
+  const subjectHasSlots = norm
+    ? getSubjectDays({ subject, slots, hiddenHours, schoolDays }).length > 0
+    : false;
+  const tomorrowIso = toIso(addDays(fromDate, 1));
+  const out = [];
+
+  for (let i = minDaysAhead; i <= maxLookahead && out.length < limit; i++) {
+    const dt = addDays(fromDate, i);
+    const iso = toIso(dt);
+    const day = dayName(dt);
+    if (schoolDays.length > 0 && !schoolDays.includes(day)) continue;
+
+    if (subjectHasSlots) {
+      const matches = findSubjectSlotsOnDay({ subject, day, slots, hiddenHours });
+      if (matches.length === 0) continue;
+      out.push({
+        iso,
+        day,
+        hours: matches.map(m => m.hour),
+        isTomorrow: iso === tomorrowIso,
+      });
+    } else {
+      out.push({
+        iso,
+        day,
+        hours: [],
+        isTomorrow: iso === tomorrowIso,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Prima data utile (da domani in poi) per fissare un compito o una verifica
+ * della materia indicata.
+ */
+export function nextLessonDate({
+  subject = '',
+  slots = [],
+  hiddenHours = [],
+  schoolDays = [],
+  fromDate = new Date(),
+  minDaysAhead = 1,
+}) {
+  const upcoming = getUpcomingLessonDates({
+    subject,
+    slots,
+    hiddenHours,
+    schoolDays,
+    fromDate,
+    limit: 1,
+    minDaysAhead,
+  });
+  if (upcoming.length > 0) return upcoming[0].iso;
+  return toIso(addDays(fromDate, minDaysAhead));
+}
+
+const isTaskItem = n => !!n && (n.kind === 'homework' || n.kind === 'test');
+
+export function sortTasksByUrgency(a, b) {
+  const da = a.note_date || '9999-99-99';
+  const db = b.note_date || '9999-99-99';
+  if (da !== db) return da.localeCompare(db);
+  const ka = a.kind === 'test' ? 0 : 1;
+  const kb = b.kind === 'test' ? 0 : 1;
+  if (ka !== kb) return ka - kb;
+  return (a.hour || 99) - (b.hour || 99);
+}
+
+/**
+ * Raggruppa i compiti e le verifiche attivi (!done) per orizzonte temporale:
+ * scaduti (in ritardo), oggi, domani, questa settimana, prossimamente, senza data.
+ */
+export function groupTasksByHorizon(notes = [], { todayIso, tomorrowIso, weekEndIso }) {
+  const buckets = {
+    overdue: [],
+    today: [],
+    tomorrow: [],
+    thisWeek: [],
+    later: [],
+    undated: [],
+  };
+
+  const active = notes.filter(n => isTaskItem(n) && !n.done).sort(sortTasksByUrgency);
+  for (const n of active) {
+    if (!n.note_date) {
+      buckets.undated.push(n);
+    } else if (n.note_date < todayIso) {
+      buckets.overdue.push(n);
+    } else if (n.note_date === todayIso) {
+      buckets.today.push(n);
+    } else if (n.note_date === tomorrowIso) {
+      buckets.tomorrow.push(n);
+    } else if (weekEndIso && n.note_date <= weekEndIso) {
+      buckets.thisWeek.push(n);
+    } else {
+      buckets.later.push(n);
+    }
+  }
+  return buckets;
+}
+
+/**
+ * Statistiche rapide su compiti e verifiche per badge di navigazione e intestazioni.
+ */
+export function summarizeTasks(notes = [], { todayIso, tomorrowIso }) {
+  let todoCount = 0;
+  let doneCount = 0;
+  let overdueCount = 0;
+  let dueTodayCount = 0;
+  let dueTomorrowCount = 0;
+  let testsCount = 0;
+  let homeworkCount = 0;
+
+  for (const n of notes) {
+    if (!isTaskItem(n)) continue;
+    if (n.done) {
+      doneCount++;
+      continue;
+    }
+    todoCount++;
+    if (n.kind === 'test') testsCount++;
+    else homeworkCount++;
+    if (n.note_date) {
+      if (n.note_date < todayIso) overdueCount++;
+      else if (n.note_date === todayIso) dueTodayCount++;
+      else if (n.note_date === tomorrowIso) dueTomorrowCount++;
+    }
+  }
+
+  return {
+    todoCount,
+    doneCount,
+    overdueCount,
+    dueTodayCount,
+    dueTomorrowCount,
+    urgentCount: overdueCount + dueTodayCount + dueTomorrowCount,
+    testsCount,
+    homeworkCount,
+  };
+}
+

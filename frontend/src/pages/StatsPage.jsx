@@ -74,7 +74,7 @@ function KpiCard({ label, value, sub, icon }) {
   );
 }
 
-export default function StatsPage({ settings, slots, notes, substitutions, vacations = [], hiddenHours = [], onToggleTask, onEditNote }) {
+export default function StatsPage({ settings, slots, notes, substitutions, vacations = [], hiddenHours = [], onToggleTask, onEditNote, onOpenTasks }) {
   const [period, setPeriod] = useState('week');
   const [offset, setOffset] = useState(0);
   const [taskFilter, setTaskFilter] = useState('todo');
@@ -263,13 +263,24 @@ export default function StatsPage({ settings, slots, notes, substitutions, vacat
         {/* Compiti e Verifiche */}
         <div className="lg:col-span-6 card-surface p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-            <div className="font-mono text-[11px] font-bold tracking-[0.12em] text-on-surface-variant">
-              COMPITI E VERIFICHE
+            <div className="flex items-center gap-2">
+              <div className="font-mono text-[11px] font-bold tracking-[0.12em] text-on-surface-variant">
+                COMPITI E VERIFICHE
+              </div>
+              {overdue > 0 && taskFilter === 'todo' && (
+                <span className="font-mono text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-error-container text-on-error-container tabular-nums">
+                  {overdue} IN RITARDO
+                </span>
+              )}
             </div>
-            {overdue > 0 && taskFilter === 'todo' && (
-              <span className="font-mono text-[10px] font-bold px-2.5 py-1 rounded-full bg-error-container text-on-error-container tabular-nums">
-                {overdue} IN RITARDO
-              </span>
+            {onOpenTasks && (
+              <button
+                type="button"
+                onClick={onOpenTasks}
+                className="text-xs font-semibold text-primary hover:underline whitespace-nowrap"
+              >
+                Apri agenda →
+              </button>
             )}
           </div>
 
