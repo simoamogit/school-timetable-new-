@@ -11,6 +11,7 @@ import {
   writeTimetableCache,
   clearTimetableCache,
   resolveInitialRoute,
+  isValidTimetableBundle,
 } from './utils/cache.js';
 
 // Loading screen — mostrato solo al primissimo accesso senza cache locale
@@ -86,6 +87,9 @@ export default function App() {
     api.get('/timetable/all')
       .then(res => {
         clearTimeout(slowTimer);
+        if (!isValidTimetableBundle(res.data)) {
+          throw new Error('Invalid timetable bundle');
+        }
         const { settings } = res.data;
         writeTimetableCache(boot.username, res.data);
         setInitialTimetable({ data: res.data, fresh: true });

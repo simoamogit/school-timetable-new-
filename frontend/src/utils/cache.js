@@ -58,6 +58,23 @@ export function clearTimetableCache(storage = getDefaultStorage()) {
   }
 }
 
+export function isValidTimetableBundle(bundle) {
+  return Boolean(
+    bundle &&
+    typeof bundle === 'object' &&
+    !Array.isArray(bundle) &&
+    bundle.settings &&
+    typeof bundle.settings === 'object' &&
+    Array.isArray(bundle.slots) &&
+    Array.isArray(bundle.notes)
+  );
+}
+
+export function shouldApplyServerBundle({ startVersion, currentVersion, bundle }) {
+  if (!isValidTimetableBundle(bundle)) return false;
+  return startVersion === currentVersion;
+}
+
 export function resolveInitialRoute({ token, cachedData }) {
   if (!token) {
     return { page: 'landing', needsBlockingFetch: false };

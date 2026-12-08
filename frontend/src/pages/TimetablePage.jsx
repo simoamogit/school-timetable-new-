@@ -24,7 +24,12 @@ import {
   resolveTaskPlacement,
   summarizeTasks,
 } from '../utils/tasks.js';
-import { readTimetableCache, writeTimetableCache } from '../utils/cache.js';
+import {
+  readTimetableCache,
+  writeTimetableCache,
+  isValidTimetableBundle,
+  shouldApplyServerBundle,
+} from '../utils/cache.js';
 import {
   getWeekBounds,
   getWeekOffsetForIso,
@@ -2080,9 +2085,16 @@ export default function TimetablePage({
   const [quickEditTask, setQuickEditTask] = useState(null);
   const fileInputRef = useRef(null);
 
+  const mutationVersionRef = useRef(0);
+  const hasSettingsRef = useRef(Boolean(initialData?.settings));
+  const markMutated = useCallback(() => {
+    mutationVersionRef.current += 1;
+  }, []);
+
   const applyBundle = useCallback((data) => {
-    if (!data?.settings) return;
+    if (!isValidTimetableBundle(data)) return;
     const s = data.settings;
+    hasSettingsRef.current = true;
     setSettings(s);
     setIsLocked(Boolean(s.locked));
     setHiddenHours(s.hiddenHours || []);
@@ -2096,15 +2108,31 @@ export default function TimetablePage({
     if (data.shareToken !== undefined) setShareToken(data.shareToken || null);
   }, []);
 
-  const load = useCallback(async ({ silent = false } = {}) => {
+  const load = useCallback(async ({ silent = false, retry = 0 } = {}) => {
     if (!silent) setLoading(true);
+    const startVersion = mutationVersionRef.current;
     try {
       const res = await api.get('/timetable/all');
+      if (!isValidTimetableBundle(res.data)) {
+        return;
+      }
+      if (!shouldApplyServerBundle({
+        startVersion,
+        currentVersion: mutationVersionRef.current,
+        bundle: res.data,
+      })) {
+        if (retry < 1) {
+          setTimeout(() => load({ silent: true, retry: retry + 1 }), 250);
+        }
+        return;
+      }
       applyBundle(res.data);
       writeTimetableCache(user?.username, res.data);
     } catch (e) {
-      const cached = readTimetableCache(user?.username);
-      if (cached) applyBundle(cached);
+      if (mutationVersionRef.current === startVersion && !hasSettingsRef.current) {
+        const cached = readTimetableCache(user?.username);
+        if (cached) applyBundle(cached);
+      }
     } finally {
       setLoading(false);
     }
@@ -2117,6 +2145,7 @@ export default function TimetablePage({
 
   useEffect(() => {
     if (!settings) return;
+    hasSettingsRef.current = true;
     writeTimetableCache(user?.username, {
       settings: { ...settings, locked: isLocked, hiddenHours, avatarColor, theme },
       slots,
@@ -2152,7 +2181,9 @@ export default function TimetablePage({
   };
 
   const handleSave = async ({ day, hour, subject, color, slot_type }) => {
+    markMutated();
     await api.post('/timetable/slots', { day, hour, subject, color, slot_type });
+    markMutated();
     setSlots(prev => {
       const idx = prev.findIndex(s => s.day === day && s.hour === hour);
       const ns = { day, hour, subject, color, slot_type };
@@ -2161,16 +2192,20 @@ export default function TimetablePage({
   };
 
   const handleDeleteSlot = async ({ day, hour }) => {
+    markMutated();
     await api.delete('/timetable/slots', { data: { day, hour } });
+    markMutated();
     setSlots(prev => prev.filter(s => !(s.day === day && s.hour === hour)));
     showSnackbar('Materia eliminata');
   };
 
   const handleSwap = async (from, to) => {
     if (from.day === to.day && from.hour === to.hour) return;
+    markMutated();
     try {
       await api.post('/timetable/slots/swap', { from, to });
       const res = await api.get('/timetable/slots');
+      markMutated();
       setSlots(res.data);
     } catch { showSnackbar('Errore nello spostamento'); }
   };
@@ -2187,15 +2222,19 @@ export default function TimetablePage({
   };
 
   const handleAddNote = async (data) => {
+    markMutated();
     const res = await api.post('/timetable/notes', data);
+    markMutated();
     setNotes(prev => [...prev, { ...data, kind: data.kind || 'note', done: false, id: res.data.id, created_at: new Date().toISOString() }]);
     const kindLabel = data.kind === 'test' ? 'Verifica aggiunta' : data.kind === 'homework' ? 'Compito aggiunto' : 'Nota aggiunta';
     showSnackbar(data.day && data.hour ? `${kindLabel} su ${data.day} (${data.hour}ª ora)` : kindLabel, snackbarWeekOpts(data.note_date));
   };
 
   const handleEditNote = async (id, data) => {
+    markMutated();
     const prevNote = notes.find(n => n.id === id);
     await api.put(`/timetable/notes/${id}`, data);
+    markMutated();
     setNotes(prev => prev.map(n => n.id === id ? { ...n, ...data } : n));
     const opts = snackbarWeekOpts(data.note_date);
     if (prevNote && data.day && data.hour && (prevNote.day !== data.day || prevNote.hour !== data.hour)) {
@@ -2207,17 +2246,21 @@ export default function TimetablePage({
   };
 
   const handleToggleTask = async (id, done) => {
+    markMutated();
     setNotes(prev => prev.map(n => n.id === id ? { ...n, done } : n)); // ottimistico
     try { await api.patch(`/timetable/notes/${id}/done`, { done }); }
     catch {
+      markMutated();
       setNotes(prev => prev.map(n => n.id === id ? { ...n, done: !done } : n));
       showSnackbar('Errore nel salvataggio');
     }
   };
 
   const handleDeleteNote = async (id) => {
+    markMutated();
     const target = notes.find(n => n.id === id);
     await api.delete(`/timetable/notes/${id}`);
+    markMutated();
     setNotes(prev => prev.filter(n => n.id !== id));
     const msg = target?.kind === 'test'
       ? 'Verifica eliminata'
@@ -2228,56 +2271,72 @@ export default function TimetablePage({
   };
 
   const handleAddSub = async (data) => {
+    markMutated();
     const res = await api.post('/timetable/substitutions', data);
+    markMutated();
     setSubstitutions(prev => [...prev, { ...data, id: res.data.id }]);
     showSnackbar('Supplenza aggiunta', snackbarWeekOpts(data.sub_date));
   };
 
   const handleEditSub = async (id, data) => {
+    markMutated();
     await api.put(`/timetable/substitutions/${id}`, data);
+    markMutated();
     setSubstitutions(prev => prev.map(s => s.id === id ? { ...s, ...data } : s));
   };
 
   const handleDeleteSub = async (id) => {
+    markMutated();
     await api.delete(`/timetable/substitutions/${id}`);
+    markMutated();
     setSubstitutions(prev => prev.filter(s => s.id !== id));
     showSnackbar('Supplenza eliminata');
   };
 
   const handleAddVacation = async (data) => {
+    markMutated();
     try {
       const res = await api.post('/timetable/vacations', data);
+      markMutated();
       setVacations(prev => [...prev, { ...data, id: res.data.id }]);
       showSnackbar('Vacanza aggiunta');
     } catch { showSnackbar('Errore'); }
   };
 
   const handleEditVacation = async (id, data) => {
+    markMutated();
     try {
       await api.put(`/timetable/vacations/${id}`, data);
+      markMutated();
       setVacations(prev => prev.map(v => v.id === id ? { ...v, ...data } : v));
       showSnackbar('Vacanza aggiornata');
     } catch { showSnackbar('Errore'); }
   };
 
   const handleDeleteVacation = async (id) => {
+    markMutated();
     try {
       await api.delete(`/timetable/vacations/${id}`);
+      markMutated();
       setVacations(prev => prev.filter(v => v.id !== id));
       showSnackbar('Vacanza eliminata');
     } catch { showSnackbar('Errore'); }
   };
 
   const handleAddMaterial = async (data) => {
+    markMutated();
     const res = await api.post('/timetable/materials', data);
+    markMutated();
     setMaterials(prev => [...prev, { ...data, id: res.data.id }]);
     showSnackbar(`"${data.item}" aggiunto allo zaino`);
   };
 
   const handleUpdateMaterial = async (id, data) => {
+    markMutated();
     try {
       const res = await api.put(`/timetable/materials/${id}`, data);
       const updated = res.data?.material || { ...data, id };
+      markMutated();
       setMaterials(prev => applyMaterialUpdate(prev, updated));
       showSnackbar(`"${updated.item}" aggiornato`);
     } catch (e) {
@@ -2287,13 +2346,16 @@ export default function TimetablePage({
   };
 
   const handleDeleteMaterial = async (id) => {
+    markMutated();
     await api.delete(`/timetable/materials/${id}`);
+    markMutated();
     setMaterials(prev => prev.filter(m => m.id !== id));
     setPackedItems(prev => prev.filter(p => Number(p.material_id) !== Number(id)));
     showSnackbar('Materiale rimosso');
   };
 
   const handleTogglePack = async (materialId, packDate, packed) => {
+    markMutated();
     setPackedItems(prev => {
       const idx = prev.findIndex(p => Number(p.material_id) === Number(materialId) && p.pack_date === packDate);
       const next = { material_id: Number(materialId), pack_date: packDate, packed };
@@ -2309,8 +2371,10 @@ export default function TimetablePage({
 
   const toggleLock = async () => {
     const nl = !isLocked;
+    markMutated();
     try {
       await api.post('/timetable/settings/lock', { locked: nl });
+      markMutated();
       setIsLocked(nl);
       showSnackbar(nl ? 'Orario bloccato' : 'Orario sbloccato');
     } catch { showSnackbar('Errore nel cambio di stato'); }
@@ -2322,19 +2386,23 @@ export default function TimetablePage({
   };
 
   const toggleHideHour = async (hour) => {
+    markMutated();
     const newHidden = hiddenHours.includes(hour) ? hiddenHours.filter(h => h !== hour) : [...hiddenHours, hour];
     setHiddenHours(newHidden);
     await api.post('/timetable/settings/hidden-hours', { hiddenHours: newHidden });
   };
 
   const handleAvatarColorChange = async (color) => {
+    markMutated();
     setAvatarColor(color);
     await api.post('/timetable/settings/avatar', { avatarColor: color });
   };
 
   const handleSaveBellSchedule = async (nextSchedule) => {
+    markMutated();
     const res = await api.post('/timetable/settings/bell-schedule', { bellSchedule: nextSchedule });
     const saved = res.data.bellSchedule || { default: [], byDay: {} };
+    markMutated();
     setSettings(prev => (prev ? { ...prev, bellSchedule: saved } : prev));
     showSnackbar(hasCustomBellSchedule(saved) ? 'Orari campanella salvati' : 'Orari standard ripristinati');
   };
@@ -2366,6 +2434,7 @@ export default function TimetablePage({
       const ok = await confirmDialog('Importare sovrascriverà tutti i dati attuali. L\'azione non è reversibile.',
         { title: 'Importare dati?', danger: true, confirmLabel: 'Importa' });
       if (!ok) return;
+      markMutated();
       await api.post('/timetable/import', data);
       showSnackbar('Importazione completata');
       setShowSettings(false);
@@ -2375,12 +2444,15 @@ export default function TimetablePage({
   };
 
   const handleCreateShare = async () => {
-    try { const r = await api.post('/timetable/share'); setShareToken(r.data.token); }
+    markMutated();
+    try { const r = await api.post('/timetable/share'); markMutated(); setShareToken(r.data.token); }
     catch { showSnackbar('Errore'); }
   };
 
   const handleDeleteShare = async () => {
+    markMutated();
     await api.delete('/timetable/share');
+    markMutated();
     setShareToken(null);
     showSnackbar('Link revocato');
   };

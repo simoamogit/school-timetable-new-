@@ -7,6 +7,7 @@ const { initDB } = require('./db/database');
 
 const app = express();
 app.set('trust proxy', 1); // dietro il proxy di Render: serve per avere l'IP reale
+app.set('etag', false); // evita risposte 304/cache stale sulle API dinamiche
 
 // CORS: l'autenticazione usa un header Bearer (non cookie), ma limitiamo
 // comunque le origini quando ALLOWED_ORIGINS è configurata. Le richieste
@@ -20,11 +21,19 @@ const corsOptions = {
     cb(null, false);
   },
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Share-Token'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Share-Token', 'Cache-Control', 'Pragma'],
 };
 app.use(cors(corsOptions));
 app.options('*', cors(corsOptions));
 app.use(express.json({ limit: '1mb' }));
+
+// Le risposte API non devono mai essere messe in cache da browser, proxy o service worker
+app.use('/api', (req, res, next) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Pragma', 'no-cache');
+  res.set('Expires', '0');
+  next();
+});
 
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/timetable', require('./routes/timetable'));

@@ -5,6 +5,8 @@ import {
   writeTimetableCache,
   clearTimetableCache,
   resolveInitialRoute,
+  isValidTimetableBundle,
+  shouldApplyServerBundle,
 } from './cache.js';
 
 function createMemoryStorage() {
@@ -59,5 +61,37 @@ test('resolveInitialRoute renders cached timetable immediately without blocking 
   assert.deepEqual(
     resolveInitialRoute({ token: 'jwt', cachedData: { settings: { setupComplete: true } } }),
     { page: 'timetable', needsBlockingFetch: false }
+  );
+});
+
+test('shouldApplyServerBundle blocks stale sync overwrites and malformed payloads', () => {
+  const validBundle = {
+    settings: { setupComplete: true },
+    slots: [],
+    notes: [{ id: 1, content: 'Studio' }],
+  };
+
+  assert.equal(isValidTimetableBundle(validBundle), true);
+  assert.equal(isValidTimetableBundle(null), false);
+  assert.equal(isValidTimetableBundle('<!doctype html>'), false);
+  assert.equal(isValidTimetableBundle({ error: 'offline', offline: true }), false);
+  assert.equal(isValidTimetableBundle({ settings: {}, slots: [] }), false);
+
+  // Matching mutation version -> apply
+  assert.equal(
+    shouldApplyServerBundle({ startVersion: 3, currentVersion: 3, bundle: validBundle }),
+    true
+  );
+
+  // Local mutation happened while fetch was in flight -> reject stale server snapshot
+  assert.equal(
+    shouldApplyServerBundle({ startVersion: 3, currentVersion: 4, bundle: validBundle }),
+    false
+  );
+
+  // Invalid bundle -> reject even when version matches
+  assert.equal(
+    shouldApplyServerBundle({ startVersion: 3, currentVersion: 3, bundle: { error: 'offline' } }),
+    false
   );
 });

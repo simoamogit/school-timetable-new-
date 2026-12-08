@@ -1,4 +1,4 @@
-const CACHE = 'orario-v4';
+const CACHE = 'orario-v5';
 const PRECACHE = ['/', '/index.html'];
 
 self.addEventListener('install', e => {
@@ -23,16 +23,18 @@ self.addEventListener('fetch', e => {
     return;
   }
 
-  // API: network first, fallback gracefully
-  if (url.pathname.startsWith('/api/')) {
-    e.respondWith(
-      fetch(e.request).catch(() =>
-        new Response(JSON.stringify({ error: 'offline', offline: true }), {
-          status: 503,
-          headers: { 'Content-Type': 'application/json' }
-        })
-      )
-    );
+  // API (anche cross-origin su Render): network-only no-store, fallback offline JSON
+  if (url.pathname.startsWith('/api/') || url.origin !== self.location.origin) {
+    if (e.request.method === 'GET' && url.pathname.startsWith('/api/')) {
+      e.respondWith(
+        fetch(e.request, { cache: 'no-store' }).catch(() =>
+          new Response(JSON.stringify({ error: 'offline', offline: true }), {
+            status: 503,
+            headers: { 'Content-Type': 'application/json' }
+          })
+        )
+      );
+    }
     return;
   }
 
