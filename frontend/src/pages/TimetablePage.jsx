@@ -7,6 +7,8 @@ import BackpackPage from './BackpackPage.jsx';
 import QuickAddModal from '../components/QuickAddModal.jsx';
 import DetailsModal from '../components/DetailsModal.jsx';
 import AssistantModal from '../components/AssistantModal.jsx';
+import GoogleSignInButton from '../components/GoogleSignInButton.jsx';
+import { resolveGoogleClientId } from '../utils/googleGsi.js';
 import { addDays, fromIso, todayIso, toIso, autoDayView, isSmallScreen, TASK_KINDS, isTask } from '../utils/dates.js';
 import {
   getMaterialsForSlot,
@@ -1358,6 +1360,76 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
   const [changelog, setChangelog] = useState([]);
   const [clLoading, setClLoading] = useState(false);
 
+  const [accountInfo, setAccountInfo] = useState({
+    loading: true,
+    email: '',
+    googleLinked: false,
+    hasPassword: true,
+  });
+  const [googleClientId, setGoogleClientId] = useState(
+    () => String(import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim()
+  );
+  const [googleLinkBusy, setGoogleLinkBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api.get('/auth/me')
+      .then(res => {
+        if (!active) return;
+        setAccountInfo({
+          loading: false,
+          email: res.data?.email || '',
+          googleLinked: Boolean(res.data?.googleLinked),
+          hasPassword: Boolean(res.data?.hasPassword),
+        });
+      })
+      .catch(() => {
+        if (active) setAccountInfo(prev => ({ ...prev, loading: false }));
+      });
+    resolveGoogleClientId().then(id => {
+      if (active && id) setGoogleClientId(id);
+    });
+    return () => { active = false; };
+  }, []);
+
+  const handleLinkGoogleToken = async (accessToken) => {
+    setGoogleLinkBusy(true);
+    try {
+      const res = await api.post('/auth/link-google', { accessToken });
+      setAccountInfo(prev => ({
+        ...prev,
+        googleLinked: Boolean(res.data?.googleLinked),
+        hasPassword: Boolean(res.data?.hasPassword ?? prev.hasPassword),
+      }));
+      showSnackbar('Account Google collegato! Ora puoi entrare con Google.');
+    } catch (err) {
+      showSnackbar(err?.response?.data?.error || 'Impossibile collegare l\'account Google');
+    } finally {
+      setGoogleLinkBusy(false);
+    }
+  };
+
+  const handleUnlinkGoogle = async () => {
+    const ok = await confirmDialog(
+      'Dopo lo scollegamento potrai comunque accedere con la tua email e password.',
+      { title: 'Scollegare account Google?', confirmLabel: 'Scollega' }
+    );
+    if (!ok) return;
+    setGoogleLinkBusy(true);
+    try {
+      const res = await api.delete('/auth/link-google');
+      setAccountInfo(prev => ({
+        ...prev,
+        googleLinked: Boolean(res.data?.googleLinked),
+      }));
+      showSnackbar('Account Google scollegato');
+    } catch (err) {
+      showSnackbar(err?.response?.data?.error || 'Impossibile scollegare Google');
+    } finally {
+      setGoogleLinkBusy(false);
+    }
+  };
+
   const [bellConfigDraft, setBellConfigDraft] = useState(() => normalizeBellScheduleConfig(bellSchedule));
   const [selectedBellDay, setSelectedBellDay] = useState(null); // null = Tutti i giorni
   const [savingBell, setSavingBell] = useState(false);
@@ -1609,6 +1681,74 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
                     <div style={{ fontSize: 11, opacity: 0.75 }}>Tocca per cambiare</div>
                   </div>
                 </button>
+              </div>
+
+              <div
+                data-testid="settings-google-card"
+                className="rounded-2xl bg-surface-container-low border border-outline-variant/60 p-3.5 mb-4"
+              >
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Icon name="account_circle" size={18} className="text-primary shrink-0" />
+                    <span className="text-[13.5px] font-semibold text-on-surface truncate">
+                      Account Google
+                    </span>
+                  </div>
+                  <span
+                    data-testid="settings-google-status"
+                    className={`font-mono text-[10px] font-bold tracking-[0.06em] uppercase px-2 py-0.5 rounded-full shrink-0 ${
+                      accountInfo.loading
+                        ? 'bg-surface-container text-on-surface-variant'
+                        : accountInfo.googleLinked
+                          ? 'bg-tertiary-container text-on-tertiary-container'
+                          : 'bg-surface-container text-on-surface-variant'
+                    }`}
+                  >
+                    {accountInfo.loading ? '...' : accountInfo.googleLinked ? 'Collegato' : 'Non collegato'}
+                  </span>
+                </div>
+
+                {accountInfo.email && (
+                  <div className="text-[11.5px] font-mono text-on-surface-variant mb-2 truncate">
+                    {accountInfo.email}
+                  </div>
+                )}
+
+                {accountInfo.googleLinked ? (
+                  <div className="flex flex-col gap-2">
+                    <p className="text-[12px] text-on-surface-variant leading-snug">
+                      {accountInfo.hasPassword
+                        ? 'Puoi accedere sia con Google che con email e password.'
+                        : 'Questo account usa Google come metodo di accesso principale.'}
+                    </p>
+                    {accountInfo.hasPassword && (
+                      <button
+                        type="button"
+                        disabled={googleLinkBusy}
+                        onClick={handleUnlinkGoogle}
+                        className="btn-ghost text-xs justify-start self-start px-3 py-1.5"
+                      >
+                        <Icon name="link_off" size={15} />
+                        <span>{googleLinkBusy ? 'Attendere...' : 'Scollega Google'}</span>
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2.5">
+                    <p className="text-[12px] text-on-surface-variant leading-snug">
+                      Collega il tuo account Google per entrare con un clic senza ricordare la password.
+                    </p>
+                    <GoogleSignInButton
+                      testId="settings-link-google-btn"
+                      label="Collega account Google"
+                      clientId={googleClientId}
+                      disabled={accountInfo.loading || googleLinkBusy}
+                      onToken={handleLinkGoogleToken}
+                      onError={(msg) => showSnackbar(msg)}
+                      className="min-h-[42px] text-[13.5px]"
+                    />
+                  </div>
+                )}
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -2545,6 +2685,12 @@ export default function TimetablePage({
   };
 
   const [mobileWeekDay, setMobileWeekDay] = useState(null);
+  const todayStr = todayIso();
+  const tomorrowStr = toIso(addDays(fromIso(todayStr), 1));
+  const taskSummary = useMemo(
+    () => summarizeTasks(notes, { todayIso: todayStr, tomorrowIso: tomorrowStr }),
+    [notes, todayStr, tomorrowStr]
+  );
 
   if (loading) return (
     <div className="min-h-screen bg-surface flex flex-col gap-4 justify-center items-center">
@@ -2559,7 +2705,6 @@ export default function TimetablePage({
   const allHoursExtended = Array.from({ length: maxHour }, (_, i) => i + 1);
   const hours = allHoursExtended.filter(h => !hiddenHours.includes(h));
   const days = settings?.schoolDays || [];
-  const todayStr = todayIso();
   const todayDayLabel = ['Domenica', 'Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato'][new Date().getDay()];
   const activeMobileWeekDay = (mobileWeekDay && days.includes(mobileWeekDay))
     ? mobileWeekDay
@@ -2585,12 +2730,6 @@ export default function TimetablePage({
     }
     if (days[0] && hours[0]) openCell(activeMobileWeekDay || days[0], hours[0], 'edit');
   };
-
-  const tomorrowStr = toIso(addDays(fromIso(todayStr), 1));
-  const taskSummary = useMemo(
-    () => summarizeTasks(notes, { todayIso: todayStr, tomorrowIso: tomorrowStr }),
-    [notes, todayStr, tomorrowStr]
-  );
 
   const navItems = [
     {

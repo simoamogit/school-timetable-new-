@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import api, { prewarmBackend } from '../api/index.js';
 import TextField from '../components/TextField.jsx';
+import GoogleSignInButton from '../components/GoogleSignInButton.jsx';
+import { resolveGoogleClientId } from '../utils/googleGsi.js';
 
 export default function AuthPage({ onLogin, onBack }) {
   const [mode, setMode] = useState('login');
@@ -8,12 +10,40 @@ export default function AuthPage({ onLogin, onBack }) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [slow, setSlow] = useState(false);
+  const [googleClientId, setGoogleClientId] = useState(
+    () => String(import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim()
+  );
 
   useEffect(() => {
     prewarmBackend();
+    resolveGoogleClientId().then(id => {
+      if (id) setGoogleClientId(id);
+    });
   }, []);
 
   const update = k => e => setForm(f => ({ ...f, [k]: e.target.value }));
+
+  const handleGoogleToken = async (accessToken) => {
+    if (loading) return;
+    setError('');
+    setLoading(true);
+    setSlow(false);
+    const slowTimer = setTimeout(() => setSlow(true), 2500);
+    try {
+      const res = await api.post('/auth/google', { accessToken });
+      onLogin(res.data);
+    } catch (err) {
+      setError(
+        err.isUnreachable
+          ? 'Il server non risponde. Se non usi l\'app da un po\', potrebbe doversi "svegliare": riprova tra circa un minuto.'
+          : err.response?.data?.error || 'Errore durante l\'accesso con Google'
+      );
+    } finally {
+      clearTimeout(slowTimer);
+      setLoading(false);
+      setSlow(false);
+    }
+  };
 
   const submit = async (e) => {
     e?.preventDefault();
@@ -93,6 +123,22 @@ export default function AuthPage({ onLogin, onBack }) {
             {error}
           </div>
         )}
+
+        <GoogleSignInButton
+          label={mode === 'login' ? 'Accedi con Google' : 'Registrati con Google'}
+          clientId={googleClientId}
+          disabled={loading}
+          onToken={handleGoogleToken}
+          onError={(msg) => setError(msg)}
+        />
+
+        <div className="flex items-center gap-3 my-4">
+          <div className="h-px flex-1 bg-outline-variant/70" />
+          <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-on-surface-variant">
+            oppure con email
+          </span>
+          <div className="h-px flex-1 bg-outline-variant/70" />
+        </div>
 
         <form onSubmit={submit} className="flex flex-col gap-4">
           {mode === 'register' && (

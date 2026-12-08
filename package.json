@@ -17,6 +17,7 @@
     "tailwindcss": "^4.3.5"
   },
   "dependencies": {
-    "@google/genai": "^3.8.0"
+    "@google/genai": "^3.8.0",
+    "google-auth-library": "^11.4.0"
   }
 }

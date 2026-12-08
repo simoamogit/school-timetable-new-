@@ -42,21 +42,61 @@ function createMockDb() {
 
     // --- USERS ---
     if (upper.startsWith('INSERT INTO USERS')) {
-      const [username, email, password] = params;
+      const [username, email, password, google_sub = null] = params;
       const lowerEmail = String(email || '').toLowerCase();
       const lowerUser = String(username || '').toLowerCase();
-      if (tables.users.some(u => u.username.toLowerCase() === lowerUser || u.email.toLowerCase() === lowerEmail)) {
+      if (tables.users.some(u =>
+        u.username.toLowerCase() === lowerUser
+        || u.email.toLowerCase() === lowerEmail
+        || (google_sub && u.google_sub && u.google_sub === google_sub)
+      )) {
         const err = new Error('duplicate key value violates unique constraint');
         err.code = '23505';
         throw err;
       }
       const id = seq.users++;
-      tables.users.push({ id, username, email, password, created_at: new Date().toISOString() });
+      tables.users.push({
+        id,
+        username,
+        email,
+        password,
+        google_sub: google_sub || null,
+        created_at: new Date().toISOString(),
+      });
       return { rows: [{ id }] };
     }
     if (upper.startsWith('SELECT * FROM USERS WHERE EMAIL') || upper.startsWith('SELECT * FROM USERS WHERE LOWER(EMAIL)')) {
       const target = String(params[0] || '').toLowerCase();
       return { rows: tables.users.filter(u => String(u.email || '').toLowerCase() === target).map(r => ({ ...r })) };
+    }
+    if (upper.startsWith('SELECT * FROM USERS WHERE GOOGLE_SUB')) {
+      const target = params[0];
+      if (!target) return { rows: [] };
+      return { rows: tables.users.filter(u => u.google_sub === target).map(r => ({ ...r })) };
+    }
+    if (upper.startsWith('SELECT ID FROM USERS WHERE LOWER(USERNAME)')) {
+      const target = String(params[0] || '').toLowerCase();
+      return { rows: tables.users.filter(u => String(u.username || '').toLowerCase() === target).map(r => ({ id: r.id })) };
+    }
+    if (upper.includes('FROM USERS WHERE ID')) {
+      const id = params[0];
+      return { rows: tables.users.filter(u => u.id == id).map(r => ({ ...r })) };
+    }
+    if (upper.startsWith('UPDATE USERS SET GOOGLE_SUB=$1 WHERE ID=$2')) {
+      const [google_sub, id] = params;
+      if (google_sub && tables.users.some(u => u.google_sub === google_sub && u.id != id)) {
+        const err = new Error('duplicate key value violates unique constraint');
+        err.code = '23505';
+        throw err;
+      }
+      const updated = [];
+      tables.users.forEach(u => {
+        if (u.id == id) {
+          u.google_sub = google_sub || null;
+          updated.push({ ...u });
+        }
+      });
+      return { rows: updated };
     }
 
     // --- USER_SETTINGS ---
@@ -669,6 +709,8 @@ async function initDB() {
         `CREATE TABLE IF NOT EXISTS materials (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), subject TEXT NOT NULL, item TEXT NOT NULL, day TEXT, hour INTEGER, created_at TIMESTAMPTZ DEFAULT NOW())`,
         `CREATE TABLE IF NOT EXISTS packed_items (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), material_id INTEGER NOT NULL REFERENCES materials(id) ON DELETE CASCADE, pack_date TEXT NOT NULL, packed BOOLEAN NOT NULL DEFAULT TRUE, UNIQUE(user_id, material_id, pack_date))`,
         `CREATE TABLE IF NOT EXISTS grades (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), subject TEXT NOT NULL, value NUMERIC(4,2) NOT NULL, weight NUMERIC(4,2) NOT NULL DEFAULT 1, kind TEXT NOT NULL DEFAULT 'scritto', grade_date TEXT NOT NULL, period INTEGER NOT NULL DEFAULT 1, note TEXT DEFAULT '', created_at TIMESTAMPTZ DEFAULT NOW())`,
+        `ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL`,
         `CREATE INDEX IF NOT EXISTS idx_slots_user ON slots(user_id)`,
         `CREATE INDEX IF NOT EXISTS idx_notes_user ON notes(user_id)`,
         `CREATE INDEX IF NOT EXISTS idx_subs_user ON substitutions(user_id)`,
