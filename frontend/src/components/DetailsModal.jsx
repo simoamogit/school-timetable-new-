@@ -109,7 +109,7 @@ export default function DetailsModal({ day, hour, iso = null, weekRange = null, 
         <div className="flex justify-between items-start gap-3">
           <div>
             <div className="font-mono text-[11px] font-semibold text-on-surface-variant tracking-[0.1em] mb-1.5">
-              {day.toUpperCase()} · ORA {hour}{iso ? ` · ${fromIso(iso).toLocaleDateString('it-IT', { day: '2-digit', month: 'short' }).toUpperCase()}` : ''}
+              {day.toUpperCase()} · ORA {hour}{slot?.room ? ` · ${slot.room}` : ''}{iso ? ` · ${fromIso(iso).toLocaleDateString('it-IT', { day: '2-digit', month: 'short' }).toUpperCase()}` : ''}
             </div>
             <h2 className="font-display text-2xl sm:text-[28px] font-bold leading-tight text-on-surface">{title}</h2>
           </div>

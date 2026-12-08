@@ -15,5 +15,8 @@
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
     "tailwindcss": "^4.3.5"
+  },
+  "dependencies": {
+    "@google/genai": "^3.8.0"
   }
 }

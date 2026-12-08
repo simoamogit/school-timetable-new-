@@ -35,6 +35,18 @@ export function getUniqueSubjects(slots = []) {
   return [...map.values()].sort((a, b) => a.subject.localeCompare(b.subject, 'it'));
 }
 
+export function getUniqueRooms(slots = []) {
+  const seen = new Map();
+  for (const s of slots) {
+    if (s?.slot_type === 'free') continue;
+    const room = String(s?.room || '').trim();
+    if (!room) continue;
+    const key = room.toLowerCase();
+    if (!seen.has(key)) seen.set(key, room);
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b, 'it'));
+}
+
 export function findMatchingSubject(subjects = [], name = '') {
   const key = normalizeSubject(name);
   if (!key) return null;

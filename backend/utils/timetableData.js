@@ -53,7 +53,7 @@ async function fetchTimetableBundle(userId, { runCleanupInBackground = true } = 
   const thirtyDaysAgo = isoDaysAgo(30);
   const fourteenDaysAgo = isoDaysAgo(14);
 
-  const [sR, slR, nR, subR, vacR, matR, packR, shareR] = await Promise.all([
+  const [sR, slR, nR, subR, vacR, matR, packR, shareR, grR] = await Promise.all([
     pool.query('SELECT * FROM user_settings WHERE user_id=$1', [userId]),
     pool.query('SELECT * FROM slots WHERE user_id=$1', [userId]),
     pool.query('SELECT * FROM notes WHERE user_id=$1 ORDER BY created_at DESC', [userId]),
@@ -62,6 +62,7 @@ async function fetchTimetableBundle(userId, { runCleanupInBackground = true } = 
     pool.query('SELECT * FROM materials WHERE user_id=$1 ORDER BY subject, id', [userId]),
     pool.query('SELECT material_id, pack_date, packed FROM packed_items WHERE user_id=$1', [userId]),
     pool.query('SELECT token FROM share_tokens WHERE user_id=$1', [userId]),
+    pool.query('SELECT * FROM grades WHERE user_id=$1 ORDER BY grade_date DESC, id DESC', [userId]),
   ]);
 
   if (runCleanupInBackground) {
@@ -78,6 +79,13 @@ async function fetchTimetableBundle(userId, { runCleanupInBackground = true } = 
 
   const substitutions = subR.rows.filter(s => !s.sub_date || s.sub_date >= today);
   const packedItems = packR.rows.filter(p => !p.pack_date || p.pack_date >= fourteenDaysAgo);
+  const slots = slR.rows.map(r => ({ ...r, room: r.room || '' }));
+  const grades = grR.rows.map(g => ({
+    ...g,
+    value: Number(g.value),
+    weight: Number(g.weight ?? 1),
+    period: Number(g.period ?? 1),
+  }));
 
   const s = sR.rows[0];
   return {
@@ -91,12 +99,13 @@ async function fetchTimetableBundle(userId, { runCleanupInBackground = true } = 
       hiddenHours: JSON.parse(s?.hidden_hours || '[]'),
       bellSchedule: parseBellSchedule(s?.bell_schedule),
     },
-    slots: slR.rows,
+    slots,
     notes,
     substitutions,
     vacations: vacR.rows,
     materials: matR.rows,
     packedItems,
+    grades,
     shareToken: shareR.rows[0]?.token || null,
   };
 }

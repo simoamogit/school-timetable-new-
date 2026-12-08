@@ -1,0 +1,86 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  normalizeGradeValue,
+  formatGradeDisplay,
+  computeWeightedAverage,
+  neededGradeForTarget,
+  summarizeGradesBySubject,
+} from './grades.js';
+
+test('normalizeGradeValue parses Italian notation (+, -, ½, slash, comma)', () => {
+  assert.equal(normalizeGradeValue('7,5'), 7.5);
+  assert.equal(normalizeGradeValue('6+'), 6.25);
+  assert.equal(normalizeGradeValue('7-'), 6.75);
+  assert.equal(normalizeGradeValue('6/7'), 6.5);
+  assert.equal(normalizeGradeValue('8½'), 8.5);
+  assert.equal(normalizeGradeValue('10'), 10);
+  assert.equal(normalizeGradeValue('14'), null);
+  assert.equal(normalizeGradeValue('abc'), null);
+
+  assert.equal(formatGradeDisplay(6.25), '6+');
+  assert.equal(formatGradeDisplay(6.75), '7-');
+  assert.equal(formatGradeDisplay(6.5), '6½');
+  assert.equal(formatGradeDisplay(8), '8');
+});
+
+test('computeWeightedAverage and neededGradeForTarget calculate exact target grades', () => {
+  const grades = [
+    { subject: 'Matematica', value: 5, weight: 1 },
+    { subject: 'Matematica', value: 5.5, weight: 1 },
+  ];
+  const avg = computeWeightedAverage(grades);
+  assert.equal(avg.average, 5.25);
+  assert.equal(avg.count, 2);
+
+  // Average is 5.25 with total weight 2. Next weight 1 -> need 6*3 - 10.5 = 7.5
+  const req6 = neededGradeForTarget({ grades, target: 6, nextWeight: 1 });
+  assert.equal(req6.currentAverage, 5.25);
+  assert.equal(req6.neededGrade, 7.5);
+  assert.equal(req6.achievableWithOne, true);
+  assert.equal(req6.alreadyReached, false);
+
+  // Weighted check: weight 2 test (4) + weight 1 oral (7) -> sum=15, w=3, avg=5.0 -> need 6*4-15 = 9.0
+  const weighted = neededGradeForTarget({
+    grades: [
+      { subject: 'Fisica', value: 4, weight: 2 },
+      { subject: 'Fisica', value: 7, weight: 1 },
+    ],
+    target: 6,
+    nextWeight: 1,
+  });
+  assert.equal(weighted.currentAverage, 5);
+  assert.equal(weighted.neededGrade, 9);
+
+  // Unachievable in single grade check
+  const impossible = neededGradeForTarget({
+    grades: [{ subject: 'Latino', value: 3, weight: 2 }],
+    target: 6,
+    nextWeight: 1,
+  });
+  assert.equal(impossible.neededGrade, 12);
+  assert.equal(impossible.achievableWithOne, false);
+});
+
+test('summarizeGradesBySubject merges slot colors, filters periods, and sorts subjects with grades first', () => {
+  const slots = [
+    { day: 'Lunedì', hour: 1, subject: 'Matematica', color: '#2563eb', slot_type: 'subject' },
+    { day: 'Lunedì', hour: 2, subject: 'Storia', color: '#d97706', slot_type: 'subject' },
+    { day: 'Lunedì', hour: 3, subject: '', color: '#000', slot_type: 'free' },
+  ];
+  const grades = [
+    { id: 1, subject: 'storia', value: 7, weight: 1, period: 1, grade_date: '2026-10-10' },
+    { id: 2, subject: 'Matematica', value: 8, weight: 1, period: 2, grade_date: '2026-12-01' },
+  ];
+
+  const p1 = summarizeGradesBySubject(grades, slots, { period: 1 });
+  assert.equal(p1.length, 2);
+  assert.equal(p1[0].subject, 'Storia');
+  assert.equal(p1[0].average, 7);
+  assert.equal(p1[0].color, '#d97706');
+  assert.equal(p1[1].subject, 'Matematica');
+  assert.equal(p1[1].count, 0);
+
+  const all = summarizeGradesBySubject(grades, slots, { period: 0 });
+  assert.equal(all.every(s => s.count === 1), true);
+});

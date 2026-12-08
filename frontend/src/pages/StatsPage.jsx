@@ -1,6 +1,18 @@
 import { useMemo, useState } from 'react';
 import { addDays, dayName, fromIso, mondayOf, toIso, todayIso, TASK_KINDS, isTask } from '../utils/dates.js';
 import { getNoteSubject } from '../utils/tasks.js';
+import { getUniqueSubjects, normalizeSubject } from '../utils/materials.js';
+import {
+  GRADE_KINDS,
+  normalizeGradeValue,
+  formatGradeDisplay,
+  formatAverage,
+  computeWeightedAverage,
+  neededGradeForTarget,
+  summarizeGradesBySubject,
+} from '../utils/grades.js';
+import DatePicker from '../components/DatePicker.jsx';
+import { useConfirm } from '../components/ConfirmProvider.jsx';
 
 const WEEK_ORDER = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
 
@@ -55,14 +67,19 @@ function computeStats(dates, { settings, slots, substitutions, vacations, hidden
   return { bySubject, perDay, totalHours, freeHours, schoolDaysCount, vacationDays, subs };
 }
 
-function KpiCard({ label, value, sub, icon }) {
+function KpiCard({ label, value, sub, icon, tone = 'primary' }) {
+  const toneClass = tone === 'error'
+    ? 'text-error'
+    : tone === 'success'
+      ? 'text-success'
+      : 'text-primary';
   return (
     <div className="card-surface p-4 sm:p-5 flex flex-col justify-between gap-2">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-on-surface-variant">{label}</span>
-        <span className="icon text-[18px] text-primary opacity-80">{icon}</span>
+        <span className={`icon text-[18px] ${toneClass} opacity-85`}>{icon}</span>
       </div>
-      <div className="font-mono text-2xl sm:text-[28px] font-bold text-primary leading-none tabular-nums">
+      <div className={`font-mono text-2xl sm:text-[28px] font-bold leading-none tabular-nums ${toneClass}`}>
         {value}
       </div>
       {sub && (
@@ -74,15 +91,312 @@ function KpiCard({ label, value, sub, icon }) {
   );
 }
 
-export default function StatsPage({ settings, slots, notes, substitutions, vacations = [], hiddenHours = [], onToggleTask, onEditNote, onOpenTasks }) {
+function averageTone(avg) {
+  if (avg === null || avg === undefined) return 'neutral';
+  if (avg >= 6) return 'success';
+  if (avg >= 5.5) return 'warning';
+  return 'error';
+}
+
+function GradeModal({ initialGrade = null, initialSubject = '', defaultPeriod = 1, slots = [], onClose, onSave, onDelete }) {
+  const confirmDialog = useConfirm();
+  const isEdit = Boolean(initialGrade?.id);
+  const subjects = useMemo(() => getUniqueSubjects(slots), [slots]);
+
+  const [subject, setSubject] = useState(() => initialGrade?.subject || initialSubject || (subjects[0]?.subject || ''));
+  const [valueInput, setValueInput] = useState(() => (
+    initialGrade ? (initialGrade.value_raw || formatGradeDisplay(initialGrade.value)) : ''
+  ));
+  const [kind, setKind] = useState(() => initialGrade?.kind || 'scritto');
+  const [weight, setWeight] = useState(() => (initialGrade?.weight ? Number(initialGrade.weight) : 1));
+  const [period, setPeriod] = useState(() => Number(initialGrade?.period || defaultPeriod || 1));
+  const [gradeDate, setGradeDate] = useState(() => initialGrade?.grade_date || todayIso());
+  const [note, setNote] = useState(() => initialGrade?.note || '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const parsedValue = useMemo(() => normalizeGradeValue(valueInput), [valueInput]);
+
+  const submit = async (e) => {
+    e?.preventDefault();
+    const cleanSubj = String(subject || '').trim();
+    if (!cleanSubj) {
+      setError('Inserisci una materia');
+      return;
+    }
+    if (parsedValue === null) {
+      setError('Voto non valido (es. 7, 6+, 7½, 6/7, 8-)');
+      return;
+    }
+    setError('');
+    setBusy(true);
+    try {
+      await onSave({
+        subject: cleanSubj,
+        value: parsedValue,
+        value_raw: String(valueInput).trim(),
+        weight,
+        kind,
+        period,
+        grade_date: gradeDate || todayIso(),
+        note: String(note || '').trim(),
+      });
+      onClose();
+    } catch (err) {
+      setError(err?.response?.data?.error || 'Errore nel salvataggio del voto');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!initialGrade?.id || !onDelete) return;
+    const ok = await confirmDialog(`Eliminare il voto ${initialGrade.value_raw || initialGrade.value} in ${initialGrade.subject}?`, {
+      title: 'Eliminare voto?',
+      danger: true,
+      confirmLabel: 'Elimina',
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await onDelete(initialGrade.id);
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="modal modal-flush" data-testid="grade-modal">
+        <div className="flex justify-between items-start px-5 pt-5 pb-3 border-b border-outline-variant/60 shrink-0">
+          <div>
+            <div className="font-mono text-[10.5px] font-semibold text-on-surface-variant tracking-[0.1em] mb-1">
+              {isEdit ? 'MODIFICA VOTO' : 'NUOVO VOTO'}
+            </div>
+            <h2 className="font-display text-xl font-bold text-on-surface">
+              {isEdit ? initialGrade.subject : 'Registra valutazione'}
+            </h2>
+          </div>
+          <button type="button" onClick={onClose} className="btn-icon" aria-label="Chiudi">
+            <span className="icon">close</span>
+          </button>
+        </div>
+
+        <form onSubmit={submit} className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-4">
+          <div>
+            <label className="label" htmlFor="grade-subject-input">Materia</label>
+            <input
+              id="grade-subject-input"
+              type="text"
+              placeholder="es. Matematica"
+              value={subject}
+              onChange={e => setSubject(e.target.value)}
+            />
+            {subjects.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                {subjects.map(s => {
+                  const selected = normalizeSubject(subject) === normalizeSubject(s.subject);
+                  return (
+                    <button
+                      key={s.subject}
+                      type="button"
+                      onClick={() => setSubject(s.subject)}
+                      className={`chip${selected ? ' selected' : ''}`}
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                    >
+                      <span
+                        aria-hidden="true"
+                        style={{ width: 8, height: 8, borderRadius: '50%', background: s.color }}
+                      />
+                      {s.subject}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="label" htmlFor="grade-value-input">Voto</label>
+              <input
+                id="grade-value-input"
+                type="text"
+                inputMode="decimal"
+                placeholder="es. 7+, 6.5, 6/7"
+                value={valueInput}
+                onChange={e => setValueInput(e.target.value)}
+                autoFocus
+              />
+              <div className="font-mono text-[11px] mt-1 tabular-nums text-on-surface-variant">
+                {valueInput.trim()
+                  ? parsedValue !== null
+                    ? `Valore: ${parsedValue.toFixed(2)}`
+                    : 'Formato non valido'
+                  : 'Supporta +, -, ½, /'}
+              </div>
+            </div>
+
+            <div>
+              <label className="label">Data</label>
+              <DatePicker value={gradeDate} onChange={setGradeDate} />
+            </div>
+          </div>
+
+          <div>
+            <label className="label">Tipologia</label>
+            <div className="grid grid-cols-3 gap-1.5">
+              {Object.entries(GRADE_KINDS).map(([k, v]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setKind(k)}
+                  className={kind === k ? 'btn-tonal' : 'btn-ghost'}
+                  style={{ padding: '9px 8px', fontSize: 12.5, minHeight: 42 }}
+                >
+                  <span className="icon text-[16px]">{v.icon}</span>
+                  {v.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="label">Peso</label>
+              <div className="flex gap-1.5">
+                {[0.5, 1, 1.5, 2].map(w => (
+                  <button
+                    key={w}
+                    type="button"
+                    onClick={() => setWeight(w)}
+                    className={`flex-1 py-2 rounded-xl font-mono text-xs font-semibold transition-colors min-h-[40px] ${
+                      weight === w
+                        ? 'bg-secondary-container text-on-secondary-container'
+                        : 'bg-surface-container text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    ×{w}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="label">Periodo</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {[1, 2].map(p => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setPeriod(p)}
+                    className={`py-2 rounded-xl font-mono text-xs font-semibold transition-colors min-h-[40px] ${
+                      period === p
+                        ? 'bg-secondary-container text-on-secondary-container'
+                        : 'bg-surface-container text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    {p}° Quad.
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <label className="label" htmlFor="grade-note-input">Nota (opzionale)</label>
+            <input
+              id="grade-note-input"
+              type="text"
+              placeholder="es. Verifica su equazioni"
+              value={note}
+              onChange={e => setNote(e.target.value)}
+            />
+          </div>
+
+          {error && (
+            <div className="rounded-xl bg-error-container text-on-error-container px-3.5 py-2.5 text-xs font-medium">
+              {error}
+            </div>
+          )}
+
+          <div className="flex gap-2 pt-2 pb-1">
+            {isEdit && onDelete && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={remove}
+                className="btn-danger px-3.5 min-h-[44px]"
+                aria-label="Elimina voto"
+              >
+                <span className="icon text-[18px]">delete</span>
+              </button>
+            )}
+            <button type="button" onClick={onClose} className="btn-ghost flex-1 min-h-[44px]">
+              Annulla
+            </button>
+            <button
+              type="submit"
+              disabled={busy || !subject.trim() || parsedValue === null}
+              className="btn-primary flex-[2] min-h-[44px]"
+            >
+              {busy ? 'Salvataggio...' : isEdit ? 'Salva modifiche' : 'Salva voto'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+export default function StatsPage({
+  settings,
+  slots,
+  notes,
+  substitutions,
+  vacations = [],
+  hiddenHours = [],
+  grades = [],
+  onToggleTask,
+  onEditNote,
+  onOpenTasks,
+  onAddGrade,
+  onEditGrade,
+  onDeleteGrade,
+  onOpenAssistant,
+}) {
+  const [section, setSection] = useState('overview'); // 'overview' | 'grades'
   const [period, setPeriod] = useState('week');
   const [offset, setOffset] = useState(0);
   const [taskFilter, setTaskFilter] = useState('todo');
+
+  const [gradePeriod, setGradePeriod] = useState(0); // 0 = Tutto, 1 = 1°, 2 = 2°
+  const [targetBySubject, setTargetBySubject] = useState({});
+  const [gradeModal, setGradeModal] = useState(null); // null | { mode: 'add', subject } | { mode: 'edit', grade }
 
   const range = useMemo(() => rangeFor(period, offset), [period, offset]);
   const st = useMemo(
     () => computeStats(range.dates, { settings, slots, substitutions, vacations, hiddenHours }),
     [range, settings, slots, substitutions, vacations, hiddenHours]
+  );
+
+  const filteredGrades = useMemo(() => (
+    gradePeriod ? grades.filter(g => Number(g.period || 1) === Number(gradePeriod)) : grades
+  ), [grades, gradePeriod]);
+
+  const overallGradeStats = useMemo(() => computeWeightedAverage(filteredGrades), [filteredGrades]);
+  const subjectSummaries = useMemo(
+    () => summarizeGradesBySubject(grades, slots, { period: gradePeriod }),
+    [grades, slots, gradePeriod]
+  );
+  const passingCount = useMemo(
+    () => subjectSummaries.filter(s => s.average !== null && s.average >= 6).length,
+    [subjectSummaries]
+  );
+  const gradedSubjectsCount = useMemo(
+    () => subjectSummaries.filter(s => s.count > 0).length,
+    [subjectSummaries]
   );
 
   const maxSubj = Math.max(1, ...st.bySubject.map(s => s.hours));
@@ -100,274 +414,593 @@ export default function StatsPage({ settings, slots, notes, substitutions, vacat
 
   return (
     <div className="w-full">
-      {/* Header + Period Controls */}
+      {/* Header + Section Segmented Switch */}
       <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
           <div className="font-mono text-[11px] font-bold tracking-[0.12em] text-primary uppercase mb-1">
-            RIEPILOGO PERIODICO
+            {section === 'grades' ? 'ANDAMENTO SCOLASTICO' : 'RIEPILOGO PERIODICO'}
           </div>
           <h1 className="font-display font-bold text-2xl sm:text-[32px] leading-tight text-on-surface">
-            Statistiche
+            {section === 'grades' ? 'Voti e Media' : 'Statistiche'}
           </h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center p-1 rounded-full bg-surface-container-highest">
+          <div className="flex items-center p-1 rounded-full bg-surface-container-highest" role="tablist" aria-label="Sezione statistiche">
             <button
               type="button"
-              onClick={() => { setPeriod('week'); setOffset(0); }}
-              className={`px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
-                period === 'week'
+              role="tab"
+              aria-selected={section === 'overview'}
+              onClick={() => setSection('overview')}
+              className={`px-3.5 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
+                section === 'overview'
                   ? 'bg-surface-container-lowest text-primary shadow-xs'
                   : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
-              Settimana
+              Orario e Compiti
             </button>
             <button
               type="button"
-              onClick={() => { setPeriod('month'); setOffset(0); }}
-              className={`px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
-                period === 'month'
+              role="tab"
+              aria-selected={section === 'grades'}
+              onClick={() => setSection('grades')}
+              className={`px-3.5 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-all whitespace-nowrap inline-flex items-center gap-1.5 ${
+                section === 'grades'
                   ? 'bg-surface-container-lowest text-primary shadow-xs'
                   : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
-              Mese
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1 bg-surface-container-lowest border border-outline-variant rounded-full p-1">
-            <button
-              type="button"
-              onClick={() => setOffset(o => o - 1)}
-              title="Precedente"
-              aria-label="Periodo precedente"
-              className="btn-icon w-8 h-8 min-w-[32px] min-h-[32px]"
-            >
-              <span className="icon text-[18px]">chevron_left</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setOffset(0)}
-              disabled={offset === 0}
-              className="font-mono text-xs font-semibold text-on-surface px-2 min-w-[126px] text-center tabular-nums disabled:cursor-default"
-            >
-              {range.label}
-            </button>
-            <button
-              type="button"
-              onClick={() => setOffset(o => o + 1)}
-              title="Successivo"
-              aria-label="Periodo successivo"
-              className="btn-icon w-8 h-8 min-w-[32px] min-h-[32px]"
-            >
-              <span className="icon text-[18px]">chevron_right</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* 2x2 Mobile / 4-col Desktop KPI Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <KpiCard
-          label="Ore di lezione"
-          value={st.totalHours}
-          icon="schedule"
-          sub={st.schoolDaysCount ? `${(st.totalHours / st.schoolDaysCount).toFixed(1)}/g · ${st.schoolDaysCount} gg` : null}
-        />
-        <KpiCard
-          label="Materie attive"
-          value={st.bySubject.length}
-          icon="menu_book"
-        />
-        <KpiCard
-          label="Ore libere"
-          value={st.freeHours}
-          icon="event_available"
-        />
-        <KpiCard
-          label="Supplenze"
-          value={st.subs}
-          icon="swap_horiz"
-          sub={st.vacationDays ? `${st.vacationDays} gg vacanza` : null}
-        />
-      </div>
-
-      {/* Bottom Split: Left Charts / Right Compiti e Verifiche */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 mt-6 items-start">
-        <div className="lg:col-span-6 space-y-6">
-          {/* Ore per Materia */}
-          <div className="card-surface p-5">
-            <div className="font-mono text-[11px] font-bold tracking-[0.12em] text-on-surface-variant mb-4">
-              ORE PER MATERIA
-            </div>
-            {st.bySubject.length === 0 ? (
-              <div className="empty-state">Nessuna lezione nel periodo selezionato.</div>
-            ) : (
-              <div className="space-y-3">
-                {st.bySubject.map((s, idx) => {
-                  const barColors = ['var(--primary)', 'var(--secondary)', 'var(--tertiary)', 'var(--accent)'];
-                  const barBg = s.color || barColors[idx % barColors.length];
-                  return (
-                    <div key={s.name} className="grid grid-cols-[minmax(84px,34%)_1fr_40px] items-center gap-3">
-                      <div className="text-sm font-medium text-on-surface truncate" title={s.name}>
-                        {s.name}
-                      </div>
-                      <div className="h-3 rounded-full bg-surface-container-highest overflow-hidden">
-                        <div
-                          className="h-full rounded-full transition-all duration-300"
-                          style={{
-                            width: `${Math.max(8, (s.hours / maxSubj) * 100)}%`,
-                            background: barBg,
-                          }}
-                        />
-                      </div>
-                      <div className="font-mono text-xs font-bold text-on-surface text-right tabular-nums">
-                        {s.hours}h
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Ore per Giorno */}
-          <div className="card-surface p-5">
-            <div className="font-mono text-[11px] font-bold tracking-[0.12em] text-on-surface-variant mb-4">
-              ORE PER GIORNO DELLA SETTIMANA
-            </div>
-            <div className="flex items-end gap-2 sm:gap-3 h-32 pt-2">
-              {schoolWeekDays.map(d => (
-                <div key={d} className="flex-1 flex flex-col items-center justify-end h-full gap-1.5">
-                  <span className="font-mono text-xs font-bold text-on-surface tabular-nums">
-                    {st.perDay[d]}
-                  </span>
-                  <div
-                    className="w-full max-w-[42px] rounded-t-lg bg-primary transition-all duration-300"
-                    style={{
-                      height: `${Math.max(6, (st.perDay[d] / maxDay) * 84)}px`,
-                      opacity: st.perDay[d] ? 1 : 0.25,
-                    }}
-                  />
-                  <span className="font-mono text-[10px] font-semibold text-on-surface-variant">
-                    {d.slice(0, 3).toUpperCase()}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Compiti e Verifiche */}
-        <div className="lg:col-span-6 card-surface p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-            <div className="flex items-center gap-2">
-              <div className="font-mono text-[11px] font-bold tracking-[0.12em] text-on-surface-variant">
-                COMPITI E VERIFICHE
-              </div>
-              {overdue > 0 && taskFilter === 'todo' && (
-                <span className="font-mono text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-error-container text-on-error-container tabular-nums">
-                  {overdue} IN RITARDO
+              <span>Voti &amp; Media</span>
+              {grades.length > 0 && (
+                <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                  ({formatAverage(overallGradeStats.average)})
                 </span>
               )}
-            </div>
-            {onOpenTasks && (
-              <button
-                type="button"
-                onClick={onOpenTasks}
-                className="text-xs font-semibold text-primary hover:underline whitespace-nowrap"
-              >
-                Apri agenda →
-              </button>
-            )}
-          </div>
-
-          <div className="inline-flex items-center p-1 rounded-full bg-surface-container-highest mb-4">
-            <button
-              type="button"
-              onClick={() => setTaskFilter('todo')}
-              className={`px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-all tabular-nums whitespace-nowrap ${
-                taskFilter === 'todo'
-                  ? 'bg-surface-container-lowest text-primary shadow-xs'
-                  : 'text-on-surface-variant hover:text-on-surface'
-              }`}
-            >
-              Da fare ({todo.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setTaskFilter('done')}
-              className={`px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-all tabular-nums whitespace-nowrap ${
-                taskFilter === 'done'
-                  ? 'bg-surface-container-lowest text-primary shadow-xs'
-                  : 'text-on-surface-variant hover:text-on-surface'
-              }`}
-            >
-              Fatti ({done.length})
             </button>
           </div>
 
-          {list.length === 0 ? (
-            <div className="empty-state">
-              {taskFilter === 'todo' ? 'Niente da fare, tutto in regola! 🎉' : 'Ancora nessun compito completato.'}
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {list.map(n => {
-                const late = !n.done && n.note_date && n.note_date < today;
-                const subj = subjectOf(n);
-                return (
-                  <div
-                    key={n.id}
-                    className={`flex items-center gap-3 px-3.5 py-3 rounded-xl transition-opacity ${
-                      n.done ? 'opacity-65' : ''
-                    }`}
-                    style={{
-                      background: `var(--${n.kind}-container)`,
-                      color: `var(--on-${n.kind}-container)`,
-                    }}
-                  >
-                    <button
-                      type="button"
-                      className={`task-check${n.done ? ' on' : ''}`}
-                      onClick={() => onToggleTask(n.id, !n.done)}
-                      title={n.done ? 'Segna come da fare' : 'Segna come fatto'}
-                    >
-                      {n.done && <span className="icon text-[14px]">check</span>}
-                    </button>
+          {section === 'overview' && (
+            <>
+              <div className="flex items-center p-1 rounded-full bg-surface-container-highest">
+                <button
+                  type="button"
+                  onClick={() => { setPeriod('week'); setOffset(0); }}
+                  className={`px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
+                    period === 'week'
+                      ? 'bg-surface-container-lowest text-primary shadow-xs'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  Settimana
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setPeriod('month'); setOffset(0); }}
+                  className={`px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
+                    period === 'month'
+                      ? 'bg-surface-container-lowest text-primary shadow-xs'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  Mese
+                </button>
+              </div>
 
-                    <div className="flex-1 min-w-0">
-                      <div className={`text-sm font-medium break-words ${n.done ? 'line-through' : ''}`}>
-                        {n.content}
-                      </div>
-                      <div className="font-mono text-[10.5px] opacity-85 mt-0.5 tabular-nums">
-                        {TASK_KINDS[n.kind].short}
-                        {subj ? ` · ${subj}` : ''}
-                        {n.note_date ? ` · ${fromIso(n.note_date).toLocaleDateString('it-IT', { weekday: 'short', day: '2-digit', month: 'short' })}` : ''}
-                        {late ? ' · IN RITARDO' : ''}
-                      </div>
-                    </div>
-
-                    {onEditNote && (
-                      <button
-                        type="button"
-                        className="btn-icon min-w-[34px] min-h-[34px] text-inherit"
-                        onClick={() => onEditNote(n)}
-                        title="Modifica o sposta data"
-                        aria-label={`Modifica ${n.content}`}
-                      >
-                        <span className="icon text-[18px]">edit</span>
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+              <div className="flex items-center gap-1 bg-surface-container-lowest border border-outline-variant rounded-full p-1">
+                <button
+                  type="button"
+                  onClick={() => setOffset(o => o - 1)}
+                  title="Precedente"
+                  aria-label="Periodo precedente"
+                  className="btn-icon w-8 h-8 min-w-[32px] min-h-[32px]"
+                >
+                  <span className="icon text-[18px]">chevron_left</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOffset(0)}
+                  disabled={offset === 0}
+                  className="font-mono text-xs font-semibold text-on-surface px-2 min-w-[126px] text-center tabular-nums disabled:cursor-default"
+                >
+                  {range.label}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOffset(o => o + 1)}
+                  title="Successivo"
+                  aria-label="Periodo successivo"
+                  className="btn-icon w-8 h-8 min-w-[32px] min-h-[32px]"
+                >
+                  <span className="icon text-[18px]">chevron_right</span>
+                </button>
+              </div>
+            </>
           )}
         </div>
       </div>
+
+      {section === 'grades' ? (
+        <div className="space-y-6" data-testid="grades-section">
+          {/* Action & Period Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center p-1 rounded-full bg-surface-container-highest">
+              {[
+                { id: 0, label: 'Tutto l\'anno' },
+                { id: 1, label: '1° Periodo' },
+                { id: 2, label: '2° Periodo' },
+              ].map(p => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setGradePeriod(p.id)}
+                  className={`px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
+                    gradePeriod === p.id
+                      ? 'bg-surface-container-lowest text-primary shadow-xs'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              {onOpenAssistant && (
+                <button
+                  type="button"
+                  onClick={onOpenAssistant}
+                  className="btn-tonal px-3.5 py-2 min-h-[42px] text-xs font-semibold"
+                >
+                  <span className="icon text-[17px]">smart_toy</span>
+                  Chiedi all'Assistente
+                </button>
+              )}
+              {onAddGrade && (
+                <button
+                  type="button"
+                  onClick={() => setGradeModal({ mode: 'add', subject: '' })}
+                  className="btn-primary px-4 py-2 min-h-[42px] text-xs sm:text-sm font-semibold"
+                >
+                  <span className="icon text-[18px]">add</span>
+                  Aggiungi voto
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Grades KPI Grid */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <KpiCard
+              label="Media generale"
+              value={formatAverage(overallGradeStats.average)}
+              icon="school"
+              tone={overallGradeStats.average === null ? 'primary' : overallGradeStats.average >= 6 ? 'success' : 'error'}
+              sub={overallGradeStats.count ? `${overallGradeStats.count} valutazion${overallGradeStats.count === 1 ? 'e' : 'i'}` : 'Nessun voto'}
+            />
+            <KpiCard
+              label="Sufficienze"
+              value={gradedSubjectsCount ? `${passingCount}/${gradedSubjectsCount}` : '0'}
+              icon="verified"
+              tone={gradedSubjectsCount > 0 && passingCount === gradedSubjectsCount ? 'success' : 'primary'}
+              sub={gradedSubjectsCount ? 'materie >= 6.00' : null}
+            />
+            <KpiCard
+              label="Totale voti"
+              value={filteredGrades.length}
+              icon="grading"
+            />
+            <KpiCard
+              label="Materie attive"
+              value={subjectSummaries.length}
+              icon="menu_book"
+            />
+          </div>
+
+          {filteredGrades.length === 0 ? (
+            <div className="card-surface p-8 text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-primary-container text-on-primary-container flex items-center justify-center mx-auto">
+                <span className="icon text-[24px]">school</span>
+              </div>
+              <div className="font-display font-bold text-lg text-on-surface">
+                Nessun voto registrato{gradePeriod ? ` nel ${gradePeriod}° periodo` : ''}
+              </div>
+              <p className="text-sm text-on-surface-variant max-w-md mx-auto">
+                Aggiungi i tuoi voti scritti, orali o pratici per tenere sotto controllo la media e calcolare subito quanto ti serve per raggiungere il tuo obiettivo.
+              </p>
+              {onAddGrade && (
+                <button
+                  type="button"
+                  onClick={() => setGradeModal({ mode: 'add', subject: '' })}
+                  className="btn-primary px-5 py-2.5 min-h-[44px]"
+                >
+                  <span className="icon text-[18px]">add</span>
+                  Aggiungi il primo voto
+                </button>
+              )}
+            </div>
+          ) : null}
+
+          {/* Subject Grade Cards */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {subjectSummaries.map(subj => {
+              const tone = averageTone(subj.average);
+              const targetVal = targetBySubject[subj.subject] ?? 6;
+              const sim = subj.count > 0
+                ? neededGradeForTarget({ grades: subj.grades, target: targetVal, nextWeight: 1 })
+                : null;
+
+              const avgColorClass = tone === 'success'
+                ? 'bg-success-container text-on-success-container'
+                : tone === 'warning'
+                  ? 'bg-warning-container text-on-warning-container'
+                  : tone === 'error'
+                    ? 'bg-error-container text-on-error-container'
+                    : 'bg-surface-container-high text-on-surface-variant';
+
+              return (
+                <div
+                  key={subj.subject}
+                  data-testid={`subject-grade-card-${subj.subject}`}
+                  className="card-surface p-5 flex flex-col gap-4"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        aria-hidden="true"
+                        className="w-3 h-3 rounded-full shrink-0"
+                        style={{ background: subj.color }}
+                      />
+                      <div className="min-w-0">
+                        <h3 className="font-display font-bold text-base text-on-surface truncate">
+                          {subj.subject}
+                        </h3>
+                        <div className="font-mono text-[11px] text-on-surface-variant tabular-nums">
+                          {subj.count} {subj.count === 1 ? 'voto' : 'voti'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div
+                        data-testid={`subject-avg-${subj.subject}`}
+                        className={`font-mono text-lg font-bold px-3 py-1 rounded-xl tabular-nums ${avgColorClass}`}
+                      >
+                        {formatAverage(subj.average)}
+                      </div>
+                      {onAddGrade && (
+                        <button
+                          type="button"
+                          onClick={() => setGradeModal({ mode: 'add', subject: subj.subject })}
+                          className="btn-icon w-9 h-9 min-w-[36px] min-h-[36px] text-primary"
+                          title={`Aggiungi voto in ${subj.subject}`}
+                          aria-label={`Aggiungi voto in ${subj.subject}`}
+                        >
+                          <span className="icon text-[20px]">add_circle</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Target Simulator */}
+                  {sim && (
+                    <div className="rounded-xl bg-surface-container-low px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-on-surface-variant font-medium">Obiettivo:</span>
+                        {[6, 7, 8].map(t => (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() => setTargetBySubject(prev => ({ ...prev, [subj.subject]: t }))}
+                            className={`px-2 py-0.5 rounded-lg font-mono text-[11px] font-bold transition-colors ${
+                              targetVal === t
+                                ? 'bg-primary text-on-primary'
+                                : 'bg-surface-container text-on-surface-variant hover:text-on-surface'
+                            }`}
+                          >
+                            {t}
+                          </button>
+                        ))}
+                      </div>
+                      <div
+                        data-testid={`subject-needed-${subj.subject}`}
+                        className="font-mono text-[11.5px] font-semibold text-on-surface tabular-nums"
+                      >
+                        {sim.alreadyReached
+                          ? `Già sopra ${targetVal.toFixed(1)}`
+                          : sim.neededGrade <= 10
+                            ? `Serve almeno ${formatGradeDisplay(sim.neededGrade)} (${sim.neededGrade.toFixed(2)})`
+                            : `Serve ${sim.neededGrade.toFixed(2)} (servono più voti)`}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Individual Grades List */}
+                  {subj.grades.length > 0 && (
+                    <div className="space-y-2">
+                      {subj.grades.map(g => {
+                        const kindMeta = GRADE_KINDS[g.kind] || GRADE_KINDS.scritto;
+                        const gTone = averageTone(Number(g.value));
+                        const badgeClass = gTone === 'success'
+                          ? 'bg-success-container text-on-success-container'
+                          : gTone === 'warning'
+                            ? 'bg-warning-container text-on-warning-container'
+                            : 'bg-error-container text-on-error-container';
+                        return (
+                          <div
+                            key={g.id}
+                            className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-surface-container-lowest border border-outline-variant/60"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span className={`font-mono text-sm font-bold min-w-[42px] h-9 px-2 rounded-lg flex items-center justify-center tabular-nums shrink-0 ${badgeClass}`}>
+                                {g.value_raw || formatGradeDisplay(g.value)}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-on-surface flex items-center gap-1.5 flex-wrap">
+                                  <span>{kindMeta.label}</span>
+                                  {Number(g.weight || 1) !== 1 && (
+                                    <span className="font-mono text-[10px] text-on-surface-variant tabular-nums">
+                                      · ×{g.weight}
+                                    </span>
+                                  )}
+                                  <span className="font-mono text-[10px] text-on-surface-variant tabular-nums">
+                                    · {g.period || 1}° quad.
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-on-surface-variant truncate">
+                                  {g.grade_date
+                                    ? fromIso(g.grade_date).toLocaleDateString('it-IT', { day: '2-digit', month: 'short' })
+                                    : ''}
+                                  {g.note ? `${g.grade_date ? ' · ' : ''}${g.note}` : ''}
+                                </div>
+                              </div>
+                            </div>
+
+                            {onEditGrade && (
+                              <button
+                                type="button"
+                                onClick={() => setGradeModal({ mode: 'edit', grade: g })}
+                                className="btn-icon w-9 h-9 min-w-[36px] min-h-[36px] text-on-surface-variant shrink-0"
+                                aria-label={`Modifica voto ${g.value_raw || g.value}`}
+                                title="Modifica voto"
+                              >
+                                <span className="icon text-[18px]">edit</span>
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* 2x2 Mobile / 4-col Desktop KPI Grid */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <KpiCard
+              label="Ore di lezione"
+              value={st.totalHours}
+              icon="schedule"
+              sub={st.schoolDaysCount ? `${(st.totalHours / st.schoolDaysCount).toFixed(1)}/g · ${st.schoolDaysCount} gg` : null}
+            />
+            <KpiCard
+              label="Materie attive"
+              value={st.bySubject.length}
+              icon="menu_book"
+            />
+            <KpiCard
+              label="Media voti"
+              value={formatAverage(overallGradeStats.average)}
+              icon="school"
+              tone={overallGradeStats.average === null ? 'primary' : overallGradeStats.average >= 6 ? 'success' : 'error'}
+              sub={grades.length ? `${grades.length} voti salvati` : 'Tocca Voti & Media'}
+            />
+            <KpiCard
+              label="Supplenze"
+              value={st.subs}
+              icon="swap_horiz"
+              sub={st.vacationDays ? `${st.vacationDays} gg vacanza` : `${st.freeHours} ore libere`}
+            />
+          </div>
+
+          {/* Bottom Split: Left Charts / Right Compiti e Verifiche */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 mt-6 items-start">
+            <div className="lg:col-span-6 space-y-6">
+              {/* Ore per Materia */}
+              <div className="card-surface p-5">
+                <div className="font-mono text-[11px] font-bold tracking-[0.12em] text-on-surface-variant mb-4">
+                  ORE PER MATERIA
+                </div>
+                {st.bySubject.length === 0 ? (
+                  <div className="empty-state">Nessuna lezione nel periodo selezionato.</div>
+                ) : (
+                  <div className="space-y-3">
+                    {st.bySubject.map((s, idx) => {
+                      const barColors = ['var(--primary)', 'var(--secondary)', 'var(--tertiary)', 'var(--accent)'];
+                      const barBg = s.color || barColors[idx % barColors.length];
+                      return (
+                        <div key={s.name} className="grid grid-cols-[minmax(84px,34%)_1fr_40px] items-center gap-3">
+                          <div className="text-sm font-medium text-on-surface truncate" title={s.name}>
+                            {s.name}
+                          </div>
+                          <div className="h-3 rounded-full bg-surface-container-highest overflow-hidden">
+                            <div
+                              className="h-full rounded-full transition-all duration-300"
+                              style={{
+                                width: `${Math.max(8, (s.hours / maxSubj) * 100)}%`,
+                                background: barBg,
+                              }}
+                            />
+                          </div>
+                          <div className="font-mono text-xs font-bold text-on-surface text-right tabular-nums">
+                            {s.hours}h
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Ore per Giorno */}
+              <div className="card-surface p-5">
+                <div className="font-mono text-[11px] font-bold tracking-[0.12em] text-on-surface-variant mb-4">
+                  ORE PER GIORNO DELLA SETTIMANA
+                </div>
+                <div className="flex items-end gap-2 sm:gap-3 h-32 pt-2">
+                  {schoolWeekDays.map(d => (
+                    <div key={d} className="flex-1 flex flex-col items-center justify-end h-full gap-1.5">
+                      <span className="font-mono text-xs font-bold text-on-surface tabular-nums">
+                        {st.perDay[d]}
+                      </span>
+                      <div
+                        className="w-full max-w-[42px] rounded-t-lg bg-primary transition-all duration-300"
+                        style={{
+                          height: `${Math.max(6, (st.perDay[d] / maxDay) * 84)}px`,
+                          opacity: st.perDay[d] ? 1 : 0.25,
+                        }}
+                      />
+                      <span className="font-mono text-[10px] font-semibold text-on-surface-variant">
+                        {d.slice(0, 3).toUpperCase()}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Compiti e Verifiche */}
+            <div className="lg:col-span-6 card-surface p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <div className="flex items-center gap-2">
+                  <div className="font-mono text-[11px] font-bold tracking-[0.12em] text-on-surface-variant">
+                    COMPITI E VERIFICHE
+                  </div>
+                  {overdue > 0 && taskFilter === 'todo' && (
+                    <span className="font-mono text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-error-container text-on-error-container tabular-nums">
+                      {overdue} IN RITARDO
+                    </span>
+                  )}
+                </div>
+                {onOpenTasks && (
+                  <button
+                    type="button"
+                    onClick={onOpenTasks}
+                    className="text-xs font-semibold text-primary hover:underline whitespace-nowrap"
+                  >
+                    Apri agenda →
+                  </button>
+                )}
+              </div>
+
+              <div className="inline-flex items-center p-1 rounded-full bg-surface-container-highest mb-4">
+                <button
+                  type="button"
+                  onClick={() => setTaskFilter('todo')}
+                  className={`px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-all tabular-nums whitespace-nowrap ${
+                    taskFilter === 'todo'
+                      ? 'bg-surface-container-lowest text-primary shadow-xs'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  Da fare ({todo.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTaskFilter('done')}
+                  className={`px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-all tabular-nums whitespace-nowrap ${
+                    taskFilter === 'done'
+                      ? 'bg-surface-container-lowest text-primary shadow-xs'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  Fatti ({done.length})
+                </button>
+              </div>
+
+              {list.length === 0 ? (
+                <div className="empty-state">
+                  {taskFilter === 'todo' ? 'Niente da fare, tutto in regola! 🎉' : 'Ancora nessun compito completato.'}
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {list.map(n => {
+                    const late = !n.done && n.note_date && n.note_date < today;
+                    const subj = subjectOf(n);
+                    return (
+                      <div
+                        key={n.id}
+                        className={`flex items-center gap-3 px-3.5 py-3 rounded-xl transition-opacity ${
+                          n.done ? 'opacity-65' : ''
+                        }`}
+                        style={{
+                          background: `var(--${n.kind}-container)`,
+                          color: `var(--on-${n.kind}-container)`,
+                        }}
+                      >
+                        <button
+                          type="button"
+                          className={`task-check${n.done ? ' on' : ''}`}
+                          onClick={() => onToggleTask(n.id, !n.done)}
+                          title={n.done ? 'Segna come da fare' : 'Segna come fatto'}
+                        >
+                          {n.done && <span className="icon text-[14px]">check</span>}
+                        </button>
+
+                        <div className="flex-1 min-w-0">
+                          <div className={`text-sm font-medium break-words ${n.done ? 'line-through' : ''}`}>
+                            {n.content}
+                          </div>
+                          <div className="font-mono text-[10.5px] opacity-85 mt-0.5 tabular-nums">
+                            {TASK_KINDS[n.kind].short}
+                            {subj ? ` · ${subj}` : ''}
+                            {n.note_date ? ` · ${fromIso(n.note_date).toLocaleDateString('it-IT', { weekday: 'short', day: '2-digit', month: 'short' })}` : ''}
+                            {late ? ' · IN RITARDO' : ''}
+                          </div>
+                        </div>
+
+                        {onEditNote && (
+                          <button
+                            type="button"
+                            className="btn-icon min-w-[34px] min-h-[34px] text-inherit"
+                            onClick={() => onEditNote(n)}
+                            title="Modifica o sposta data"
+                            aria-label={`Modifica ${n.content}`}
+                          >
+                            <span className="icon text-[18px]">edit</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      {gradeModal && (
+        <GradeModal
+          initialGrade={gradeModal.mode === 'edit' ? gradeModal.grade : null}
+          initialSubject={gradeModal.mode === 'add' ? gradeModal.subject : ''}
+          defaultPeriod={gradePeriod || 1}
+          slots={slots}
+          onClose={() => setGradeModal(null)}
+          onSave={async (payload) => {
+            if (gradeModal.mode === 'edit') {
+              await onEditGrade(gradeModal.grade.id, payload);
+            } else {
+              await onAddGrade(payload);
+            }
+          }}
+          onDelete={onDeleteGrade}
+        />
+      )}
     </div>
   );
 }

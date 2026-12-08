@@ -6,10 +6,12 @@ import StatsPage from './StatsPage.jsx';
 import BackpackPage from './BackpackPage.jsx';
 import QuickAddModal from '../components/QuickAddModal.jsx';
 import DetailsModal from '../components/DetailsModal.jsx';
+import AssistantModal from '../components/AssistantModal.jsx';
 import { addDays, fromIso, todayIso, toIso, autoDayView, isSmallScreen, TASK_KINDS, isTask } from '../utils/dates.js';
 import {
   getMaterialsForSlot,
   getUniqueSubjects,
+  getUniqueRooms,
   findMatchingSubject,
   filterSubjectSuggestions,
   normalizeSubject,
@@ -158,6 +160,15 @@ function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [
             }}>
               {slot.subject}
             </span>
+            {slot?.room && (
+              <span style={{
+                fontSize: 8.5, fontFamily: 'var(--mono)', fontWeight: 600,
+                color: getContrastText(slot.color), opacity: 0.85, marginTop: 1,
+                maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', padding: '0 4px',
+              }}>
+                {slot.room}
+              </span>
+            )}
             {bellTimeLabel && (
               <span style={{
                 fontSize: 8.5, color: getContrastText(slot.color), fontFamily: 'var(--mono)',
@@ -359,11 +370,13 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
 
   const [tab, setTab] = useState(initialTab || (isLocked ? 'notes' : 'edit'));
   const [subject, setSubject] = useState(cell.subject || '');
+  const [room, setRoom] = useState(cell.room || '');
   const [color, setColor] = useState(cell.color || SUBJECT_COLORS[0]);
   const [colorTouched, setColorTouched] = useState(Boolean(cell.subject));
   const [slotType, setSlotType] = useState(cell.slot_type || 'subject');
 
   const existingSubjects = useMemo(() => getUniqueSubjects(slots), [slots]);
+  const existingRooms = useMemo(() => getUniqueRooms(slots), [slots]);
   const suggestedSubjects = useMemo(
     () => filterSubjectSuggestions(existingSubjects, subject),
     [existingSubjects, subject]
@@ -595,7 +608,10 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
     }
   };
 
-  const saveSlot = () => { onSave({ day: cell.day, hour: cell.hour, subject, color, slot_type: slotType }); onClose(); };
+  const saveSlot = () => {
+    onSave({ day: cell.day, hour: cell.hour, subject, room: slotType === 'free' ? '' : room.trim(), color, slot_type: slotType });
+    onClose();
+  };
 
   const deleteSlot = async () => {
     const ok = await confirmDialog(`Eliminare "${cell.subject}" da ${cell.day} ora ${cell.hour}?`, { danger: true, confirmLabel: 'Elimina' });
@@ -669,7 +685,7 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
         <div className="flex justify-between items-start px-5 pt-5">
           <div>
             <div className="font-mono text-[10.5px] font-semibold text-on-surface-variant tracking-[0.1em] mb-1">
-              {cell.day.toUpperCase()} · ORA {cell.hour}
+              {cell.day.toUpperCase()} · ORA {cell.hour}{cell.room ? ` · ${cell.room}` : ''}
             </div>
             <h2 className="font-display text-xl font-bold text-on-surface">
               {slotType === 'free' ? 'Ora libera' : cell.subject || 'Cella vuota'}
@@ -744,6 +760,34 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                     </div>
                   )}
 
+                  <TextField
+                    label="Aula / Laboratorio (opzionale)"
+                    placeholder="es. Aula 2B, Lab. Informatica"
+                    value={room}
+                    onChange={e => setRoom(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && saveSlot()}
+                    style={{ marginBottom: existingRooms.length > 0 ? 8 : 'var(--space-200)' }}
+                  />
+
+                  {existingRooms.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 'var(--space-200)' }}>
+                      {existingRooms.map(r => {
+                        const selected = room.trim().toLowerCase() === r.toLowerCase();
+                        return (
+                          <button
+                            key={r}
+                            type="button"
+                            className={`chip${selected ? ' selected' : ''}`}
+                            onClick={() => setRoom(selected ? '' : r)}
+                            style={{ padding: '4px 10px', fontSize: 11.5 }}
+                          >
+                            {r}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   <div className="form-group">
                     <label className="label">Colore</label>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
@@ -758,9 +802,14 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                   </div>
                   <div style={{
                     background: color, padding: '10px 14px', marginBottom: 'var(--space-200)',
-                    borderRadius: 'var(--r-md)'
+                    borderRadius: 'var(--r-md)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8,
                   }}>
                     <span style={{ fontWeight: 600, fontSize: 14, color: getContrastText(color) }}>{subject || 'Anteprima'}</span>
+                    {room.trim() && (
+                      <span style={{ fontFamily: 'var(--mono)', fontSize: 11, fontWeight: 600, color: getContrastText(color), opacity: 0.85 }}>
+                        {room.trim()}
+                      </span>
+                    )}
                   </div>
                 </>
               )}
@@ -2048,6 +2097,8 @@ export default function TimetablePage({
   const [vacations, setVacations] = useState(() => initialData?.vacations || []);
   const [materials, setMaterials] = useState(() => initialData?.materials || []);
   const [packedItems, setPackedItems] = useState(() => initialData?.packedItems || []);
+  const [grades, setGrades] = useState(() => initialData?.grades || []);
+  const [showAssistant, setShowAssistant] = useState(false);
   const [weekOffset, setWeekOffset] = useState(0);
   const weekBounds = useMemo(() => getWeekBounds(weekOffset), [weekOffset]);
   const weekDates = weekBounds.datesByDay;
@@ -2105,6 +2156,7 @@ export default function TimetablePage({
     setVacations(data.vacations || []);
     setMaterials(data.materials || []);
     setPackedItems(data.packedItems || []);
+    setGrades(data.grades || []);
     if (data.shareToken !== undefined) setShareToken(data.shareToken || null);
   }, []);
 
@@ -2154,15 +2206,16 @@ export default function TimetablePage({
       vacations,
       materials,
       packedItems,
+      grades,
       shareToken,
     });
-  }, [user?.username, settings, isLocked, hiddenHours, avatarColor, theme, slots, notes, substitutions, vacations, materials, packedItems, shareToken]);
+  }, [user?.username, settings, isLocked, hiddenHours, avatarColor, theme, slots, notes, substitutions, vacations, materials, packedItems, grades, shareToken]);
 
   useEffect(() => {
     const handler = (e) => {
       const tag = e.target.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.key === 'Escape') { setSelectedCell(null); setShowSettings(false); setFabOpen(false); setQuickAdd(null); setQuickEditTask(null); setDetails(null); }
+      if (e.key === 'Escape') { setSelectedCell(null); setShowSettings(false); setFabOpen(false); setQuickAdd(null); setQuickEditTask(null); setDetails(null); setShowAssistant(false); }
       if (selectedCell && (e.key === 'n' || e.key === 'N')) setModalInitialTab('notes');
       if (selectedCell && (e.key === 's' || e.key === 'S')) setModalInitialTab('subs');
     };
@@ -2174,19 +2227,20 @@ export default function TimetablePage({
 
   const openCell = (day, hour, tab = null, editNoteId = null) => {
     if (timetableHidden) return;
-    const slot = getSlot(day, hour) || { day, hour, subject: '', color: SUBJECT_COLORS[0], slot_type: 'subject' };
+    const slot = getSlot(day, hour) || { day, hour, subject: '', room: '', color: SUBJECT_COLORS[0], slot_type: 'subject' };
     setSelectedCell(slot);
     setModalInitialTab(tab);
     setModalInitialEditNoteId(editNoteId);
   };
 
-  const handleSave = async ({ day, hour, subject, color, slot_type }) => {
+  const handleSave = async ({ day, hour, subject, room = '', color, slot_type }) => {
+    const cleanRoom = slot_type === 'free' ? '' : String(room || '').trim();
     markMutated();
-    await api.post('/timetable/slots', { day, hour, subject, color, slot_type });
+    await api.post('/timetable/slots', { day, hour, subject, room: cleanRoom, color, slot_type });
     markMutated();
     setSlots(prev => {
       const idx = prev.findIndex(s => s.day === day && s.hour === hour);
-      const ns = { day, hour, subject, color, slot_type };
+      const ns = { day, hour, subject, room: cleanRoom, color, slot_type };
       return idx >= 0 ? prev.map((s, i) => i === idx ? ns : s) : [...prev, ns];
     });
   };
@@ -2367,6 +2421,39 @@ export default function TimetablePage({
       showSnackbar('Errore nel salvataggio');
       load();
     }
+  };
+
+  const handleAddGrade = async (data) => {
+    markMutated();
+    const res = await api.post('/timetable/grades', data);
+    const saved = res.data?.grade || { ...data, id: res.data?.id };
+    markMutated();
+    setGrades(prev => [saved, ...prev]);
+    showSnackbar(`Voto ${saved.value_raw || saved.value} aggiunto in ${saved.subject}`);
+  };
+
+  const handleEditGrade = async (id, data) => {
+    markMutated();
+    const res = await api.put(`/timetable/grades/${id}`, data);
+    const updated = res.data?.grade || { ...data, id };
+    markMutated();
+    setGrades(prev => prev.map(g => Number(g.id) === Number(id) ? { ...g, ...updated } : g));
+    showSnackbar('Voto aggiornato');
+  };
+
+  const handleDeleteGrade = async (id) => {
+    markMutated();
+    await api.delete(`/timetable/grades/${id}`);
+    markMutated();
+    setGrades(prev => prev.filter(g => Number(g.id) !== Number(id)));
+    showSnackbar('Voto eliminato');
+  };
+
+  const handleAssistantMutated = (bundle) => {
+    if (!isValidTimetableBundle(bundle)) return;
+    markMutated();
+    applyBundle(bundle);
+    writeTimetableCache(user?.username, bundle);
   };
 
   const toggleLock = async () => {
@@ -2604,6 +2691,17 @@ export default function TimetablePage({
 
             <button
               type="button"
+              onClick={() => setShowAssistant(true)}
+              title="Assistente Scolastico AI"
+              data-testid="open-assistant-desktop"
+              className="btn-tonal px-3 py-1.5 min-h-[36px] text-xs font-semibold whitespace-nowrap"
+            >
+              <Icon name="smart_toy" size={17} />
+              Assistente
+            </button>
+
+            <button
+              type="button"
               onClick={toggleLock}
               title={isLocked ? 'Orario bloccato — tocca per sbloccare' : 'Orario sbloccato — tocca per bloccare'}
               aria-label={isLocked ? 'Orario bloccato' : 'Orario sbloccato'}
@@ -2672,6 +2770,17 @@ export default function TimetablePage({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowAssistant(true)}
+            title="Assistente Scolastico AI"
+            aria-label="Apri assistente AI"
+            data-testid="open-assistant-mobile"
+            className="btn-icon w-10 h-10 min-w-[40px] min-h-[40px] text-primary"
+          >
+            <Icon name="smart_toy" size={20} />
+          </button>
+
           <button
             type="button"
             onClick={toggleLock}
@@ -2773,9 +2882,14 @@ export default function TimetablePage({
             substitutions={substitutions}
             vacations={vacations}
             hiddenHours={hiddenHours}
+            grades={grades}
             onToggleTask={handleToggleTask}
             onEditNote={n => setQuickEditTask(n)}
             onOpenTasks={() => chooseView('tasks')}
+            onAddGrade={handleAddGrade}
+            onEditGrade={handleEditGrade}
+            onDeleteGrade={handleDeleteGrade}
+            onOpenAssistant={() => setShowAssistant(true)}
           />
         ) : timetableHidden ? (
           <div className="flex flex-col items-center justify-center min-h-[50vh] gap-4 p-6 text-center">
@@ -3048,9 +3162,11 @@ export default function TimetablePage({
                               <div className="font-semibold text-[15px] pr-8">{slot.subject}</div>
                             )}
 
-                            {hasCustomBell && (
+                            {(hasCustomBell || (!isFree && !isEmpty && slot?.room)) && (
                               <div className="font-mono text-[10.5px] opacity-75 tabular-nums">
-                                {entry.start} – {entry.end}
+                                {hasCustomBell ? `${entry.start} – ${entry.end}` : ''}
+                                {hasCustomBell && !isFree && !isEmpty && slot?.room ? ' · ' : ''}
+                                {!isFree && !isEmpty && slot?.room ? slot.room : ''}
                               </div>
                             )}
 
@@ -3320,6 +3436,12 @@ export default function TimetablePage({
           <div className="font-mono text-[10px] font-semibold text-on-surface-variant bg-surface-container-lowest border border-outline-variant rounded-full px-3 py-1 shadow-sm">
             {maxHour} ORE {extraHours > 0 && `(+${extraHours} extra)`}
           </div>
+          <button type="button" className="fab-menu-item" onClick={() => { setFabOpen(false); setShowAssistant(true); }}>
+            <span className="icon-circle" style={{ background: 'var(--primary-container)', color: 'var(--on-primary-container)' }}>
+              <Icon name="smart_toy" size={18} />
+            </span>
+            Chiedi all&apos;Assistente AI
+          </button>
           {['test', 'homework', 'note'].map(k => (
             <button key={k} type="button" className="fab-menu-item" onClick={() => { setFabOpen(false); setQuickAdd(k); }}>
               <span
@@ -3450,6 +3572,14 @@ export default function TimetablePage({
           schoolDays={days}
           maxHour={maxHour}
           onSaveBellSchedule={handleSaveBellSchedule}
+        />
+      )}
+
+      {showAssistant && (
+        <AssistantModal
+          username={user?.username}
+          onClose={() => setShowAssistant(false)}
+          onApplyBundle={handleAssistantMutated}
         />
       )}
     </div>

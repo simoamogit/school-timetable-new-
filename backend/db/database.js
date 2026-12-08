@@ -16,6 +16,7 @@ function createMockDb() {
     vacations: [],
     materials: [],
     packed_items: [],
+    grades: [],
   };
   const seq = {
     users: 1,
@@ -28,6 +29,7 @@ function createMockDb() {
     vacations: 1,
     materials: 1,
     packed_items: 1,
+    grades: 1,
   };
 
   async function query(rawSql, params = []) {
@@ -136,12 +138,13 @@ function createMockDb() {
       return { rows: tables.slots.filter(s => s.user_id == params[0]).map(r => ({ ...r })) };
     }
     if (upper.startsWith('INSERT INTO SLOTS')) {
-      const [user_id, day, hour, subject, color, slot_type] = params;
+      const [user_id, day, hour, subject, color, slot_type, room = ''] = params;
       const existing = tables.slots.find(s => s.user_id == user_id && s.day === day && s.hour == hour);
       if (existing) {
         existing.subject = subject;
         existing.color = color;
         existing.slot_type = slot_type;
+        existing.room = room || '';
       } else {
         tables.slots.push({
           id: seq.slots++,
@@ -151,6 +154,7 @@ function createMockDb() {
           subject,
           color,
           slot_type,
+          room: room || '',
         });
       }
       return { rows: [] };
@@ -485,6 +489,60 @@ function createMockDb() {
       return { rows: [] };
     }
 
+    // --- GRADES ---
+    if (upper.includes('FROM GRADES WHERE USER_ID=$1')) {
+      const rows = tables.grades
+        .filter(g => g.user_id == params[0])
+        .map(r => ({ ...r }))
+        .sort((a, b) => String(b.grade_date).localeCompare(String(a.grade_date)) || b.id - a.id);
+      return { rows };
+    }
+    if (upper.startsWith('INSERT INTO GRADES')) {
+      const [user_id, subject, value, weight, kind, grade_date, period, note] = params;
+      const id = seq.grades++;
+      const row = {
+        id,
+        user_id: Number(user_id),
+        subject: String(subject).trim(),
+        value: Number(value),
+        weight: Number(weight ?? 1),
+        kind: kind || 'scritto',
+        grade_date,
+        period: Number(period ?? 1),
+        note: note || '',
+        created_at: new Date().toISOString(),
+      };
+      tables.grades.push(row);
+      return { rows: [{ ...row }] };
+    }
+    if (upper.startsWith('UPDATE GRADES SET')) {
+      const [subject, value, weight, kind, grade_date, period, note, id, user_id] = params;
+      const g = tables.grades.find(x => x.id == id && x.user_id == user_id);
+      if (!g) return { rows: [] };
+      g.subject = String(subject).trim();
+      g.value = Number(value);
+      g.weight = Number(weight ?? 1);
+      g.kind = kind || 'scritto';
+      g.grade_date = grade_date;
+      g.period = Number(period ?? 1);
+      g.note = note || '';
+      return { rows: [{ ...g }] };
+    }
+    if (upper.startsWith('DELETE FROM GRADES WHERE ID=$1 AND USER_ID=$2')) {
+      const [id, user_id] = params;
+      const removed = [];
+      tables.grades = tables.grades.filter(g => {
+        const match = g.id == id && g.user_id == user_id;
+        if (match) removed.push({ ...g });
+        return !match;
+      });
+      return { rows: removed };
+    }
+    if (upper.startsWith('DELETE FROM GRADES WHERE USER_ID=$1')) {
+      tables.grades = tables.grades.filter(g => g.user_id != params[0]);
+      return { rows: [] };
+    }
+
     return { rows: [] };
   }
 
@@ -598,6 +656,7 @@ async function initDB() {
         `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS hidden_hours TEXT DEFAULT '[]'`,
         `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS bell_schedule TEXT DEFAULT '[]'`,
         `ALTER TABLE slots ADD COLUMN IF NOT EXISTS slot_type TEXT DEFAULT 'subject'`,
+        `ALTER TABLE slots ADD COLUMN IF NOT EXISTS room TEXT DEFAULT ''`,
         `UPDATE substitutions SET hour_to = hour WHERE hour_to IS NULL`,
         `ALTER TABLE notes ADD COLUMN IF NOT EXISTS kind TEXT DEFAULT 'note'`,
         `ALTER TABLE notes ADD COLUMN IF NOT EXISTS done BOOLEAN DEFAULT FALSE`,
@@ -606,17 +665,19 @@ async function initDB() {
         `CREATE TABLE IF NOT EXISTS vacations (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), name TEXT NOT NULL, start_date TEXT NOT NULL, end_date TEXT NOT NULL, color TEXT DEFAULT '#7c3aed', created_at TIMESTAMPTZ DEFAULT NOW())`,
         `CREATE TABLE IF NOT EXISTS materials (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), subject TEXT NOT NULL, item TEXT NOT NULL, day TEXT, hour INTEGER, created_at TIMESTAMPTZ DEFAULT NOW())`,
         `CREATE TABLE IF NOT EXISTS packed_items (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), material_id INTEGER NOT NULL REFERENCES materials(id) ON DELETE CASCADE, pack_date TEXT NOT NULL, packed BOOLEAN NOT NULL DEFAULT TRUE, UNIQUE(user_id, material_id, pack_date))`,
+        `CREATE TABLE IF NOT EXISTS grades (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), subject TEXT NOT NULL, value NUMERIC(4,2) NOT NULL, weight NUMERIC(4,2) NOT NULL DEFAULT 1, kind TEXT NOT NULL DEFAULT 'scritto', grade_date TEXT NOT NULL, period INTEGER NOT NULL DEFAULT 1, note TEXT DEFAULT '', created_at TIMESTAMPTZ DEFAULT NOW())`,
         `CREATE INDEX IF NOT EXISTS idx_slots_user ON slots(user_id)`,
         `CREATE INDEX IF NOT EXISTS idx_notes_user ON notes(user_id)`,
         `CREATE INDEX IF NOT EXISTS idx_subs_user ON substitutions(user_id)`,
         `CREATE INDEX IF NOT EXISTS idx_vacations_user ON vacations(user_id)`,
         `CREATE INDEX IF NOT EXISTS idx_materials_user ON materials(user_id)`,
         `CREATE INDEX IF NOT EXISTS idx_packed_user ON packed_items(user_id)`,
+        `CREATE INDEX IF NOT EXISTS idx_grades_user ON grades(user_id)`,
       ];
       await Promise.all(migrations.map(m => client.query(m).catch(() => {})));
 
       await Promise.all(
-        ['users', 'user_settings', 'slots', 'notes', 'substitutions', 'change_log', 'share_tokens', 'vacations', 'materials', 'packed_items']
+        ['users', 'user_settings', 'slots', 'notes', 'substitutions', 'change_log', 'share_tokens', 'vacations', 'materials', 'packed_items', 'grades']
           .map(t => client.query(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`).catch(() => {}))
       );
 

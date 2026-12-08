@@ -3,10 +3,13 @@ const crypto = require('crypto');
 const { pool } = require('../db/database');
 const auth = require('../middleware/auth');
 const rateLimit = require('../middleware/rateLimit');
-const { parseBellSchedule, cleanupExpired, fetchTimetableBundle } = require('../utils/timetableData');
+const { parseBellSchedule, cleanupExpired, fetchTimetableBundle, todayIsoRome } = require('../utils/timetableData');
+const { normalizeGradeValue } = require('../utils/gradeMath');
 
 const NOTE_KINDS = ['note', 'homework', 'test'];
 const normKind = k => (NOTE_KINDS.includes(k) ? k : 'note');
+const GRADE_KINDS = ['scritto', 'orale', 'pratico'];
+const normGradeKind = k => (GRADE_KINDS.includes(k) ? k : 'scritto');
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
 const VALID_DAYS = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
@@ -229,12 +232,13 @@ router.get('/slots', async (req, res) => {
 
 router.post('/slots', async (req, res) => {
   const { day, hour, subject, color, slot_type } = req.body;
+  const room = String(req.body.room || '').trim().slice(0, 60);
   try {
     const old = await pool.query('SELECT * FROM slots WHERE user_id=$1 AND day=$2 AND hour=$3', [req.user.id, day, hour]);
     await pool.query(
-      `INSERT INTO slots (user_id, day, hour, subject, color, slot_type) VALUES ($1,$2,$3,$4,$5,$6)
-       ON CONFLICT (user_id, day, hour) DO UPDATE SET subject=EXCLUDED.subject, color=EXCLUDED.color, slot_type=EXCLUDED.slot_type`,
-      [req.user.id, day, hour, subject || '', color || '#2563eb', slot_type || 'subject']
+      `INSERT INTO slots (user_id, day, hour, subject, color, slot_type, room) VALUES ($1,$2,$3,$4,$5,$6,$7)
+       ON CONFLICT (user_id, day, hour) DO UPDATE SET subject=EXCLUDED.subject, color=EXCLUDED.color, slot_type=EXCLUDED.slot_type, room=EXCLUDED.room`,
+      [req.user.id, day, hour, subject || '', color || '#2563eb', slot_type || 'subject', slot_type === 'free' ? '' : room]
     );
     const oldRow = old.rows[0];
     const type = slot_type || 'subject';
@@ -279,17 +283,17 @@ router.post('/slots/swap', async (req, res) => {
     const f = fR.rows[0];
     const t = tR.rows[0];
 
-    const upsert = (d, h, sub, col, st) => client.query(
-      `INSERT INTO slots (user_id,day,hour,subject,color,slot_type) VALUES ($1,$2,$3,$4,$5,$6)
-       ON CONFLICT (user_id,day,hour) DO UPDATE SET subject=EXCLUDED.subject,color=EXCLUDED.color,slot_type=EXCLUDED.slot_type`,
-      [req.user.id, d, h, sub, col, st]
+    const upsert = (d, h, sub, col, st, rm) => client.query(
+      `INSERT INTO slots (user_id,day,hour,subject,color,slot_type,room) VALUES ($1,$2,$3,$4,$5,$6,$7)
+       ON CONFLICT (user_id,day,hour) DO UPDATE SET subject=EXCLUDED.subject,color=EXCLUDED.color,slot_type=EXCLUDED.slot_type,room=EXCLUDED.room`,
+      [req.user.id, d, h, sub, col, st, rm || '']
     );
     const del = (d, h) => client.query('DELETE FROM slots WHERE user_id=$1 AND day=$2 AND hour=$3', [req.user.id, d, h]);
 
-    if (t) await upsert(from.day, from.hour, t.subject, t.color, t.slot_type || 'subject');
+    if (t) await upsert(from.day, from.hour, t.subject, t.color, t.slot_type || 'subject', t.room || '');
     else await del(from.day, from.hour);
 
-    if (f) await upsert(to.day, to.hour, f.subject, f.color, f.slot_type || 'subject');
+    if (f) await upsert(to.day, to.hour, f.subject, f.color, f.slot_type || 'subject', f.room || '');
     else await del(to.day, to.hour);
 
     await client.query('COMMIT');
@@ -403,30 +407,36 @@ router.delete('/share', async (req, res) => {
 // --- EXPORT / IMPORT ---
 router.get('/export', async (req, res) => {
   try {
-    const [sR, slR, nR, subR, vacR, matR] = await Promise.all([
+    const [sR, slR, nR, subR, vacR, matR, grR] = await Promise.all([
       pool.query('SELECT * FROM user_settings WHERE user_id=$1', [req.user.id]),
-      pool.query('SELECT day, hour, subject, color, slot_type FROM slots WHERE user_id=$1', [req.user.id]),
+      pool.query('SELECT day, hour, subject, color, slot_type, room FROM slots WHERE user_id=$1', [req.user.id]),
       pool.query('SELECT day, hour, content, note_date, kind, done, subject FROM notes WHERE user_id=$1', [req.user.id]),
       pool.query('SELECT day, hour, hour_to, substitute, sub_date, note FROM substitutions WHERE user_id=$1', [req.user.id]),
       pool.query('SELECT name, start_date, end_date, color FROM vacations WHERE user_id=$1 ORDER BY start_date', [req.user.id]),
-      pool.query('SELECT subject, item, day, hour FROM materials WHERE user_id=$1 ORDER BY subject, id', [req.user.id])
+      pool.query('SELECT subject, item, day, hour FROM materials WHERE user_id=$1 ORDER BY subject, id', [req.user.id]),
+      pool.query('SELECT subject, value, weight, kind, grade_date, period, note FROM grades WHERE user_id=$1 ORDER BY grade_date DESC, id DESC', [req.user.id]),
     ]);
     const s = sR.rows[0];
     res.json({
-      version: 5,
+      version: 6,
       exportedAt: new Date().toISOString(),
       settings: {
         schoolDays: JSON.parse(s?.school_days || '[]'),
         hoursPerDay: s?.hours_per_day || 6,
         bellSchedule: parseBellSchedule(s?.bell_schedule),
       },
-      slots: slR.rows, notes: nR.rows, substitutions: subR.rows, vacations: vacR.rows, materials: matR.rows
+      slots: slR.rows,
+      notes: nR.rows,
+      substitutions: subR.rows,
+      vacations: vacR.rows,
+      materials: matR.rows,
+      grades: grR.rows.map(g => ({ ...g, value: Number(g.value), weight: Number(g.weight ?? 1), period: Number(g.period ?? 1) })),
     });
   } catch (e) { res.status(500).json({ error: 'Errore export' }); }
 });
 
 router.post('/import', async (req, res) => {
-  const { settings, slots, notes, substitutions, vacations, materials } = req.body;
+  const { settings, slots, notes, substitutions, vacations, materials, grades } = req.body;
   if (!settings || !Array.isArray(slots) || !Array.isArray(notes) || !Array.isArray(substitutions))
     return res.status(400).json({ error: 'Formato non valido' });
   const client = await pool.connect();
@@ -446,9 +456,10 @@ router.post('/import', async (req, res) => {
     await client.query('DELETE FROM substitutions WHERE user_id=$1', [req.user.id]);
     await client.query('DELETE FROM vacations WHERE user_id=$1', [req.user.id]);
     await client.query('DELETE FROM materials WHERE user_id=$1', [req.user.id]);
+    await client.query('DELETE FROM grades WHERE user_id=$1', [req.user.id]);
     for (const s of slots)
-      await client.query('INSERT INTO slots (user_id,day,hour,subject,color,slot_type) VALUES ($1,$2,$3,$4,$5,$6)',
-        [req.user.id, s.day, s.hour, s.subject, s.color, s.slot_type || 'subject']);
+      await client.query('INSERT INTO slots (user_id,day,hour,subject,color,slot_type,room) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+        [req.user.id, s.day, s.hour, s.subject, s.color, s.slot_type || 'subject', s.room || '']);
     for (const n of notes)
       await client.query('INSERT INTO notes (user_id,day,hour,content,note_date,kind,done,subject) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
         [req.user.id, n.day, n.hour, n.content, n.note_date || null, normKind(n.kind), !!n.done, n.subject || null]);
@@ -464,6 +475,16 @@ router.post('/import', async (req, res) => {
       for (const m of materials)
         await client.query('INSERT INTO materials (user_id,subject,item,day,hour) VALUES ($1,$2,$3,$4,$5)',
           [req.user.id, m.subject, m.item, m.day || null, m.hour || null]);
+    }
+    if (Array.isArray(grades)) {
+      for (const g of grades) {
+        const val = normalizeGradeValue(g.value);
+        if (val === null || !g.subject) continue;
+        await client.query(
+          'INSERT INTO grades (user_id,subject,value,weight,kind,grade_date,period,note) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+          [req.user.id, String(g.subject).trim(), val, Number(g.weight) > 0 ? Number(g.weight) : 1, normGradeKind(g.kind), g.grade_date || todayIsoRome(), Number(g.period) === 2 ? 2 : 1, g.note || '']
+        );
+      }
     }
     await client.query('COMMIT');
     res.json({ ok: true });
@@ -635,6 +656,79 @@ router.post('/materials/pack', async (req, res) => {
        ON CONFLICT (user_id, material_id, pack_date) DO UPDATE SET packed=EXCLUDED.packed`,
       [req.user.id, Number(materialId), String(packDate), !!packed]
     );
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: 'Errore server' }); }
+});
+
+// --- GRADES ("Voti e Media") ---
+router.get('/grades', async (req, res) => {
+  try {
+    const r = await pool.query('SELECT * FROM grades WHERE user_id=$1 ORDER BY grade_date DESC, id DESC', [req.user.id]);
+    res.json(r.rows.map(g => ({ ...g, value: Number(g.value), weight: Number(g.weight ?? 1), period: Number(g.period ?? 1) })));
+  } catch (e) { res.status(500).json({ error: 'Errore server' }); }
+});
+
+router.post('/grades', async (req, res) => {
+  const subject = String(req.body.subject || '').trim();
+  const value = normalizeGradeValue(req.body.value);
+  const weightRaw = req.body.weight !== undefined && req.body.weight !== '' ? Number(req.body.weight) : 1;
+  const weight = Number.isFinite(weightRaw) && weightRaw > 0 && weightRaw <= 10 ? weightRaw : 1;
+  const kind = normGradeKind(req.body.kind);
+  const gradeDate = String(req.body.grade_date || todayIsoRome()).trim();
+  const period = Number(req.body.period) === 2 ? 2 : 1;
+  const note = String(req.body.note || '').trim().slice(0, 120);
+
+  if (!subject || value === null) {
+    return res.status(400).json({ error: 'Materia e voto valido (0–10) obbligatori' });
+  }
+  try {
+    const r = await pool.query(
+      'INSERT INTO grades (user_id, subject, value, weight, kind, grade_date, period, note) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
+      [req.user.id, subject, value, weight, kind, gradeDate, period, note]
+    );
+    const created = r.rows[0] || { id: r.rows[0]?.id, subject, value, weight, kind, grade_date: gradeDate, period, note };
+    await logChange(req.user.id, 'grade_added', { subject, value, kind, period });
+    res.json({
+      id: created.id,
+      grade: { ...created, value: Number(created.value), weight: Number(created.weight ?? 1), period: Number(created.period ?? 1) },
+    });
+  } catch (e) { console.error(e); res.status(500).json({ error: 'Errore server' }); }
+});
+
+router.put('/grades/:id', async (req, res) => {
+  const subject = String(req.body.subject || '').trim();
+  const value = normalizeGradeValue(req.body.value);
+  const weightRaw = req.body.weight !== undefined && req.body.weight !== '' ? Number(req.body.weight) : 1;
+  const weight = Number.isFinite(weightRaw) && weightRaw > 0 && weightRaw <= 10 ? weightRaw : 1;
+  const kind = normGradeKind(req.body.kind);
+  const gradeDate = String(req.body.grade_date || todayIsoRome()).trim();
+  const period = Number(req.body.period) === 2 ? 2 : 1;
+  const note = String(req.body.note || '').trim().slice(0, 120);
+
+  if (!subject || value === null) {
+    return res.status(400).json({ error: 'Materia e voto valido (0–10) obbligatori' });
+  }
+  try {
+    const r = await pool.query(
+      'UPDATE grades SET subject=$1, value=$2, weight=$3, kind=$4, grade_date=$5, period=$6, note=$7 WHERE id=$8 AND user_id=$9 RETURNING *',
+      [subject, value, weight, kind, gradeDate, period, note, req.params.id, req.user.id]
+    );
+    if (!r.rows[0]) return res.status(404).json({ error: 'Voto non trovato' });
+    const updated = r.rows[0];
+    await logChange(req.user.id, 'grade_updated', { subject, value, kind, period });
+    res.json({
+      ok: true,
+      grade: { ...updated, value: Number(updated.value), weight: Number(updated.weight ?? 1), period: Number(updated.period ?? 1) },
+    });
+  } catch (e) { res.status(500).json({ error: 'Errore server' }); }
+});
+
+router.delete('/grades/:id', async (req, res) => {
+  try {
+    const r = await pool.query('DELETE FROM grades WHERE id=$1 AND user_id=$2 RETURNING *', [req.params.id, req.user.id]);
+    if (r.rows[0]) {
+      await logChange(req.user.id, 'grade_deleted', { subject: r.rows[0].subject, value: Number(r.rows[0].value) });
+    }
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: 'Errore server' }); }
 });

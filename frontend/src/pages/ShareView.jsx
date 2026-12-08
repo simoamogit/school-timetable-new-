@@ -214,9 +214,11 @@ export default function ShareView({ token }) {
                             <span className="font-semibold text-sm">{slot.subject}</span>
                           )}
 
-                          {hasBell && (
+                          {(hasBell || (!isFree && !isEmpty && slot?.room)) && (
                             <span className="font-mono text-[10px] opacity-80 tabular-nums">
-                              {entry.start} – {entry.end}
+                              {hasBell ? `${entry.start} – ${entry.end}` : ''}
+                              {hasBell && !isFree && !isEmpty && slot?.room ? ' · ' : ''}
+                              {!isFree && !isEmpty && slot?.room ? slot.room : ''}
                             </span>
                           )}
 
@@ -361,9 +363,16 @@ export default function ShareView({ token }) {
                               </span>
                             </>
                           ) : (
-                            <span className="text-xs font-semibold text-center leading-tight">
-                              {slot.subject}
-                            </span>
+                            <>
+                              <span className="text-xs font-semibold text-center leading-tight">
+                                {slot.subject}
+                              </span>
+                              {slot?.room && (
+                                <span className="font-mono text-[9.5px] opacity-80 text-center truncate max-w-full">
+                                  {slot.room}
+                                </span>
+                              )}
+                            </>
                           )}
 
                           {(differsFromBase || hasExtras) && (

@@ -38,6 +38,7 @@ app.use('/api', (req, res, next) => {
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/timetable', require('./routes/timetable'));
 app.use('/api/schedule', require('./routes/schedule'));
+app.use('/api/ai', require('./routes/ai'));
 
 // Endpoint leggero per verificare se il backend è raggiungibile, senza DB.
 app.get('/api/health', (req, res) => res.json({ ok: true }));

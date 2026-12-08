@@ -386,13 +386,15 @@ export default function DayView({
                           )}
                           <div className="font-bold text-[15px]">{latestSub.substitute}</div>
                           <div className="font-mono text-[11px] opacity-85 tabular-nums mt-0.5">
-                            {timeRange} · Supplenza{latestSub.hour_to && latestSub.hour_to !== latestSub.hour ? ` · ore ${latestSub.hour}–${latestSub.hour_to}` : ''}
+                            {timeRange}{slot?.room ? ` · ${slot.room}` : ''} · Supplenza{latestSub.hour_to && latestSub.hour_to !== latestSub.hour ? ` · ore ${latestSub.hour}–${latestSub.hour_to}` : ''}
                           </div>
                         </div>
                       ) : (
                         <div>
                           <div className="font-semibold text-[15px] pr-8">{slot.subject}</div>
-                          <div className="font-mono text-[11px] opacity-75 tabular-nums mt-0.5">{timeRange}</div>
+                          <div className="font-mono text-[11px] opacity-75 tabular-nums mt-0.5">
+                            {timeRange}{slot?.room ? ` · ${slot.room}` : ''}
+                          </div>
 
                           {cellMats.length > 0 && (
                             <div className="flex flex-wrap gap-1.5 mt-2">
