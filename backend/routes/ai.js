@@ -204,7 +204,18 @@ async function runLocalLlmAssistant({ userId, message, history, bundle }) {
   };
 }
 
-router.post('/chat', rateLimit({ max: 30 }), async (req, res) => {
+const aiMinuteLimit = rateLimit({
+  windowMs: 60_000,
+  max: 12,
+  keyGenerator: req => `ai-m:${req.user?.id || req.ip}`,
+});
+const aiHourlyLimit = rateLimit({
+  windowMs: 60 * 60_000,
+  max: 80,
+  keyGenerator: req => `ai-h:${req.user?.id || req.ip}`,
+});
+
+router.post('/chat', aiMinuteLimit, aiHourlyLimit, async (req, res) => {
   const message = String(req.body?.message || '').trim();
   const history = Array.isArray(req.body?.history) ? req.body.history : [];
 

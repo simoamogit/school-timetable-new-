@@ -1,0 +1,125 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const express = require('express');
+const rateLimit = require('../middleware/rateLimit');
+const authRoutes = require('../routes/auth');
+const timetableRoutes = require('../routes/timetable');
+const aiRoutes = require('../routes/ai');
+
+function createTestServer() {
+  const app = express();
+  app.use(express.json());
+  app.use('/api/auth', authRoutes);
+  app.use('/api/timetable', timetableRoutes);
+  app.use('/api/ai', aiRoutes);
+  return new Promise(resolve => {
+    const srv = app.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      resolve({ srv, baseUrl: `http://127.0.0.1:${port}` });
+    });
+  });
+}
+
+test('rateLimit throttles per custom user key without blocking different users', () => {
+  const mw = rateLimit({ windowMs: 60_000, max: 2, keyGenerator: req => req.userId });
+  const call = (userId) => {
+    let nextCalled = false;
+    let statusCode = 200;
+    const headers = {};
+    mw(
+      { userId, ip: '1.2.3.4' },
+      {
+        set: (k, v) => { headers[k] = v; },
+        status: (code) => ({ json: () => { statusCode = code; } }),
+      },
+      () => { nextCalled = true; }
+    );
+    return { nextCalled, statusCode, headers };
+  };
+
+  assert.equal(call('u1').nextCalled, true);
+  assert.equal(call('u1').nextCalled, true);
+  const blocked = call('u1');
+  assert.equal(blocked.nextCalled, false);
+  assert.equal(blocked.statusCode, 429);
+  assert.ok(blocked.headers['Retry-After']);
+
+  // Different user on the same school IP is unaffected
+  assert.equal(call('u2').nextCalled, true);
+});
+
+test('auth validation, unauthenticated access blocking, and per-user data isolation', async () => {
+  const { srv, baseUrl } = await createTestServer();
+  try {
+    // 1. Unauthenticated protected calls rejected with 401
+    const unauthAll = await fetch(`${baseUrl}/api/timetable/all`);
+    assert.equal(unauthAll.status, 401);
+
+    const unauthAi = await fetch(`${baseUrl}/api/ai/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'ciao' }),
+    });
+    assert.equal(unauthAi.status, 401);
+
+    // 2. Oversized password rejected (bcrypt DoS guard)
+    const badPass = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'testu', email: 'testu@example.com', password: 'x'.repeat(200) }),
+    });
+    assert.equal(badPass.status, 400);
+
+    // 3. Register User A & User B, verify case-insensitive login and strict row isolation
+    const rA = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'alice_sec', email: 'Alice.Sec@example.com', password: 'Password123!' }),
+    }).then(r => r.json());
+    assert.ok(rA.token);
+
+    const loginA = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'alice.sec@example.com', password: 'Password123!' }),
+    });
+    assert.equal(loginA.status, 200);
+
+    const rB = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'bob_sec', email: 'bob.sec@example.com', password: 'Password123!' }),
+    }).then(r => r.json());
+    assert.ok(rB.token);
+
+    // Alice creates a grade
+    const gA = await fetch(`${baseUrl}/api/timetable/grades`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${rA.token}` },
+      body: JSON.stringify({ subject: 'Fisica', value: '8', kind: 'scritto', period: 1 }),
+    }).then(r => r.json());
+    assert.ok(gA.id);
+
+    // Bob tries to modify or delete Alice's grade -> must fail (404) and never touch Alice's row
+    const bobEdit = await fetch(`${baseUrl}/api/timetable/grades/${gA.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${rB.token}` },
+      body: JSON.stringify({ subject: 'Fisica', value: '2', kind: 'scritto', period: 1 }),
+    });
+    assert.equal(bobEdit.status, 404);
+
+    await fetch(`${baseUrl}/api/timetable/grades/${gA.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${rB.token}` },
+    });
+
+    const aliceGrades = await fetch(`${baseUrl}/api/timetable/grades`, {
+      headers: { Authorization: `Bearer ${rA.token}` },
+    }).then(r => r.json());
+    assert.equal(aliceGrades.length, 1);
+    assert.equal(aliceGrades[0].value, 8);
+  } finally {
+    await new Promise(resolve => srv.close(resolve));
+  }
+});

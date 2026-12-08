@@ -1,5 +1,5 @@
-// Limitatore minimale in memoria (nessuna dipendenza) per le rotte pubbliche.
-module.exports = function rateLimit({ windowMs = 60_000, max = 60 } = {}) {
+// Limitatore minimale in memoria (nessuna dipendenza) per rotte pubbliche e autenticate.
+module.exports = function rateLimit({ windowMs = 60_000, max = 60, keyGenerator = null } = {}) {
   const hits = new Map();
   setInterval(() => {
     const now = Date.now();
@@ -8,7 +8,7 @@ module.exports = function rateLimit({ windowMs = 60_000, max = 60 } = {}) {
 
   return (req, res, next) => {
     const now = Date.now();
-    const key = req.ip;
+    const key = typeof keyGenerator === 'function' ? String(keyGenerator(req)) : req.ip;
     let e = hits.get(key);
     if (!e || e.reset <= now) { e = { count: 0, reset: now + windowMs }; hits.set(key, e); }
     if (++e.count > max) {

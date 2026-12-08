@@ -43,7 +43,9 @@ function createMockDb() {
     // --- USERS ---
     if (upper.startsWith('INSERT INTO USERS')) {
       const [username, email, password] = params;
-      if (tables.users.some(u => u.username === username || u.email === email)) {
+      const lowerEmail = String(email || '').toLowerCase();
+      const lowerUser = String(username || '').toLowerCase();
+      if (tables.users.some(u => u.username.toLowerCase() === lowerUser || u.email.toLowerCase() === lowerEmail)) {
         const err = new Error('duplicate key value violates unique constraint');
         err.code = '23505';
         throw err;
@@ -52,8 +54,9 @@ function createMockDb() {
       tables.users.push({ id, username, email, password, created_at: new Date().toISOString() });
       return { rows: [{ id }] };
     }
-    if (upper.startsWith('SELECT * FROM USERS WHERE EMAIL')) {
-      return { rows: tables.users.filter(u => u.email === params[0]).map(r => ({ ...r })) };
+    if (upper.startsWith('SELECT * FROM USERS WHERE EMAIL') || upper.startsWith('SELECT * FROM USERS WHERE LOWER(EMAIL)')) {
+      const target = String(params[0] || '').toLowerCase();
+      return { rows: tables.users.filter(u => String(u.email || '').toLowerCase() === target).map(r => ({ ...r })) };
     }
 
     // --- USER_SETTINGS ---

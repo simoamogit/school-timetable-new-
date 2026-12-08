@@ -8,6 +8,15 @@ const { initDB } = require('./db/database');
 const app = express();
 app.set('trust proxy', 1); // dietro il proxy di Render: serve per avere l'IP reale
 app.set('etag', false); // evita risposte 304/cache stale sulle API dinamiche
+app.disable('x-powered-by');
+
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-DNS-Prefetch-Control', 'off');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+});
 
 // CORS: l'autenticazione usa un header Bearer (non cookie), ma limitiamo
 // comunque le origini quando ALLOWED_ORIGINS è configurata. Le richieste

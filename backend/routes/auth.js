@@ -3,17 +3,29 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { pool } = require('../db/database');
 const { fetchTimetableBundle } = require('../utils/timetableData');
+const rateLimit = require('../middleware/rateLimit');
 
 const router = express.Router();
 const { JWT_SECRET: SECRET } = require('../config');
 
+const authRegisterLimit = rateLimit({ windowMs: 15 * 60_000, max: 20 });
+const authLoginLimit = rateLimit({ windowMs: 15 * 60_000, max: 30 });
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 // REGISTRAZIONE
-router.post('/register', async (req, res) => {
-  const { username, email, password } = req.body;
+router.post('/register', authRegisterLimit, async (req, res) => {
+  const username = String(req.body?.username || '').trim();
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const password = String(req.body?.password || '');
+
   if (!username || !email || !password)
     return res.status(400).json({ error: 'Tutti i campi sono obbligatori' });
-  if (password.length < 6)
-    return res.status(400).json({ error: 'Password di almeno 6 caratteri' });
+  if (username.length < 2 || username.length > 40)
+    return res.status(400).json({ error: 'Username tra 2 e 40 caratteri' });
+  if (email.length > 120 || !EMAIL_RE.test(email))
+    return res.status(400).json({ error: 'Email non valida' });
+  if (password.length < 6 || password.length > 128)
+    return res.status(400).json({ error: 'Password tra 6 e 128 caratteri' });
 
   try {
     const hash = await bcrypt.hash(password, 10);
@@ -38,13 +50,14 @@ router.post('/register', async (req, res) => {
 });
 
 // LOGIN
-router.post('/login', async (req, res) => {
-  const { email, password } = req.body;
-  if (!email || !password)
+router.post('/login', authLoginLimit, async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const password = String(req.body?.password || '');
+  if (!email || !password || password.length > 128)
     return res.status(400).json({ error: 'Email e password obbligatorie' });
 
   try {
-    const userRes = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
+    const userRes = await pool.query('SELECT * FROM users WHERE LOWER(email) = $1', [email]);
     const user = userRes.rows[0];
     if (!user) return res.status(400).json({ error: 'Credenziali non valide' });
 
