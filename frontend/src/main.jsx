@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
 import ShareView from './pages/ShareView.jsx';
+import PrivacyPage from './pages/PrivacyPage.jsx';
 import { SnackbarProvider } from './components/SnackbarProvider.jsx';
 import { ConfirmProvider } from './components/ConfirmProvider.jsx';
 import './index.css';
@@ -13,13 +14,17 @@ if ('serviceWorker' in navigator) {
   });
 }
 
-// Routing share URL senza React Router
-const shareMatch = window.location.pathname.match(/^\/share\/([a-f0-9]+)$/);
+// Routing URL senza React Router
+const pathname = window.location.pathname;
+const shareMatch = pathname.match(/^\/share\/([a-f0-9]+)$/);
+const isPrivacyRoute = /^\/privacy(?:-policy)?\/?$/i.test(pathname);
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     {shareMatch ? (
       <ShareView token={shareMatch[1]} />
+    ) : isPrivacyRoute ? (
+      <PrivacyPage />
     ) : (
       <SnackbarProvider>
         <ConfirmProvider>

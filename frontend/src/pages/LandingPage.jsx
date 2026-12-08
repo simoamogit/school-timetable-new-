@@ -237,7 +237,12 @@ export default function LandingPage({ onGetStarted }) {
             <span className="icon text-[16px] text-primary">menu_book</span>
             ORARIO SCOLASTICO
           </div>
-          <div>Web app gratuita per studenti · Nessuna installazione richiesta</div>
+          <div className="flex flex-wrap items-center justify-center gap-4">
+            <span>Web app gratuita per studenti · Nessuna installazione richiesta</span>
+            <a href="/privacy" className="text-primary hover:underline font-medium">
+              Norme sulla privacy
+            </a>
+          </div>
         </div>
       </footer>
     </div>
