@@ -2609,6 +2609,9 @@ export default function TimetablePage({
     markMutated();
     applyBundle(bundle);
     writeTimetableCache(user?.username, bundle);
+    if (bundle.settings?.theme && bundle.settings.theme !== theme && onThemeChange) {
+      onThemeChange(bundle.settings.theme);
+    }
   };
 
   const toggleLock = async () => {

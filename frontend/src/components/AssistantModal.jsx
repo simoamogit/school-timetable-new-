@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { API_BASE_URL } from '../api/index.js';
+import api, { API_BASE_URL } from '../api/index.js';
 import { clearTimetableCache } from '../utils/cache.js';
 import { streamAssistantChat } from '../utils/sseStream.js';
 import {
@@ -7,29 +7,69 @@ import {
   getDefaultPipPosition,
   getPipDimensions,
 } from '../utils/floatingPosition.js';
+import {
+  deriveChatTitle,
+  formatChatTimestamp,
+  generateChatId,
+  legacySessionChatKey,
+  readActiveChatId,
+  readDraftForChat,
+  readSavedChats,
+  sanitizeMessagesForStorage,
+  upsertChatInList,
+  writeActiveChatId,
+  writeDraftForChat,
+  writeSavedChats,
+} from '../utils/assistantStorage.js';
 
 const STARTER_PROMPTS = [
   'Quanto mi serve per arrivare a 6 in Matematica?',
   'Aggiungi una verifica di Storia per venerdì',
-  'Ho preso 7+ allo scritto di Matematica oggi',
-  'Che aula e materiale ho domani alla 1ª ora?',
+  'Sposta o modifica un compito esistente',
+  'Elimina l’ultimo voto di Matematica',
 ];
 
-function storageKey(username) {
-  return `assistant_chat_${username || 'user'}`;
-}
+function initAssistantState(username) {
+  let saved = readSavedChats(username);
 
-function readStoredMessages(username) {
-  try {
-    const raw = sessionStorage.getItem(storageKey(username));
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.map(m => ({ ...m, streaming: false }))
-      : [];
-  } catch {
-    return [];
+  if (saved.length === 0 && typeof sessionStorage !== 'undefined') {
+    try {
+      const legacyRaw = sessionStorage.getItem(legacySessionChatKey(username));
+      if (legacyRaw) {
+        const parsed = JSON.parse(legacyRaw);
+        const clean = sanitizeMessagesForStorage(parsed);
+        if (clean.length > 0) {
+          const migrated = {
+            id: generateChatId(),
+            title: deriveChatTitle(clean),
+            messages: clean,
+            updatedAt: new Date().toISOString(),
+            createdAt: new Date().toISOString(),
+          };
+          saved = [migrated];
+          writeSavedChats(username, saved);
+          writeActiveChatId(username, migrated.id);
+        }
+        sessionStorage.removeItem(legacySessionChatKey(username));
+      }
+    } catch {
+      // ignore legacy migration error
+    }
   }
+
+  const storedActive = readActiveChatId(username);
+  const matched = storedActive ? saved.find(c => c.id === storedActive) : null;
+  const activeId = matched ? matched.id : null;
+  if (!matched && storedActive) {
+    writeActiveChatId(username, null);
+  }
+
+  return {
+    savedChats: saved,
+    activeChatId: activeId,
+    messages: matched ? matched.messages : [],
+    draft: readDraftForChat(username, activeId),
+  };
 }
 
 export default function AssistantModal({
@@ -55,8 +95,22 @@ export default function AssistantModal({
     }
   };
 
-  const [messages, setMessages] = useState(() => readStoredMessages(username));
-  const [input, setInput] = useState('');
+  const initialRef = useRef(null);
+  if (!initialRef.current) {
+    initialRef.current = initAssistantState(username);
+  }
+
+  const [savedChats, setSavedChats] = useState(() => initialRef.current.savedChats);
+  const [activeChatId, setActiveChatId] = useState(() => initialRef.current.activeChatId);
+  const activeChatIdRef = useRef(activeChatId);
+  activeChatIdRef.current = activeChatId;
+
+  const [messages, setMessages] = useState(() => initialRef.current.messages);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+
+  const [input, setInput] = useState(() => initialRef.current.draft);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [statusLabel, setStatusLabel] = useState('Sto pensando...');
   const [error, setError] = useState('');
@@ -107,29 +161,84 @@ export default function AssistantModal({
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  // Load saved chats from server and merge cleanly with local cache
   useEffect(() => {
-    try {
-      const persistable = messages
-        .filter(m => !m.streaming)
-        .slice(-30)
-        .map(({ streaming, ...rest }) => rest);
-      sessionStorage.setItem(storageKey(username), JSON.stringify(persistable));
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [messages, username]);
+    let cancelled = false;
+    api.get('/ai/chats')
+      .then(res => {
+        if (cancelled) return;
+        const remote = Array.isArray(res.data?.chats) ? res.data.chats : [];
+        if (remote.length === 0) return;
+
+        setSavedChats(prev => {
+          const map = new Map();
+          for (const item of remote) {
+            if (item?.id) map.set(item.id, item);
+          }
+          for (const localItem of prev) {
+            if (!localItem?.id) continue;
+            const existing = map.get(localItem.id);
+            if (!existing) {
+              map.set(localItem.id, localItem);
+            } else {
+              const localTs = new Date(localItem.updatedAt || 0).getTime();
+              const remoteTs = new Date(existing.updatedAt || 0).getTime();
+              if (localTs > remoteTs) {
+                map.set(localItem.id, localItem);
+              }
+            }
+          }
+          const merged = [...map.values()]
+            .sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime())
+            .slice(0, 40);
+          writeSavedChats(username, merged);
+          return merged;
+        });
+      })
+      .catch(() => {
+        // Keep local cache silently if offline or mocked
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [username]);
 
   useEffect(() => {
-    if (mode !== 'minimized') {
+    if (mode !== 'minimized' && !menuOpen) {
       listEndRef.current?.scrollIntoView({ behavior: busy ? 'auto' : 'smooth' });
     }
-  }, [messages, busy, error, mode]);
+  }, [messages, busy, error, mode, menuOpen]);
 
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
     };
   }, []);
+
+  const persistConversation = (chatId, threadMessages, { syncServer = true } = {}) => {
+    const clean = sanitizeMessagesForStorage(threadMessages);
+    if (!chatId || clean.length === 0) return;
+
+    const title = deriveChatTitle(clean);
+    const nowIso = new Date().toISOString();
+
+    setSavedChats(prev => {
+      const existing = prev.find(c => c.id === chatId);
+      const nextList = upsertChatInList(prev, {
+        id: chatId,
+        title,
+        messages: clean,
+        createdAt: existing?.createdAt || nowIso,
+        updatedAt: nowIso,
+      });
+      writeSavedChats(username, nextList);
+      return nextList;
+    });
+
+    if (syncServer) {
+      api.put(`/ai/chats/${encodeURIComponent(chatId)}`, { title, messages: clean }).catch(() => {});
+    }
+  };
 
   const stopGeneration = () => {
     abortRef.current?.abort();
@@ -140,22 +249,87 @@ export default function AssistantModal({
     onClose?.();
   };
 
+  const handleInputChange = (e) => {
+    const nextVal = e.target.value;
+    setInput(nextVal);
+    writeDraftForChat(username, activeChatIdRef.current, nextVal);
+  };
+
+  const startNewChat = () => {
+    if (busy) return;
+    setActiveChatId(null);
+    activeChatIdRef.current = null;
+    writeActiveChatId(username, null);
+    setMessages([]);
+    setError('');
+    setUnreadReply(false);
+    setMenuOpen(false);
+    setInput(readDraftForChat(username, null));
+    setTimeout(() => inputRef.current?.focus(), 20);
+  };
+
+  const selectChat = (chat) => {
+    if (busy || !chat?.id) return;
+    setActiveChatId(chat.id);
+    activeChatIdRef.current = chat.id;
+    writeActiveChatId(username, chat.id);
+    setMessages(sanitizeMessagesForStorage(chat.messages));
+    setError('');
+    setUnreadReply(false);
+    setMenuOpen(false);
+    setInput(readDraftForChat(username, chat.id));
+    setTimeout(() => inputRef.current?.focus(), 20);
+  };
+
+  const deleteSavedChat = (chatId, e) => {
+    e?.stopPropagation?.();
+    if (busy || !chatId) return;
+
+    setSavedChats(prev => {
+      const filtered = prev.filter(c => c.id !== chatId);
+      writeSavedChats(username, filtered);
+      return filtered;
+    });
+    writeDraftForChat(username, chatId, '');
+    api.delete(`/ai/chats/${encodeURIComponent(chatId)}`).catch(() => {});
+
+    if (activeChatIdRef.current === chatId) {
+      setActiveChatId(null);
+      activeChatIdRef.current = null;
+      writeActiveChatId(username, null);
+      setMessages([]);
+      setError('');
+      setInput(readDraftForChat(username, null));
+    }
+  };
+
   const sendMessage = async (textOverride = null) => {
     const text = String(textOverride !== null ? textOverride : input).trim();
     if (!text || busy) return;
 
-    const historyForApi = messages
-      .filter(m => !m.streaming && (m.role === 'user' || m.role === 'assistant') && m.text)
+    const sourceDraftChatId = activeChatIdRef.current;
+    let targetChatId = activeChatIdRef.current;
+    if (!targetChatId) {
+      targetChatId = generateChatId();
+      setActiveChatId(targetChatId);
+      activeChatIdRef.current = targetChatId;
+      writeActiveChatId(username, targetChatId);
+    }
+
+    const baseMessages = messagesRef.current.filter(m => !m.streaming);
+    const historyForApi = baseMessages
+      .filter(m => (m.role === 'user' || m.role === 'assistant') && m.text)
       .slice(-10)
       .map(m => ({ role: m.role, text: m.text }));
 
     const now = Date.now();
     const userMsgId = `${now}-u`;
     const assistantMsgId = `${now}-a`;
+    const userMsg = { id: userMsgId, role: 'user', text };
 
-    setMessages(prev => [
-      ...prev,
-      { id: userMsgId, role: 'user', text },
+    const nextMessages = [
+      ...baseMessages,
+      userMsg,
       {
         id: assistantMsgId,
         role: 'assistant',
@@ -164,8 +338,15 @@ export default function AssistantModal({
         actions: [],
         streaming: true,
       },
-    ]);
-    if (textOverride === null) setInput('');
+    ];
+    setMessages(nextMessages);
+    persistConversation(targetChatId, [...baseMessages, userMsg], { syncServer: false });
+
+    if (textOverride === null) {
+      setInput('');
+      writeDraftForChat(username, sourceDraftChatId, '');
+    }
+    setMenuOpen(false);
     setError('');
     setUnreadReply(false);
     setBusy(true);
@@ -173,6 +354,11 @@ export default function AssistantModal({
 
     const controller = new AbortController();
     abortRef.current = controller;
+
+    let accText = '';
+    let accThinking = '';
+    const accActions = [];
+    let settledDone = false;
 
     try {
       const token = localStorage.getItem('token');
@@ -197,6 +383,7 @@ export default function AssistantModal({
           if (evt.event === 'thinking') {
             const chunk = String(evt.data?.delta || '');
             if (!chunk) return;
+            accThinking += chunk;
             setMessages(prev =>
               prev.map(m =>
                 m.id === assistantMsgId
@@ -209,6 +396,7 @@ export default function AssistantModal({
           if (evt.event === 'delta') {
             const chunk = String(evt.data?.delta || '');
             if (!chunk) return;
+            accText += chunk;
             setStatusLabel('Sta scrivendo...');
             setMessages(prev =>
               prev.map(m =>
@@ -222,6 +410,7 @@ export default function AssistantModal({
           if (evt.event === 'action') {
             const summary = String(evt.data?.summary || '').trim();
             if (!summary) return;
+            if (!accActions.includes(summary)) accActions.push(summary);
             setMessages(prev =>
               prev.map(m =>
                 m.id === assistantMsgId
@@ -237,49 +426,86 @@ export default function AssistantModal({
             return;
           }
           if (evt.event === 'done') {
+            settledDone = true;
             const { reply, actions = [], mutated = false, timetableData = null } = evt.data || {};
             if (mutated && timetableData && onApplyBundle) {
               onApplyBundle(timetableData);
             }
-            setMessages(prev =>
-              prev.map(m =>
-                m.id === assistantMsgId
-                  ? {
-                      ...m,
-                      text: String(reply || m.text || 'Fatto.'),
-                      actions: Array.isArray(actions) && actions.length > 0 ? actions : (m.actions || []),
-                      streaming: false,
-                    }
-                  : m
-              )
-            );
+            const finalActions = Array.isArray(actions) && actions.length > 0 ? actions : accActions;
+            const completed = [
+              ...baseMessages,
+              userMsg,
+              {
+                id: assistantMsgId,
+                role: 'assistant',
+                text: String(reply || accText || 'Fatto.'),
+                ...(accThinking ? { thinkingText: accThinking } : {}),
+                actions: finalActions,
+                streaming: false,
+              },
+            ];
+            setMessages(completed);
+            persistConversation(targetChatId, completed, { syncServer: true });
             if (modeRef.current === 'minimized') {
               setUnreadReply(true);
             }
           }
         },
       });
+      if (!settledDone) {
+        const fallbackCompleted = [
+          ...baseMessages,
+          userMsg,
+          ...(accText || accActions.length > 0
+            ? [{
+                id: assistantMsgId,
+                role: 'assistant',
+                text: accText || accActions.join(' · '),
+                ...(accThinking ? { thinkingText: accThinking } : {}),
+                actions: accActions,
+                streaming: false,
+              }]
+            : []),
+        ];
+        setMessages(fallbackCompleted);
+        persistConversation(targetChatId, fallbackCompleted, { syncServer: true });
+      }
     } catch (err) {
       if (err?.name === 'AbortError') {
-        setMessages(prev =>
-          prev
-            .map(m =>
-              m.id === assistantMsgId
-                ? {
-                    ...m,
-                    text: m.text ? `${m.text}\n\n(Generazione interrotta)` : '',
-                    streaming: false,
-                  }
-                : m
-            )
-            .filter(m => m.id !== assistantMsgId || m.text || (m.actions && m.actions.length > 0))
-        );
+        const abortedText = accText ? `${accText}\n\n(Generazione interrotta)` : '';
+        const completed = [
+          ...baseMessages,
+          userMsg,
+          ...(abortedText || accActions.length > 0
+            ? [{
+                id: assistantMsgId,
+                role: 'assistant',
+                text: abortedText,
+                ...(accThinking ? { thinkingText: accThinking } : {}),
+                actions: accActions,
+                streaming: false,
+              }]
+            : []),
+        ];
+        setMessages(completed);
+        persistConversation(targetChatId, completed, { syncServer: true });
       } else {
-        setMessages(prev =>
-          prev
-            .map(m => (m.id === assistantMsgId ? { ...m, streaming: false } : m))
-            .filter(m => m.id !== assistantMsgId || m.text || (m.actions && m.actions.length > 0))
-        );
+        const completed = [
+          ...baseMessages,
+          userMsg,
+          ...(accText || accActions.length > 0
+            ? [{
+                id: assistantMsgId,
+                role: 'assistant',
+                text: accText,
+                ...(accThinking ? { thinkingText: accThinking } : {}),
+                actions: accActions,
+                streaming: false,
+              }]
+            : []),
+        ];
+        setMessages(completed);
+        persistConversation(targetChatId, completed, { syncServer: true });
         setError(err?.message || 'Impossibile contattare l’assistente AI.');
       }
     } finally {
@@ -287,21 +513,9 @@ export default function AssistantModal({
         abortRef.current = null;
       }
       setBusy(false);
-      if (modeRef.current !== 'minimized') {
+      if (modeRef.current !== 'minimized' && !menuOpen) {
         setTimeout(() => inputRef.current?.focus(), 20);
       }
-    }
-  };
-
-  const clearChat = () => {
-    if (busy) return;
-    setMessages([]);
-    setError('');
-    setUnreadReply(false);
-    try {
-      sessionStorage.removeItem(storageKey(username));
-    } catch {
-      // ignore
     }
   };
 
@@ -365,6 +579,112 @@ export default function AssistantModal({
     setMode('pip');
   };
 
+  const renderHistoryDrawer = (compact = false) => {
+    if (!menuOpen) return null;
+
+    return (
+      <div
+        data-testid="assistant-history-drawer"
+        className="absolute inset-0 z-20 bg-surface-container-lowest flex flex-col overflow-hidden"
+      >
+        <div
+          className={`flex items-center justify-between gap-2 ${
+            compact ? 'px-3 py-2.5' : 'px-4 sm:px-5 py-3'
+          } border-b border-outline-variant/70 bg-surface-container-low/70 shrink-0`}
+        >
+          <div className="min-w-0">
+            <div className="font-display font-bold text-xs sm:text-sm text-on-surface leading-tight">
+              Chat salvate
+            </div>
+            <div className="text-[11px] text-on-surface-variant">
+              {savedChats.length} {savedChats.length === 1 ? 'conversazione' : 'conversazioni'}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={startNewChat}
+            disabled={busy}
+            data-testid="assistant-new-chat-btn"
+            className="btn-primary px-3 py-1.5 min-h-[36px] text-xs font-semibold rounded-xl shrink-0"
+          >
+            <span className="icon text-[16px]">add</span>
+            Nuova chat
+          </button>
+        </div>
+
+        <div className={`flex-1 min-h-0 overflow-y-auto ${compact ? 'p-2.5 space-y-1.5' : 'p-3 sm:p-4 space-y-2'}`}>
+          {savedChats.length === 0 ? (
+            <div className="h-full min-h-[160px] flex flex-col items-center justify-center text-center px-4 gap-2">
+              <div className="w-10 h-10 rounded-2xl bg-surface-container text-on-surface-variant flex items-center justify-center">
+                <span className="icon text-[20px]">forum</span>
+              </div>
+              <p className="text-xs sm:text-sm text-on-surface-variant max-w-xs leading-relaxed">
+                Nessuna chat salvata. Le conversazioni che inizi verranno salvate automaticamente qui.
+              </p>
+            </div>
+          ) : (
+            savedChats.map(chat => {
+              const isActive = chat.id === activeChatId;
+              const msgCount = chat.messages?.length || 0;
+              const dateLabel = formatChatTimestamp(chat.updatedAt);
+
+              return (
+                <div
+                  key={chat.id}
+                  data-testid={`assistant-chat-item-${chat.id}`}
+                  className={`group flex items-center gap-2 rounded-2xl border transition-colors ${
+                    isActive
+                      ? 'bg-primary-container/50 border-primary/40'
+                      : 'bg-surface-container-low/60 hover:bg-surface-container border-outline-variant/60'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => selectChat(chat)}
+                    className={`flex-1 min-w-0 text-left ${
+                      compact ? 'px-3 py-2 min-h-[44px]' : 'px-3.5 py-2.5 min-h-[52px]'
+                    } flex items-center gap-2.5`}
+                  >
+                    <span
+                      className={`icon text-[18px] shrink-0 ${
+                        isActive ? 'text-primary' : 'text-on-surface-variant'
+                      }`}
+                    >
+                      chat_bubble_outline
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs sm:text-[13px] font-semibold text-on-surface truncate">
+                        {chat.title || 'Nuova chat'}
+                      </div>
+                      <div className="text-[11px] text-on-surface-variant truncate">
+                        {msgCount} {msgCount === 1 ? 'messaggio' : 'messaggi'}
+                        {dateLabel ? ` · ${dateLabel}` : ''}
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={e => deleteSavedChat(chat.id, e)}
+                    aria-label="Elimina chat"
+                    title="Elimina chat"
+                    data-testid={`assistant-delete-chat-${chat.id}`}
+                    className="btn-icon w-9 h-9 min-w-[36px] min-h-[36px] mr-1.5 text-on-surface-variant hover:text-error shrink-0"
+                  >
+                    <span className="icon text-[17px]">delete_outline</span>
+                  </button>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    );
+  };
+
   const renderMessagesBody = (compact = false) => (
     <div
       className={`flex-1 min-h-0 overflow-y-auto ${
@@ -378,7 +698,7 @@ export default function AssistantModal({
               compact ? 'p-3 text-xs' : 'p-4 text-sm'
             } text-on-surface-variant leading-relaxed`}
           >
-            Chiedimi qualsiasi cosa sul tuo orario o dimmi cosa vuoi registrare: compiti, verifiche, supplenze, materie con aula, materiale nello zaino e voti.
+            Chiedimi qualsiasi cosa o dimmi cosa aggiungere, modificare o eliminare in tutto il tuo orario: lezioni, aule, compiti, verifiche, voti, supplenze, zaino, vacanze, campanella e impostazioni.
           </div>
 
           <div>
@@ -488,10 +808,11 @@ export default function AssistantModal({
           ref={inputRef}
           rows={1}
           value={input}
-          onChange={e => setInput(e.target.value)}
+          onChange={handleInputChange}
           onKeyDown={handleKeyDown}
-          placeholder={compact ? 'Chiedi all’AI...' : 'Scrivi o chiedi (es. Ho preso 7+)...'}
+          placeholder={compact ? 'Chiedi all’AI...' : 'Scrivi, modifica o elimina qualcosa...'}
           disabled={busy}
+          data-testid="assistant-input"
           className={`flex-1 resize-none ${
             compact ? 'min-h-[40px] max-h-20 py-2 px-3 text-[13px]' : 'min-h-[44px] max-h-28 py-2.5 px-3.5 text-sm'
           } rounded-2xl`}
@@ -601,15 +922,20 @@ export default function AssistantModal({
         <div
           data-testid="assistant-pip-drag-handle"
           onPointerDown={handlePipDragStart}
-          className="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-outline-variant/70 bg-surface-container-low/80 shrink-0 touch-none cursor-grab active:cursor-grabbing select-none"
+          className="flex items-center justify-between gap-1.5 px-2.5 py-2 border-b border-outline-variant/70 bg-surface-container-low/80 shrink-0 touch-none cursor-grab active:cursor-grabbing select-none"
         >
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="icon text-[17px] text-on-surface-variant shrink-0">drag_indicator</span>
-            <div className="w-7 h-7 rounded-xl bg-primary-container text-on-primary-container flex items-center justify-center shrink-0">
-              <span className={`icon text-[16px] ${busy ? 'animate-spin' : ''}`}>
-                {busy ? 'progress_activity' : 'smart_toy'}
-              </span>
-            </div>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMenuOpen(o => !o)}
+              aria-label={menuOpen ? 'Chiudi cronologia chat' : 'Apri cronologia chat'}
+              title="Chat salvate"
+              data-testid="assistant-menu-btn"
+              className={`btn-icon w-9 h-9 min-w-[36px] min-h-[36px] shrink-0 ${menuOpen ? 'bg-primary-container text-on-primary-container' : ''}`}
+            >
+              <span className="icon text-[18px]">{menuOpen ? 'menu_open' : 'menu'}</span>
+            </button>
+            <span className="icon text-[16px] text-on-surface-variant shrink-0">drag_indicator</span>
             <div className="min-w-0">
               <div className="font-display font-bold text-xs text-on-surface leading-tight truncate">
                 Assistente AI
@@ -654,8 +980,11 @@ export default function AssistantModal({
           </div>
         </div>
 
-        {renderMessagesBody(true)}
-        {renderComposer(true)}
+        <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+          {renderMessagesBody(true)}
+          {renderComposer(true)}
+          {renderHistoryDrawer(true)}
+        </div>
       </div>
     );
   }
@@ -680,19 +1009,30 @@ export default function AssistantModal({
         className="w-full sm:max-w-2xl h-[86dvh] sm:h-[78dvh] max-h-[720px] bg-surface-container-lowest border border-outline-variant rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden"
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 px-4 sm:px-5 py-4 border-b border-outline-variant/70 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-primary-container text-on-primary-container flex items-center justify-center shrink-0">
+        <div className="flex items-center justify-between gap-2 px-3 sm:px-5 py-3.5 border-b border-outline-variant/70 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMenuOpen(o => !o)}
+              aria-label={menuOpen ? 'Chiudi cronologia chat' : 'Apri cronologia chat'}
+              title="Chat salvate"
+              data-testid="assistant-menu-btn"
+              className={`btn-icon w-9 h-9 min-w-[36px] min-h-[36px] shrink-0 ${menuOpen ? 'bg-primary-container text-on-primary-container' : ''}`}
+            >
+              <span className="icon text-[20px]">{menuOpen ? 'menu_open' : 'menu'}</span>
+            </button>
+
+            <div className="hidden sm:flex w-10 h-10 rounded-2xl bg-primary-container text-on-primary-container items-center justify-center shrink-0">
               <span className={`icon text-[22px] ${busy ? 'animate-spin' : ''}`}>
                 {busy ? 'progress_activity' : 'smart_toy'}
               </span>
             </div>
             <div className="min-w-0">
-              <h2 className="font-display font-bold text-lg text-on-surface leading-tight truncate">
-                Assistente Scolastico
+              <h2 className="font-display font-bold text-base sm:text-lg text-on-surface leading-tight truncate">
+                Assistente AI
               </h2>
               <p className="text-xs text-on-surface-variant truncate">
-                {busy ? statusLabel : 'Compiti, verifiche, supplenze, voti, aule e domande'}
+                {busy ? statusLabel : 'Crea, modifica, elimina e chiedi tutto'}
               </p>
             </div>
           </div>
@@ -701,11 +1041,12 @@ export default function AssistantModal({
             {messages.length > 0 && !busy && (
               <button
                 type="button"
-                onClick={clearChat}
+                onClick={startNewChat}
                 className="btn-ghost px-2.5 sm:px-3 py-1.5 min-h-[36px] text-xs font-semibold whitespace-nowrap shrink-0"
                 title="Nuova chat"
+                data-testid="assistant-header-new-btn"
               >
-                <span className="icon text-[16px]">refresh</span>
+                <span className="icon text-[16px]">edit_square</span>
                 <span className="hidden sm:inline">Nuova</span>
               </button>
             )}
@@ -741,8 +1082,11 @@ export default function AssistantModal({
           </div>
         </div>
 
-        {renderMessagesBody(false)}
-        {renderComposer(false)}
+        <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+          {renderMessagesBody(false)}
+          {renderComposer(false)}
+          {renderHistoryDrawer(false)}
+        </div>
       </div>
     </div>
   );

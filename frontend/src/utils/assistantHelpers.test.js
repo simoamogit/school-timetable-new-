@@ -6,6 +6,17 @@ import {
   getDefaultPipPosition,
 } from './floatingPosition';
 import { parseSseBuffer, streamAssistantChat } from './sseStream';
+import {
+  deriveChatTitle,
+  readDraftForChat,
+  writeDraftForChat,
+  readSavedChats,
+  writeSavedChats,
+  upsertChatInList,
+  readActiveChatId,
+  writeActiveChatId,
+  formatChatTimestamp,
+} from './assistantStorage';
 
 test('clampFloatingPosition constrains PiP coordinates strictly within viewport bounds', () => {
   const clampedNegative = clampFloatingPosition({
@@ -95,4 +106,57 @@ test('streamAssistantChat streams incremental SSE events from ReadableStream', a
     ['status', 'delta', 'delta', 'done']
   );
   assert.equal(donePayload.reply, 'Ti serve 7.5');
+});
+
+function createMemStorage() {
+  const store = new Map();
+  return {
+    getItem: k => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: k => { store.delete(k); },
+  };
+}
+
+test('assistantStorage persists unsent drafts per chat and clears cleanly when sent', () => {
+  const storage = createMemStorage();
+  writeDraftForChat('mario', null, 'Bozza non inviata ', storage);
+  writeDraftForChat('mario', 'chat_1', 'Altro testo in chat 1', storage);
+
+  assert.equal(readDraftForChat('mario', null, storage), 'Bozza non inviata ');
+  assert.equal(readDraftForChat('mario', 'chat_1', storage), 'Altro testo in chat 1');
+
+  // Clearing new chat draft leaves chat_1 draft untouched
+  writeDraftForChat('mario', null, '', storage);
+  assert.equal(readDraftForChat('mario', null, storage), '');
+  assert.equal(readDraftForChat('mario', 'chat_1', storage), 'Altro testo in chat 1');
+});
+
+test('assistantStorage derives titles, sorts saved chats, and persists activeChatId', () => {
+  const storage = createMemStorage();
+  const title = deriveChatTitle([
+    { role: 'user', text: '   Sposta la verifica   di matematica a venerdì prossimo per favore   ' },
+  ]);
+  assert.equal(title, 'Sposta la verifica di matematica a venerdì pr...');
+
+  let list = [];
+  list = upsertChatInList(list, {
+    id: 'c_old',
+    title: 'Vecchia',
+    messages: [{ id: '1', role: 'user', text: 'Ciao' }],
+    updatedAt: '2026-12-10T10:00:00.000Z',
+  });
+  list = upsertChatInList(list, {
+    id: 'c_new',
+    title: 'Recente',
+    messages: [{ id: '2', role: 'user', text: 'Voti' }],
+    updatedAt: '2026-12-12T12:00:00.000Z',
+  });
+  writeSavedChats('mario', list, storage);
+  writeActiveChatId('mario', 'c_new', storage);
+
+  const loaded = readSavedChats('mario', storage);
+  assert.deepEqual(loaded.map(c => c.id), ['c_new', 'c_old']);
+  assert.equal(readActiveChatId('mario', storage), 'c_new');
+  assert.equal(formatChatTimestamp('2026-12-12T14:05:00.000Z', new Date('2026-12-12T15:00:00.000Z')).length > 0, true);
+  assert.equal(formatChatTimestamp('2026-12-11T10:00:00.000Z', new Date('2026-12-12T15:00:00.000Z')), 'Ieri');
 });

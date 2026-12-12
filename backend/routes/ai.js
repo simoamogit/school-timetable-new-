@@ -1,6 +1,7 @@
 const express = require('express');
 const auth = require('../middleware/auth');
 const rateLimit = require('../middleware/rateLimit');
+const { pool } = require('../db/database');
 const { fetchTimetableBundle } = require('../utils/timetableData');
 const { buildSystemInstruction, getToolSpecs, executeToolCall } = require('../utils/aiTools');
 const {
@@ -14,21 +15,52 @@ const {
 const router = express.Router();
 router.use(auth);
 
+function toGeminiSchema(Type, schema = {}) {
+  const typeKey = String(schema.type || 'STRING').toUpperCase();
+  const out = {
+    type: Type[typeKey] || Type.STRING,
+    ...(schema.description ? { description: schema.description } : {}),
+  };
+  if (typeKey === 'ARRAY' && schema.items) {
+    out.items = toGeminiSchema(Type, schema.items);
+  }
+  if (typeKey === 'OBJECT' && schema.properties) {
+    out.properties = Object.fromEntries(
+      Object.entries(schema.properties).map(([k, v]) => [k, toGeminiSchema(Type, v)])
+    );
+    if (Array.isArray(schema.required)) {
+      out.required = schema.required;
+    }
+  }
+  return out;
+}
+
 function toGeminiFunctionDeclarations(Type) {
   return getToolSpecs().map(spec => ({
     name: spec.name,
     description: spec.description,
-    parameters: {
-      type: Type.OBJECT,
-      properties: Object.fromEntries(
-        Object.entries(spec.parameters.properties).map(([k, v]) => [
-          k,
-          { type: Type[v.type] || Type.STRING, description: v.description },
-        ])
-      ),
-      required: spec.parameters.required,
-    },
+    parameters: toGeminiSchema(Type, spec.parameters),
   }));
+}
+
+function toOpenAiSchema(schema = {}) {
+  const typeKey = String(schema.type || 'STRING').toLowerCase();
+  const out = {
+    type: typeKey,
+    ...(schema.description ? { description: schema.description } : {}),
+  };
+  if (typeKey === 'array' && schema.items) {
+    out.items = toOpenAiSchema(schema.items);
+  }
+  if (typeKey === 'object' && schema.properties) {
+    out.properties = Object.fromEntries(
+      Object.entries(schema.properties).map(([k, v]) => [k, toOpenAiSchema(v)])
+    );
+    if (Array.isArray(schema.required)) {
+      out.required = schema.required;
+    }
+  }
+  return out;
 }
 
 function toOpenAiTools() {
@@ -37,16 +69,7 @@ function toOpenAiTools() {
     function: {
       name: spec.name,
       description: spec.description,
-      parameters: {
-        type: 'object',
-        properties: Object.fromEntries(
-          Object.entries(spec.parameters.properties).map(([k, v]) => [
-            k,
-            { type: v.type.toLowerCase(), description: v.description },
-          ])
-        ),
-        required: spec.parameters.required,
-      },
+      parameters: toOpenAiSchema(spec.parameters),
     },
   }));
 }
@@ -78,7 +101,7 @@ async function runGeminiAssistant({ userId, message, history, bundle }) {
   const actions = [];
   let mutated = false;
 
-  for (let round = 0; round < 4; round++) {
+  for (let round = 0; round < 6; round++) {
     const response = await ai.models.generateContent({
       model: 'gemini-4-hydrogen',
       contents,
@@ -159,7 +182,7 @@ async function runGeminiAssistantStream({ userId, message, history, bundle, emit
 
   emit('status', { phase: 'thinking', label: 'Sto pensando...' });
 
-  for (let round = 0; round < 4; round++) {
+  for (let round = 0; round < 6; round++) {
     if (isAborted()) return null;
 
     const stream = await ai.models.generateContentStream({
@@ -267,7 +290,7 @@ async function runLocalLlmAssistant({ userId, message, history, bundle }) {
   const actions = [];
   let mutated = false;
 
-  for (let round = 0; round < 4; round++) {
+  for (let round = 0; round < 6; round++) {
     const res = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -352,7 +375,7 @@ async function runLocalLlmAssistantStream({ userId, message, history, bundle, em
 
   emit('status', { phase: 'thinking', label: 'Sto pensando...' });
 
-  for (let round = 0; round < 4; round++) {
+  for (let round = 0; round < 6; round++) {
     if (isAborted()) return null;
 
     const res = await fetch(`${baseUrl}/chat/completions`, {
@@ -631,6 +654,103 @@ router.post('/chat/stream', aiMinuteLimit, aiHourlyLimit, async (req, res) => {
     const { friendly } = formatAiError(err);
     emit('error', { error: friendly });
     if (!res.writableEnded) res.end();
+  }
+});
+
+// ── Saved AI Chat Conversations ──────────────────────────────────────────────
+const CHAT_ID_RE = /^[a-zA-Z0-9_-]{4,80}$/;
+
+function parseStoredMessages(raw) {
+  try {
+    const arr = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!Array.isArray(arr)) return [];
+    return arr.slice(-60).map(m => ({
+      id: String(m?.id || ''),
+      role: m?.role === 'user' ? 'user' : 'assistant',
+      text: String(m?.text || '').slice(0, 8000),
+      ...(m?.thinkingText ? { thinkingText: String(m.thinkingText).slice(0, 3000) } : {}),
+      ...(Array.isArray(m?.actions) && m.actions.length > 0
+        ? { actions: m.actions.slice(0, 20).map(a => String(a).slice(0, 300)) }
+        : {}),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+router.get('/chats', async (req, res) => {
+  try {
+    const r = await pool.query(
+      'SELECT id, title, messages, updated_at, created_at FROM ai_chats WHERE user_id=$1 ORDER BY updated_at DESC LIMIT 40',
+      [req.user.id]
+    );
+    res.json({
+      chats: r.rows.map(row => ({
+        id: row.id,
+        title: row.title || 'Chat',
+        messages: parseStoredMessages(row.messages),
+        updatedAt: row.updated_at,
+        createdAt: row.created_at,
+      })),
+    });
+  } catch (err) {
+    console.error('GET /ai/chats error:', err);
+    res.status(500).json({ error: 'Impossibile caricare le chat salvate' });
+  }
+});
+
+router.put('/chats/:id', async (req, res) => {
+  const id = String(req.params.id || '').trim();
+  if (!CHAT_ID_RE.test(id)) {
+    return res.status(400).json({ error: 'ID chat non valido' });
+  }
+  const cleanMessages = parseStoredMessages(req.body?.messages);
+  const firstUserMsg = cleanMessages.find(m => m.role === 'user' && m.text)?.text || '';
+  const rawTitle = String(req.body?.title || firstUserMsg || 'Nuova chat').trim();
+  const title = (rawTitle.slice(0, 80) || 'Nuova chat');
+
+  try {
+    const r = await pool.query(
+      `INSERT INTO ai_chats (id, user_id, title, messages)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (id) DO UPDATE
+         SET title = EXCLUDED.title,
+             messages = EXCLUDED.messages,
+             updated_at = NOW()
+         WHERE ai_chats.user_id = EXCLUDED.user_id
+       RETURNING id, title, messages, updated_at, created_at`,
+      [id, req.user.id, title, JSON.stringify(cleanMessages)]
+    );
+    if (!r.rows[0]) {
+      return res.status(404).json({ error: 'Chat non trovata' });
+    }
+    const row = r.rows[0];
+    res.json({
+      chat: {
+        id: row.id,
+        title: row.title,
+        messages: parseStoredMessages(row.messages),
+        updatedAt: row.updated_at,
+        createdAt: row.created_at,
+      },
+    });
+  } catch (err) {
+    console.error('PUT /ai/chats error:', err);
+    res.status(500).json({ error: 'Impossibile salvare la chat' });
+  }
+});
+
+router.delete('/chats/:id', async (req, res) => {
+  const id = String(req.params.id || '').trim();
+  if (!CHAT_ID_RE.test(id)) {
+    return res.status(400).json({ error: 'ID chat non valido' });
+  }
+  try {
+    await pool.query('DELETE FROM ai_chats WHERE id=$1 AND user_id=$2 RETURNING id', [id, req.user.id]);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('DELETE /ai/chats error:', err);
+    res.status(500).json({ error: 'Impossibile eliminare la chat' });
   }
 });
 

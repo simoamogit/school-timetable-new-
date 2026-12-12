@@ -17,6 +17,7 @@ function createMockDb() {
     materials: [],
     packed_items: [],
     grades: [],
+    ai_chats: [],
   };
   const seq = {
     users: 1,
@@ -169,7 +170,7 @@ function createMockDb() {
     }
 
     // --- SLOTS ---
-    if (upper.includes('FROM SLOTS WHERE USER_ID=$1 AND DAY=$2 AND HOUR=$3')) {
+    if (upper.startsWith('SELECT') && upper.includes('FROM SLOTS WHERE USER_ID=$1 AND DAY=$2 AND HOUR=$3')) {
       const [user_id, day, hour] = params;
       return {
         rows: tables.slots
@@ -177,7 +178,7 @@ function createMockDb() {
           .map(r => ({ ...r })),
       };
     }
-    if (upper.includes('FROM SLOTS WHERE USER_ID=$1')) {
+    if (upper.startsWith('SELECT') && upper.includes('FROM SLOTS WHERE USER_ID=$1')) {
       return { rows: tables.slots.filter(s => s.user_id == params[0]).map(r => ({ ...r })) };
     }
     if (upper.startsWith('INSERT INTO SLOTS')) {
@@ -218,7 +219,7 @@ function createMockDb() {
     }
 
     // --- NOTES ---
-    if (upper.includes('FROM NOTES WHERE USER_ID=$1')) {
+    if (upper.startsWith('SELECT') && upper.includes('FROM NOTES WHERE USER_ID=$1')) {
       let rows = tables.notes.filter(n => n.user_id == params[0]).map(r => ({ ...r }));
       if (upper.includes('ORDER BY CREATED_AT DESC')) {
         rows.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
@@ -299,7 +300,7 @@ function createMockDb() {
     }
 
     // --- SUBSTITUTIONS ---
-    if (upper.includes('FROM SUBSTITUTIONS WHERE USER_ID=$1')) {
+    if (upper.startsWith('SELECT') && upper.includes('FROM SUBSTITUTIONS WHERE USER_ID=$1')) {
       let rows = tables.substitutions.filter(s => s.user_id == params[0]).map(r => ({ ...r }));
       if (upper.includes('ORDER BY SUB_DATE DESC')) {
         rows.sort((a, b) => String(b.sub_date).localeCompare(String(a.sub_date)));
@@ -377,16 +378,16 @@ function createMockDb() {
     }
 
     // --- SHARE_TOKENS ---
-    if (upper.includes('FROM SHARE_TOKENS ST JOIN USERS U')) {
+    if (upper.startsWith('SELECT') && upper.includes('FROM SHARE_TOKENS ST JOIN USERS U')) {
       const st = tables.share_tokens.find(t => t.token === params[0]);
       if (!st) return { rows: [] };
       const u = tables.users.find(user => user.id == st.user_id);
       return { rows: u ? [{ id: u.id, username: u.username }] : [] };
     }
-    if (upper.includes('FROM SHARE_TOKENS WHERE USER_ID=$1')) {
+    if (upper.startsWith('SELECT') && upper.includes('FROM SHARE_TOKENS WHERE USER_ID=$1')) {
       return { rows: tables.share_tokens.filter(t => t.user_id == params[0]).map(r => ({ ...r })) };
     }
-    if (upper.includes('FROM SHARE_TOKENS WHERE TOKEN=$1')) {
+    if (upper.startsWith('SELECT') && upper.includes('FROM SHARE_TOKENS WHERE TOKEN=$1')) {
       return { rows: tables.share_tokens.filter(t => t.token === params[0]).map(r => ({ ...r })) };
     }
     if (upper.startsWith('INSERT INTO SHARE_TOKENS')) {
@@ -406,7 +407,7 @@ function createMockDb() {
     }
 
     // --- VACATIONS ---
-    if (upper.includes('FROM VACATIONS WHERE USER_ID=$1')) {
+    if (upper.startsWith('SELECT') && upper.includes('FROM VACATIONS WHERE USER_ID=$1')) {
       const rows = tables.vacations.filter(v => v.user_id == params[0]).map(r => ({ ...r }));
       if (upper.includes('ORDER BY START_DATE')) {
         rows.sort((a, b) => String(a.start_date).localeCompare(String(b.start_date)));
@@ -450,7 +451,7 @@ function createMockDb() {
     }
 
     // --- MATERIALS ---
-    if (upper.includes('FROM MATERIALS WHERE USER_ID=$1')) {
+    if (upper.startsWith('SELECT') && upper.includes('FROM MATERIALS WHERE USER_ID=$1')) {
       const rows = tables.materials
         .filter(m => m.user_id == params[0])
         .map(r => ({ ...r }))
@@ -499,7 +500,7 @@ function createMockDb() {
     }
 
     // --- PACKED_ITEMS ---
-    if (upper.includes('FROM PACKED_ITEMS WHERE USER_ID=$1')) {
+    if (upper.startsWith('SELECT') && upper.includes('FROM PACKED_ITEMS WHERE USER_ID=$1')) {
       return { rows: tables.packed_items.filter(p => p.user_id == params[0]).map(r => ({ ...r })) };
     }
     if (upper.startsWith('INSERT INTO PACKED_ITEMS')) {
@@ -533,7 +534,7 @@ function createMockDb() {
     }
 
     // --- GRADES ---
-    if (upper.includes('FROM GRADES WHERE USER_ID=$1')) {
+    if (upper.startsWith('SELECT') && upper.includes('FROM GRADES WHERE USER_ID=$1')) {
       const rows = tables.grades
         .filter(g => g.user_id == params[0])
         .map(r => ({ ...r }))
@@ -584,6 +585,50 @@ function createMockDb() {
     if (upper.startsWith('DELETE FROM GRADES WHERE USER_ID=$1')) {
       tables.grades = tables.grades.filter(g => g.user_id != params[0]);
       return { rows: [] };
+    }
+
+    // --- AI_CHATS ---
+    if (upper.startsWith('SELECT') && upper.includes('FROM AI_CHATS WHERE USER_ID=$1')) {
+      const rows = tables.ai_chats
+        .filter(c => c.user_id == params[0])
+        .map(r => ({ ...r }))
+        .sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at))
+        .slice(0, 40);
+      return { rows };
+    }
+    if (upper.startsWith('INSERT INTO AI_CHATS')) {
+      const [id, user_id, title, messages] = params;
+      const existing = tables.ai_chats.find(c => c.id === id);
+      const now = new Date().toISOString();
+      if (existing) {
+        if (existing.user_id != user_id) {
+          return { rows: [] };
+        }
+        existing.title = title;
+        existing.messages = messages;
+        existing.updated_at = now;
+        return { rows: [{ ...existing }] };
+      }
+      const row = {
+        id: String(id),
+        user_id: Number(user_id),
+        title: String(title || 'Nuova chat'),
+        messages: String(messages || '[]'),
+        updated_at: now,
+        created_at: now,
+      };
+      tables.ai_chats.push(row);
+      return { rows: [{ ...row }] };
+    }
+    if (upper.startsWith('DELETE FROM AI_CHATS WHERE ID=$1 AND USER_ID=$2')) {
+      const [id, user_id] = params;
+      const removed = [];
+      tables.ai_chats = tables.ai_chats.filter(c => {
+        const match = c.id === String(id) && c.user_id == user_id;
+        if (match) removed.push({ ...c });
+        return !match;
+      });
+      return { rows: removed };
     }
 
     return { rows: [] };
@@ -709,6 +754,7 @@ async function initDB() {
         `CREATE TABLE IF NOT EXISTS materials (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), subject TEXT NOT NULL, item TEXT NOT NULL, day TEXT, hour INTEGER, created_at TIMESTAMPTZ DEFAULT NOW())`,
         `CREATE TABLE IF NOT EXISTS packed_items (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), material_id INTEGER NOT NULL REFERENCES materials(id) ON DELETE CASCADE, pack_date TEXT NOT NULL, packed BOOLEAN NOT NULL DEFAULT TRUE, UNIQUE(user_id, material_id, pack_date))`,
         `CREATE TABLE IF NOT EXISTS grades (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), subject TEXT NOT NULL, value NUMERIC(4,2) NOT NULL, weight NUMERIC(4,2) NOT NULL DEFAULT 1, kind TEXT NOT NULL DEFAULT 'scritto', grade_date TEXT NOT NULL, period INTEGER NOT NULL DEFAULT 1, note TEXT DEFAULT '', created_at TIMESTAMPTZ DEFAULT NOW())`,
+        `CREATE TABLE IF NOT EXISTS ai_chats (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), title TEXT NOT NULL, messages TEXT NOT NULL DEFAULT '[]', updated_at TIMESTAMPTZ DEFAULT NOW(), created_at TIMESTAMPTZ DEFAULT NOW())`,
         `ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT`,
         `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL`,
         `CREATE INDEX IF NOT EXISTS idx_slots_user ON slots(user_id)`,
@@ -718,11 +764,12 @@ async function initDB() {
         `CREATE INDEX IF NOT EXISTS idx_materials_user ON materials(user_id)`,
         `CREATE INDEX IF NOT EXISTS idx_packed_user ON packed_items(user_id)`,
         `CREATE INDEX IF NOT EXISTS idx_grades_user ON grades(user_id)`,
+        `CREATE INDEX IF NOT EXISTS idx_ai_chats_user ON ai_chats(user_id)`,
       ];
       await Promise.all(migrations.map(m => client.query(m).catch(() => {})));
 
       await Promise.all(
-        ['users', 'user_settings', 'slots', 'notes', 'substitutions', 'change_log', 'share_tokens', 'vacations', 'materials', 'packed_items', 'grades']
+        ['users', 'user_settings', 'slots', 'notes', 'substitutions', 'change_log', 'share_tokens', 'vacations', 'materials', 'packed_items', 'grades', 'ai_chats']
           .map(t => client.query(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`).catch(() => {}))
       );
 

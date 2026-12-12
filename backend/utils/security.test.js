@@ -119,6 +119,36 @@ test('auth validation, unauthenticated access blocking, and per-user data isolat
     }).then(r => r.json());
     assert.equal(aliceGrades.length, 1);
     assert.equal(aliceGrades[0].value, 8);
+
+    // 4. Saved AI chats isolation
+    const chatPutA = await fetch(`${baseUrl}/api/ai/chats/chat_alice_1`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${rA.token}` },
+      body: JSON.stringify({
+        title: 'Media matematica',
+        messages: [{ id: 'm1', role: 'user', text: 'Quanto mi serve?' }],
+      }),
+    });
+    assert.equal(chatPutA.status, 200);
+
+    // Bob cannot overwrite or delete Alice's chat ID
+    const chatPutB = await fetch(`${baseUrl}/api/ai/chats/chat_alice_1`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${rB.token}` },
+      body: JSON.stringify({ title: 'Hijack', messages: [] }),
+    });
+    assert.equal(chatPutB.status, 404);
+
+    await fetch(`${baseUrl}/api/ai/chats/chat_alice_1`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${rB.token}` },
+    });
+
+    const aliceChats = await fetch(`${baseUrl}/api/ai/chats`, {
+      headers: { Authorization: `Bearer ${rA.token}` },
+    }).then(r => r.json());
+    assert.equal(aliceChats.chats.length, 1);
+    assert.equal(aliceChats.chats[0].title, 'Media matematica');
   } finally {
     await new Promise(resolve => srv.close(resolve));
   }
