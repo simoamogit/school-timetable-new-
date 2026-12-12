@@ -3,9 +3,10 @@ import axios from 'axios';
 import { clearTimetableCache } from '../utils/cache.js';
 
 // In produzione usa la variabile d'ambiente, in dev usa il proxy di Vite
-const BASE_URL = import.meta.env.VITE_API_URL
+export const API_BASE_URL = import.meta.env.VITE_API_URL
   ? `${import.meta.env.VITE_API_URL}/api`
   : '/api';
+const BASE_URL = API_BASE_URL;
 
 const api = axios.create({
   baseURL: BASE_URL,

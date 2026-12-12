@@ -2239,6 +2239,11 @@ export default function TimetablePage({
   const [packedItems, setPackedItems] = useState(() => initialData?.packedItems || []);
   const [grades, setGrades] = useState(() => initialData?.grades || []);
   const [showAssistant, setShowAssistant] = useState(false);
+  const [assistantMode, setAssistantMode] = useState('modal');
+  const openAssistantModal = useCallback(() => {
+    setAssistantMode('modal');
+    setShowAssistant(true);
+  }, []);
   const [weekOffset, setWeekOffset] = useState(0);
   const weekBounds = useMemo(() => getWeekBounds(weekOffset), [weekOffset]);
   const weekDates = weekBounds.datesByDay;
@@ -2355,13 +2360,23 @@ export default function TimetablePage({
     const handler = (e) => {
       const tag = e.target.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.key === 'Escape') { setSelectedCell(null); setShowSettings(false); setFabOpen(false); setQuickAdd(null); setQuickEditTask(null); setDetails(null); setShowAssistant(false); }
+      if (e.key === 'Escape') {
+        setSelectedCell(null);
+        setShowSettings(false);
+        setFabOpen(false);
+        setQuickAdd(null);
+        setQuickEditTask(null);
+        setDetails(null);
+        if (showAssistant && assistantMode === 'modal') {
+          setShowAssistant(false);
+        }
+      }
       if (selectedCell && (e.key === 'n' || e.key === 'N')) setModalInitialTab('notes');
       if (selectedCell && (e.key === 's' || e.key === 'S')) setModalInitialTab('subs');
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [selectedCell]);
+  }, [selectedCell, showAssistant, assistantMode]);
 
   const getSlot = (day, hour) => slots.find(s => s.day === day && s.hour === hour);
 
@@ -2830,7 +2845,7 @@ export default function TimetablePage({
 
             <button
               type="button"
-              onClick={() => setShowAssistant(true)}
+              onClick={openAssistantModal}
               title="Assistente Scolastico AI"
               data-testid="open-assistant-desktop"
               className="btn-tonal px-3 py-1.5 min-h-[36px] text-xs font-semibold whitespace-nowrap"
@@ -2911,7 +2926,7 @@ export default function TimetablePage({
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
-            onClick={() => setShowAssistant(true)}
+            onClick={openAssistantModal}
             title="Assistente Scolastico AI"
             aria-label="Apri assistente AI"
             data-testid="open-assistant-mobile"
@@ -3028,7 +3043,7 @@ export default function TimetablePage({
             onAddGrade={handleAddGrade}
             onEditGrade={handleEditGrade}
             onDeleteGrade={handleDeleteGrade}
-            onOpenAssistant={() => setShowAssistant(true)}
+            onOpenAssistant={openAssistantModal}
           />
         ) : timetableHidden ? (
           <div className="flex flex-col items-center justify-center min-h-[50vh] gap-4 p-6 text-center">
@@ -3575,7 +3590,7 @@ export default function TimetablePage({
           <div className="font-mono text-[10px] font-semibold text-on-surface-variant bg-surface-container-lowest border border-outline-variant rounded-full px-3 py-1 shadow-sm">
             {maxHour} ORE {extraHours > 0 && `(+${extraHours} extra)`}
           </div>
-          <button type="button" className="fab-menu-item" onClick={() => { setFabOpen(false); setShowAssistant(true); }}>
+          <button type="button" className="fab-menu-item" onClick={() => { setFabOpen(false); openAssistantModal(); }}>
             <span className="icon-circle" style={{ background: 'var(--primary-container)', color: 'var(--on-primary-container)' }}>
               <Icon name="smart_toy" size={18} />
             </span>
@@ -3717,7 +3732,12 @@ export default function TimetablePage({
       {showAssistant && (
         <AssistantModal
           username={user?.username}
-          onClose={() => setShowAssistant(false)}
+          mode={assistantMode}
+          onModeChange={setAssistantMode}
+          onClose={() => {
+            setShowAssistant(false);
+            setAssistantMode('modal');
+          }}
           onApplyBundle={handleAssistantMutated}
         />
       )}
