@@ -167,3 +167,84 @@ export function summarizeGradesBySubject(grades = [], slots = [], { period = 0 }
       return a.subject.localeCompare(b.subject);
     });
 }
+
+export function simulateNextGrade({ grades = [], nextValue, nextWeight = 1 } = {}) {
+  const stats = computeWeightedAverage(grades);
+  const safeVal = Number(nextValue);
+  const safeWeight = Number.isFinite(Number(nextWeight)) && Number(nextWeight) > 0 ? Number(nextWeight) : 1;
+
+  if (!Number.isFinite(safeVal)) {
+    return {
+      currentAverage: stats.average !== null ? Math.round(stats.average * 100) / 100 : null,
+      simulatedAverage: stats.average !== null ? Math.round(stats.average * 100) / 100 : null,
+      delta: 0,
+      nextValue: null,
+      nextWeight: safeWeight,
+    };
+  }
+
+  const nextTotalWeight = stats.totalWeight + safeWeight;
+  const nextWeightedSum = stats.weightedSum + safeVal * safeWeight;
+  const simAvg = nextWeightedSum / nextTotalWeight;
+  const curAvg = stats.average !== null ? stats.average : null;
+
+  return {
+    currentAverage: curAvg !== null ? Math.round(curAvg * 100) / 100 : null,
+    simulatedAverage: Math.round(simAvg * 100) / 100,
+    delta: curAvg !== null ? Math.round((simAvg - curAvg) * 100) / 100 : 0,
+    nextValue: Math.round(safeVal * 100) / 100,
+    nextWeight: safeWeight,
+  };
+}
+
+export const ABSENCE_KINDS = {
+  absence: { label: 'Assenza', short: 'Assenza', icon: 'event_busy' },
+  late: { label: 'Ritardo', short: 'Ritardo', icon: 'schedule' },
+  early_exit: { label: 'Uscita anticipata', short: 'Uscita ant.', icon: 'logout' },
+};
+
+export function summarizeAbsences(absences = [], { maxAbsences = 50 } = {}) {
+  const safeMax = Number.isInteger(Number(maxAbsences)) && Number(maxAbsences) >= 1
+    ? Number(maxAbsences)
+    : 50;
+
+  let totalAbsenceDays = 0;
+  let totalAbsenceHours = 0;
+  let lateCount = 0;
+  let earlyExitCount = 0;
+  let unjustifiedCount = 0;
+
+  for (const a of Array.isArray(absences) ? absences : []) {
+    const k = a?.kind || 'absence';
+    const hrs = Math.max(1, Number(a?.hours ?? 1));
+    if (k === 'late') {
+      lateCount += 1;
+    } else if (k === 'early_exit') {
+      earlyExitCount += 1;
+    } else {
+      totalAbsenceDays += 1;
+      totalAbsenceHours += hrs;
+    }
+    if (!a?.justified) {
+      unjustifiedCount += 1;
+    }
+  }
+
+  const remainingDays = Math.max(0, safeMax - totalAbsenceDays);
+  const percentUsed = Math.min(100, Math.round((totalAbsenceDays / safeMax) * 100));
+
+  return {
+    totalAbsenceDays,
+    totalAbsenceHours,
+    lateCount,
+    earlyExitCount,
+    unjustifiedCount,
+    totalEvents: (Array.isArray(absences) ? absences.length : 0),
+    maxAbsences: safeMax,
+    remainingDays,
+    percentUsed,
+    nearLimit: totalAbsenceDays >= Math.ceil(safeMax * 0.8) && totalAbsenceDays < safeMax,
+    overLimit: totalAbsenceDays >= safeMax,
+  };
+}
+

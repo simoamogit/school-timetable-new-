@@ -34,7 +34,7 @@ const corsOptions = {
 };
 app.use(cors(corsOptions));
 app.options('*', cors(corsOptions));
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '10mb' }));
 
 // Le risposte API non devono mai essere messe in cache da browser, proxy o service worker
 app.use('/api', (req, res, next) => {

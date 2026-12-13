@@ -1,15 +1,18 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { addDays, dayName, fromIso, mondayOf, toIso, todayIso, TASK_KINDS, isTask } from '../utils/dates.js';
 import { getNoteSubject } from '../utils/tasks.js';
 import { getUniqueSubjects, normalizeSubject } from '../utils/materials.js';
 import {
   GRADE_KINDS,
+  ABSENCE_KINDS,
   normalizeGradeValue,
   formatGradeDisplay,
   formatAverage,
   computeWeightedAverage,
   neededGradeForTarget,
   summarizeGradesBySubject,
+  simulateNextGrade,
+  summarizeAbsences,
 } from '../utils/grades.js';
 import DatePicker from '../components/DatePicker.jsx';
 import { useConfirm } from '../components/ConfirmProvider.jsx';
@@ -350,6 +353,228 @@ function GradeModal({ initialGrade = null, initialSubject = '', defaultPeriod = 
   );
 }
 
+function AbsenceModal({ initialAbsence = null, defaultHours = 5, slots = [], onClose, onSave, onDelete }) {
+  const confirmDialog = useConfirm();
+  const isEdit = Boolean(initialAbsence?.id);
+  const subjects = useMemo(() => getUniqueSubjects(slots), [slots]);
+
+  const [kind, setKind] = useState(() => initialAbsence?.kind || 'absence');
+  const [absenceDate, setAbsenceDate] = useState(() => initialAbsence?.absence_date || todayIso());
+  const [hours, setHours] = useState(() => (
+    initialAbsence?.hours ? Number(initialAbsence.hours) : (initialAbsence?.kind && initialAbsence.kind !== 'absence' ? 1 : defaultHours)
+  ));
+  const [subject, setSubject] = useState(() => initialAbsence?.subject || '');
+  const [justified, setJustified] = useState(() => Boolean(initialAbsence?.justified));
+  const [note, setNote] = useState(() => initialAbsence?.note || '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleKindChange = (nextKind) => {
+    setKind(nextKind);
+    if (!isEdit) {
+      setHours(nextKind === 'absence' ? defaultHours : 1);
+    }
+  };
+
+  const submit = async (e) => {
+    e?.preventDefault();
+    const safeHours = Math.max(1, Math.min(12, parseInt(hours, 10) || 1));
+    setError('');
+    setBusy(true);
+    try {
+      await onSave({
+        kind,
+        absence_date: absenceDate || todayIso(),
+        hours: safeHours,
+        subject: String(subject || '').trim(),
+        justified,
+        note: String(note || '').trim(),
+      });
+      onClose();
+    } catch (err) {
+      setError(err?.response?.data?.error || 'Errore nel salvataggio');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!initialAbsence?.id || !onDelete) return;
+    const label = ABSENCE_KINDS[initialAbsence.kind]?.label || 'Voce';
+    const ok = await confirmDialog(`Eliminare ${label.toLowerCase()} del ${initialAbsence.absence_date}?`, {
+      title: 'Eliminare voce?',
+      danger: true,
+      confirmLabel: 'Elimina',
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await onDelete(initialAbsence.id);
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="modal modal-flush" data-testid="absence-modal">
+        <div className="flex justify-between items-start px-5 pt-5 pb-3 border-b border-outline-variant/60 shrink-0">
+          <div>
+            <div className="font-mono text-[10.5px] font-semibold text-on-surface-variant tracking-[0.1em] mb-1">
+              {isEdit ? 'MODIFICA REGISTRAZIONE' : 'NUOVA REGISTRAZIONE'}
+            </div>
+            <h2 className="font-display text-xl font-bold text-on-surface">
+              {isEdit ? (ABSENCE_KINDS[kind]?.label || 'Assenza') : 'Registra assenza o ritardo'}
+            </h2>
+          </div>
+          <button type="button" onClick={onClose} className="btn-icon" aria-label="Chiudi">
+            <span className="icon">close</span>
+          </button>
+        </div>
+
+        <form onSubmit={submit} className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-4">
+          <div>
+            <label className="label">Tipo</label>
+            <div className="grid grid-cols-3 gap-1.5">
+              {Object.entries(ABSENCE_KINDS).map(([k, v]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => handleKindChange(k)}
+                  data-testid={`absence-kind-${k}`}
+                  className={kind === k ? 'btn-tonal' : 'btn-ghost'}
+                  style={{ padding: '9px 6px', fontSize: 12, minHeight: 42 }}
+                >
+                  <span className="icon text-[16px]">{v.icon}</span>
+                  {v.short}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="label">Data</label>
+              <DatePicker value={absenceDate} onChange={setAbsenceDate} />
+            </div>
+
+            <div>
+              <label className="label" htmlFor="absence-hours-input">Ore coinvolte</label>
+              <input
+                id="absence-hours-input"
+                type="number"
+                min={1}
+                max={12}
+                value={hours}
+                onChange={e => setHours(e.target.value)}
+                data-testid="absence-hours-input"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="label" htmlFor="absence-subject-input">Materia (opzionale)</label>
+            <input
+              id="absence-subject-input"
+              type="text"
+              placeholder="es. Prima ora Matematica"
+              value={subject}
+              onChange={e => setSubject(e.target.value)}
+            />
+            {subjects.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                {subjects.map(s => {
+                  const selected = normalizeSubject(subject) === normalizeSubject(s.subject);
+                  return (
+                    <button
+                      key={s.subject}
+                      type="button"
+                      onClick={() => setSubject(selected ? '' : s.subject)}
+                      className={`chip${selected ? ' selected' : ''}`}
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                    >
+                      <span
+                        aria-hidden="true"
+                        style={{ width: 8, height: 8, borderRadius: '50%', background: s.color }}
+                      />
+                      {s.subject}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-3 rounded-2xl bg-surface-container-low px-4 py-3 border border-outline-variant/60">
+            <div>
+              <div className="text-sm font-semibold text-on-surface">Giustificata</div>
+              <div className="text-xs text-on-surface-variant">Segna se hai già consegnato la giustifica</div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={justified}
+              onClick={() => setJustified(j => !j)}
+              data-testid="absence-justified-switch"
+              className={`px-3.5 py-2 min-h-[38px] rounded-xl text-xs font-semibold transition-colors ${
+                justified
+                  ? 'bg-success-container text-on-success-container'
+                  : 'bg-surface-container-highest text-on-surface-variant'
+              }`}
+            >
+              {justified ? 'Sì, giustificata' : 'Da giustificare'}
+            </button>
+          </div>
+
+          <div>
+            <label className="label" htmlFor="absence-note-input">Nota (opzionale)</label>
+            <input
+              id="absence-note-input"
+              type="text"
+              placeholder="es. Visita medica, autobus in ritardo"
+              value={note}
+              onChange={e => setNote(e.target.value)}
+              data-testid="absence-note-input"
+            />
+          </div>
+
+          {error && (
+            <div className="rounded-xl bg-error-container text-on-error-container px-3.5 py-2.5 text-xs font-medium">
+              {error}
+            </div>
+          )}
+
+          <div className="flex gap-2 pt-2 pb-1">
+            {isEdit && onDelete && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={remove}
+                className="btn-danger px-3.5 min-h-[44px]"
+                aria-label="Elimina voce"
+              >
+                <span className="icon text-[18px]">delete</span>
+              </button>
+            )}
+            <button type="button" onClick={onClose} className="btn-ghost flex-1 min-h-[44px]">
+              Annulla
+            </button>
+            <button
+              type="submit"
+              disabled={busy}
+              data-testid="absence-save-btn"
+              className="btn-primary flex-[2] min-h-[44px]"
+            >
+              {busy ? 'Salvataggio...' : isEdit ? 'Salva modifiche' : 'Salva'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 export default function StatsPage({
   settings,
   slots,
@@ -358,22 +583,39 @@ export default function StatsPage({
   vacations = [],
   hiddenHours = [],
   grades = [],
+  absences = [],
+  maxAbsences = 50,
   onToggleTask,
   onEditNote,
   onOpenTasks,
   onAddGrade,
   onEditGrade,
   onDeleteGrade,
+  onAddAbsence,
+  onEditAbsence,
+  onDeleteAbsence,
+  onUpdateMaxAbsences,
   onOpenAssistant,
 }) {
-  const [section, setSection] = useState('overview'); // 'overview' | 'grades'
+  const [section, setSection] = useState('overview'); // 'overview' | 'grades' | 'absences'
   const [period, setPeriod] = useState('week');
   const [offset, setOffset] = useState(0);
   const [taskFilter, setTaskFilter] = useState('todo');
 
   const [gradePeriod, setGradePeriod] = useState(0); // 0 = Tutto, 1 = 1°, 2 = 2°
   const [targetBySubject, setTargetBySubject] = useState({});
+  const [simGradeBySubject, setSimGradeBySubject] = useState({});
+  const [simWeightBySubject, setSimWeightBySubject] = useState({});
   const [gradeModal, setGradeModal] = useState(null); // null | { mode: 'add', subject } | { mode: 'edit', grade }
+
+  const [absenceFilter, setAbsenceFilter] = useState('all'); // 'all' | 'absence' | 'late' | 'early_exit'
+  const [absenceModal, setAbsenceModal] = useState(null); // null | { mode: 'add' } | { mode: 'edit', absence }
+  const [maxAbsInput, setMaxAbsInput] = useState(() => String(maxAbsences || 50));
+  const [savingMaxAbs, setSavingMaxAbs] = useState(false);
+
+  useEffect(() => {
+    setMaxAbsInput(String(maxAbsences || 50));
+  }, [maxAbsences]);
 
   const range = useMemo(() => rangeFor(period, offset), [period, offset]);
   const st = useMemo(
@@ -399,6 +641,16 @@ export default function StatsPage({
     [subjectSummaries]
   );
 
+  const absenceSummary = useMemo(
+    () => summarizeAbsences(absences, { maxAbsences }),
+    [absences, maxAbsences]
+  );
+
+  const filteredAbsences = useMemo(() => {
+    if (absenceFilter === 'all') return absences;
+    return absences.filter(a => (a.kind || 'absence') === absenceFilter);
+  }, [absences, absenceFilter]);
+
   const maxSubj = Math.max(1, ...st.bySubject.map(s => s.hours));
   const maxDay = Math.max(1, ...Object.values(st.perDay));
   const schoolWeekDays = WEEK_ORDER.filter(d => (settings?.schoolDays || []).includes(d));
@@ -412,21 +664,42 @@ export default function StatsPage({
   const overdue = todo.filter(n => n.note_date && n.note_date < today).length;
   const list = taskFilter === 'todo' ? todo : done;
 
+  const saveMaxAbsThreshold = async (e) => {
+    e?.preventDefault();
+    if (!onUpdateMaxAbsences || savingMaxAbs) return;
+    const parsed = parseInt(maxAbsInput, 10);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 250) return;
+    setSavingMaxAbs(true);
+    try {
+      await onUpdateMaxAbsences(parsed);
+    } finally {
+      setSavingMaxAbs(false);
+    }
+  };
+
   return (
     <div className="w-full">
       {/* Header + Section Segmented Switch */}
       <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
           <div className="font-mono text-[11px] font-bold tracking-[0.12em] text-primary uppercase mb-1">
-            {section === 'grades' ? 'ANDAMENTO SCOLASTICO' : 'RIEPILOGO PERIODICO'}
+            {section === 'grades'
+              ? 'ANDAMENTO SCOLASTICO'
+              : section === 'absences'
+                ? 'FREQUENZA SCOLASTICA'
+                : 'RIEPILOGO PERIODICO'}
           </div>
           <h1 className="font-display font-bold text-2xl sm:text-[32px] leading-tight text-on-surface">
-            {section === 'grades' ? 'Voti e Media' : 'Statistiche'}
+            {section === 'grades'
+              ? 'Voti e Media'
+              : section === 'absences'
+                ? 'Assenze e Ritardi'
+                : 'Statistiche'}
           </h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center p-1 rounded-full bg-surface-container-highest" role="tablist" aria-label="Sezione statistiche">
+          <div className="flex flex-wrap items-center p-1 rounded-2xl sm:rounded-full bg-surface-container-highest gap-0.5" role="tablist" aria-label="Sezione statistiche">
             <button
               type="button"
               role="tab"
@@ -455,6 +728,25 @@ export default function StatsPage({
               {grades.length > 0 && (
                 <span className="font-mono text-[10px] opacity-80 tabular-nums">
                   ({formatAverage(overallGradeStats.average)})
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={section === 'absences'}
+              onClick={() => setSection('absences')}
+              data-testid="stats-tab-absences"
+              className={`px-3.5 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-all whitespace-nowrap inline-flex items-center gap-1.5 ${
+                section === 'absences'
+                  ? 'bg-surface-container-lowest text-primary shadow-xs'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              <span>Assenze &amp; Ritardi</span>
+              {absences.length > 0 && (
+                <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                  ({absenceSummary.totalAbsenceDays})
                 </span>
               )}
             </button>
@@ -715,6 +1007,121 @@ export default function StatsPage({
                     </div>
                   )}
 
+                  {/* Interactive Next Grade Slider Simulator */}
+                  {(() => {
+                    const defaultSlider = subj.average !== null
+                      ? Math.min(10, Math.max(1, Math.round(subj.average * 4) / 4))
+                      : 6;
+                    const simVal = simGradeBySubject[subj.subject] ?? defaultSlider;
+                    const simWeight = simWeightBySubject[subj.subject] ?? 1;
+                    const hasAdjusted = simGradeBySubject[subj.subject] !== undefined || simWeightBySubject[subj.subject] !== undefined;
+                    const projection = simulateNextGrade({
+                      grades: subj.grades,
+                      nextValue: simVal,
+                      nextWeight: simWeight,
+                    });
+                    const deltaSign = projection.delta > 0 ? '+' : '';
+                    const deltaClass = projection.delta > 0
+                      ? 'text-success'
+                      : projection.delta < 0
+                        ? 'text-error'
+                        : 'text-on-surface-variant';
+
+                    return (
+                      <div
+                        data-testid={`grade-simulator-${subj.subject}`}
+                        className="rounded-xl bg-surface-container-low/80 border border-outline-variant/60 px-3.5 py-3 space-y-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-semibold text-on-surface">
+                              Simula prossimo voto:
+                            </span>
+                            <span
+                              data-testid={`grade-sim-value-${subj.subject}`}
+                              className="font-mono text-xs font-bold px-2 py-0.5 rounded-lg bg-primary-container text-on-primary-container tabular-nums"
+                            >
+                              {formatGradeDisplay(simVal)} ({simVal.toFixed(2)})
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-1">
+                            {[1, 1.5, 2].map(w => (
+                              <button
+                                key={w}
+                                type="button"
+                                onClick={() => setSimWeightBySubject(prev => ({ ...prev, [subj.subject]: w }))}
+                                className={`px-2 py-0.5 rounded-lg font-mono text-[10.5px] font-bold transition-colors ${
+                                  simWeight === w
+                                    ? 'bg-secondary-container text-on-secondary-container'
+                                    : 'bg-surface-container text-on-surface-variant hover:text-on-surface'
+                                }`}
+                              >
+                                ×{w}
+                              </button>
+                            ))}
+                            {hasAdjusted && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSimGradeBySubject(prev => {
+                                    const next = { ...prev };
+                                    delete next[subj.subject];
+                                    return next;
+                                  });
+                                  setSimWeightBySubject(prev => {
+                                    const next = { ...prev };
+                                    delete next[subj.subject];
+                                    return next;
+                                  });
+                                }}
+                                title="Ripristina simulatore"
+                                aria-label="Ripristina simulatore"
+                                className="btn-icon w-7 h-7 min-w-[28px] min-h-[28px] text-on-surface-variant"
+                              >
+                                <span className="icon text-[15px]">restart_alt</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <input
+                          type="range"
+                          min={1}
+                          max={10}
+                          step={0.25}
+                          value={simVal}
+                          onChange={e => setSimGradeBySubject(prev => ({
+                            ...prev,
+                            [subj.subject]: Number(e.target.value),
+                          }))}
+                          aria-label={`Simula prossimo voto in ${subj.subject}`}
+                          data-testid={`grade-sim-slider-${subj.subject}`}
+                          className="w-full h-6 accent-[var(--primary)] cursor-pointer"
+                        />
+
+                        <div className="flex items-center justify-between text-[11.5px] font-mono tabular-nums">
+                          <span className="text-on-surface-variant">
+                            Media simulata:
+                          </span>
+                          <span
+                            data-testid={`grade-sim-result-${subj.subject}`}
+                            className="font-bold text-on-surface"
+                          >
+                            {projection.currentAverage !== null
+                              ? `${formatAverage(projection.currentAverage)} → ${formatAverage(projection.simulatedAverage)} `
+                              : `${formatAverage(projection.simulatedAverage)} `}
+                            {projection.currentAverage !== null && (
+                              <span className={deltaClass}>
+                                ({deltaSign}{projection.delta.toFixed(2)})
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {/* Individual Grades List */}
                   {subj.grades.length > 0 && (
                     <div className="space-y-2">
@@ -777,6 +1184,247 @@ export default function StatsPage({
             })}
           </div>
         </div>
+      ) : section === 'absences' ? (
+        <div className="space-y-6" data-testid="absences-section">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center p-1 rounded-2xl sm:rounded-full bg-surface-container-highest gap-0.5">
+              {[
+                { id: 'all', label: 'Tutto' },
+                { id: 'absence', label: 'Assenze' },
+                { id: 'late', label: 'Ritardi' },
+                { id: 'early_exit', label: 'Uscite ant.' },
+              ].map(tab => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setAbsenceFilter(tab.id)}
+                  className={`px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
+                    absenceFilter === tab.id
+                      ? 'bg-surface-container-lowest text-primary shadow-xs'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              {onOpenAssistant && (
+                <button
+                  type="button"
+                  onClick={onOpenAssistant}
+                  className="btn-tonal px-3.5 py-2 min-h-[42px] text-xs font-semibold"
+                >
+                  <span className="icon text-[17px]">smart_toy</span>
+                  Chiedi all'Assistente
+                </button>
+              )}
+              {onAddAbsence && (
+                <button
+                  type="button"
+                  onClick={() => setAbsenceModal({ mode: 'add' })}
+                  data-testid="add-absence-btn"
+                  className="btn-primary px-4 py-2 min-h-[42px] text-xs sm:text-sm font-semibold"
+                >
+                  <span className="icon text-[18px]">add</span>
+                  Registra
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Absences KPI Grid */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <KpiCard
+              label="Giorni assenza"
+              value={absenceSummary.totalAbsenceDays}
+              icon="event_busy"
+              tone={absenceSummary.overLimit ? 'error' : 'primary'}
+              sub={`${absenceSummary.totalAbsenceHours} ore totali`}
+            />
+            <KpiCard
+              label="Ritardi"
+              value={absenceSummary.lateCount}
+              icon="schedule"
+              sub="ingressi posticipati"
+            />
+            <KpiCard
+              label="Uscite anticipate"
+              value={absenceSummary.earlyExitCount}
+              icon="logout"
+              tone={absenceSummary.unjustifiedCount > 0 ? 'error' : 'success'}
+              sub={`${absenceSummary.unjustifiedCount} da giustificare`}
+            />
+            <KpiCard
+              label="Margine annuale"
+              value={`${absenceSummary.remainingDays} gg`}
+              icon="verified_user"
+              tone={absenceSummary.overLimit ? 'error' : absenceSummary.nearLimit ? 'primary' : 'success'}
+              sub={`su ${absenceSummary.maxAbsences} consentiti`}
+            />
+          </div>
+
+          {/* Annual Threshold Progress + Editable Max Days */}
+          <div className="card-surface p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="font-mono text-[11px] font-bold tracking-[0.12em] text-on-surface-variant uppercase">
+                  SOGLIA MASSIMA ASSENZE
+                </div>
+                <div className="text-sm font-semibold text-on-surface mt-0.5 tabular-nums">
+                  {absenceSummary.totalAbsenceDays} / {absenceSummary.maxAbsences} giorni utilizzati ({absenceSummary.percentUsed}%)
+                </div>
+              </div>
+
+              {onUpdateMaxAbsences && (
+                <form onSubmit={saveMaxAbsThreshold} className="flex items-center gap-2">
+                  <label htmlFor="max-absences-input" className="text-xs text-on-surface-variant whitespace-nowrap">
+                    Limite annuo:
+                  </label>
+                  <input
+                    id="max-absences-input"
+                    type="number"
+                    min={1}
+                    max={250}
+                    value={maxAbsInput}
+                    onChange={e => setMaxAbsInput(e.target.value)}
+                    data-testid="max-absences-input"
+                    className="w-20 text-center font-mono text-xs py-1.5 px-2"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingMaxAbs}
+                    data-testid="save-max-absences-btn"
+                    className="btn-tonal px-3 py-1.5 min-h-[36px] text-xs font-semibold"
+                  >
+                    {savingMaxAbs ? '...' : 'Salva'}
+                  </button>
+                </form>
+              )}
+            </div>
+
+            <div className="h-2.5 rounded-full bg-surface-container-highest overflow-hidden">
+              <div
+                className="h-full rounded-full transition-all duration-300"
+                style={{
+                  width: `${Math.max(absenceSummary.totalAbsenceDays > 0 ? 4 : 0, absenceSummary.percentUsed)}%`,
+                  background: absenceSummary.overLimit
+                    ? 'var(--error)'
+                    : absenceSummary.nearLimit
+                      ? 'var(--warning)'
+                      : 'var(--primary)',
+                }}
+              />
+            </div>
+          </div>
+
+          {/* Absences / Delays List */}
+          {filteredAbsences.length === 0 ? (
+            <div className="card-surface p-8 text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-primary-container text-on-primary-container flex items-center justify-center mx-auto">
+                <span className="icon text-[24px]">event_available</span>
+              </div>
+              <div className="font-display font-bold text-lg text-on-surface">
+                Nessuna registrazione trovata
+              </div>
+              <p className="text-sm text-on-surface-variant max-w-md mx-auto">
+                Registra assenze, ritardi o uscite anticipate per monitorare la tua soglia annuale e ricordare le giustificazioni mancanti.
+              </p>
+              {onAddAbsence && (
+                <button
+                  type="button"
+                  onClick={() => setAbsenceModal({ mode: 'add' })}
+                  className="btn-primary px-5 py-2.5 min-h-[44px]"
+                >
+                  <span className="icon text-[18px]">add</span>
+                  Aggiungi registrazione
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {filteredAbsences.map(a => {
+                const kindMeta = ABSENCE_KINDS[a.kind] || ABSENCE_KINDS.absence;
+                return (
+                  <div
+                    key={a.id}
+                    data-testid={`absence-row-${a.id}`}
+                    className="card-surface px-4 py-3.5 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                          a.kind === 'absence'
+                            ? 'bg-error-container text-on-error-container'
+                            : 'bg-warning-container text-on-warning-container'
+                        }`}
+                      >
+                        <span className="icon text-[20px]">{kindMeta.icon}</span>
+                      </div>
+
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-semibold text-sm text-on-surface">
+                            {kindMeta.label}
+                          </span>
+                          <span className="font-mono text-xs text-on-surface-variant tabular-nums">
+                            · {fromIso(a.absence_date).toLocaleDateString('it-IT', { weekday: 'short', day: '2-digit', month: 'short' })}
+                          </span>
+                          <span className="font-mono text-xs text-on-surface-variant tabular-nums">
+                            · {a.hours || 1}h
+                          </span>
+                        </div>
+                        {(a.subject || a.note) && (
+                          <div className="text-xs text-on-surface-variant truncate mt-0.5">
+                            {a.subject ? `${a.subject}${a.note ? ' · ' : ''}` : ''}
+                            {a.note || ''}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {onEditAbsence && (
+                        <button
+                          type="button"
+                          onClick={() => onEditAbsence(a.id, {
+                            kind: a.kind || 'absence',
+                            absence_date: a.absence_date,
+                            hours: a.hours || 1,
+                            subject: a.subject || '',
+                            justified: !a.justified,
+                            note: a.note || '',
+                          })}
+                          data-testid={`toggle-justified-${a.id}`}
+                          className={`px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-semibold transition-colors ${
+                            a.justified
+                              ? 'bg-success-container text-on-success-container'
+                              : 'bg-error-container text-on-error-container'
+                          }`}
+                        >
+                          {a.justified ? 'Giustificata' : 'Da giustificare'}
+                        </button>
+                      )}
+
+                      {onEditAbsence && (
+                        <button
+                          type="button"
+                          onClick={() => setAbsenceModal({ mode: 'edit', absence: a })}
+                          className="btn-icon w-9 h-9 min-w-[36px] min-h-[36px] text-on-surface-variant"
+                          aria-label="Modifica registrazione"
+                          title="Modifica"
+                        >
+                          <span className="icon text-[18px]">edit</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       ) : (
         <>
           {/* 2x2 Mobile / 4-col Desktop KPI Grid */}
@@ -800,10 +1448,11 @@ export default function StatsPage({
               sub={grades.length ? `${grades.length} voti salvati` : 'Tocca Voti & Media'}
             />
             <KpiCard
-              label="Supplenze"
-              value={st.subs}
-              icon="swap_horiz"
-              sub={st.vacationDays ? `${st.vacationDays} gg vacanza` : `${st.freeHours} ore libere`}
+              label="Assenze"
+              value={`${absenceSummary.totalAbsenceDays} gg`}
+              icon="event_busy"
+              tone={absenceSummary.overLimit ? 'error' : 'primary'}
+              sub={absenceSummary.lateCount ? `${absenceSummary.lateCount} ritard${absenceSummary.lateCount === 1 ? 'o' : 'i'}` : `${st.subs} supplenze`}
             />
           </div>
 
@@ -999,6 +1648,23 @@ export default function StatsPage({
             }
           }}
           onDelete={onDeleteGrade}
+        />
+      )}
+
+      {absenceModal && (
+        <AbsenceModal
+          initialAbsence={absenceModal.mode === 'edit' ? absenceModal.absence : null}
+          defaultHours={settings?.hoursPerDay || 5}
+          slots={slots}
+          onClose={() => setAbsenceModal(null)}
+          onSave={async (payload) => {
+            if (absenceModal.mode === 'edit') {
+              await onEditAbsence(absenceModal.absence.id, payload);
+            } else {
+              await onAddAbsence(payload);
+            }
+          }}
+          onDelete={onDeleteAbsence}
         />
       )}
     </div>

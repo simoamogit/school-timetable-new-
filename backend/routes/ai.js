@@ -74,17 +74,58 @@ function toOpenAiTools() {
   }));
 }
 
-function buildGeminiContents(history, message) {
+const ALLOWED_IMAGE_MIME = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+]);
+
+function sanitizeImages(rawImages) {
+  if (!Array.isArray(rawImages)) return [];
+  const cleaned = [];
+  for (const item of rawImages.slice(0, 3)) {
+    if (!item || typeof item !== 'object') continue;
+    let mimeType = String(item.mimeType || '').trim().toLowerCase();
+    let data = String(item.data || '').trim();
+    const dataUrlMatch = /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i.exec(data);
+    if (dataUrlMatch) {
+      mimeType = dataUrlMatch[1].toLowerCase();
+      data = dataUrlMatch[2];
+    }
+    if (mimeType === 'image/jpg') mimeType = 'image/jpeg';
+    if (!ALLOWED_IMAGE_MIME.has(mimeType)) continue;
+    data = data.replace(/\s+/g, '');
+    if (!data || data.length > 5_600_000 || !/^[A-Za-z0-9+/=]+$/.test(data)) continue;
+    cleaned.push({ mimeType, data });
+  }
+  return cleaned;
+}
+
+function buildGeminiContents(history, message, images = []) {
   const rawTurns = [];
   for (const h of (Array.isArray(history) ? history : []).slice(-10)) {
     const text = String(h?.text || '').trim();
     if (!text) continue;
     rawTurns.push({
       role: h.role === 'assistant' ? 'model' : 'user',
-      text: text.slice(0, 2000),
+      parts: [{ text: text.slice(0, 2000) }],
     });
   }
-  rawTurns.push({ role: 'user', text: message });
+
+  const finalParts = [];
+  if (message) {
+    finalParts.push({ text: message });
+  }
+  for (const img of images) {
+    finalParts.push({
+      inlineData: {
+        mimeType: img.mimeType,
+        data: img.data,
+      },
+    });
+  }
+  rawTurns.push({ role: 'user', parts: finalParts });
 
   // Gemini expects the conversation to start with 'user' and prefers alternating roles
   while (rawTurns.length > 1 && rawTurns[0].role === 'model') {
@@ -95,15 +136,42 @@ function buildGeminiContents(history, message) {
   for (const turn of rawTurns) {
     const prev = contents[contents.length - 1];
     if (prev && prev.role === turn.role) {
-      prev.parts.push({ text: turn.text });
+      prev.parts.push(...turn.parts);
     } else {
-      contents.push({ role: turn.role, parts: [{ text: turn.text }] });
+      contents.push({ role: turn.role, parts: [...turn.parts] });
     }
   }
   return contents;
 }
 
-async function runGeminiAssistant({ userId, message, history, bundle }) {
+function buildOpenAiMessages(systemInstruction, history, message, images = []) {
+  const messages = [{ role: 'system', content: systemInstruction }];
+  for (const h of (Array.isArray(history) ? history : []).slice(-10)) {
+    if (!h?.text) continue;
+    messages.push({
+      role: h.role === 'assistant' ? 'assistant' : 'user',
+      content: String(h.text).slice(0, 2000),
+    });
+  }
+  if (images.length > 0) {
+    const parts = [];
+    if (message) {
+      parts.push({ type: 'text', text: message });
+    }
+    for (const img of images) {
+      parts.push({
+        type: 'image_url',
+        image_url: { url: `data:${img.mimeType};base64,${img.data}` },
+      });
+    }
+    messages.push({ role: 'user', content: parts });
+  } else {
+    messages.push({ role: 'user', content: message });
+  }
+  return messages;
+}
+
+async function runGeminiAssistant({ userId, message, images = [], history, bundle }) {
   const { GoogleGenAI, Type } = await import('@google/genai');
   const ai = new GoogleGenAI({
     apiKey: process.env.GEMINI_API_KEY,
@@ -117,12 +185,12 @@ async function runGeminiAssistant({ userId, message, history, bundle }) {
   const systemInstruction = buildSystemInstruction(bundle);
   const functionDeclarations = toGeminiFunctionDeclarations(Type);
 
-  const contents = buildGeminiContents(history, message);
+  const contents = buildGeminiContents(history, message, images);
 
   const actions = [];
   let mutated = false;
 
-  for (let round = 0; round < 6; round++) {
+  for (let round = 0; round < 10; round++) {
     const response = await ai.models.generateContent({
       model: 'gemini-4-hydrogen',
       contents,
@@ -173,7 +241,7 @@ async function runGeminiAssistant({ userId, message, history, bundle }) {
   };
 }
 
-async function runGeminiAssistantStream({ userId, message, history, bundle, emit, isAborted }) {
+async function runGeminiAssistantStream({ userId, message, images = [], history, bundle, emit, isAborted }) {
   const { GoogleGenAI, Type } = await import('@google/genai');
   const ai = new GoogleGenAI({
     apiKey: process.env.GEMINI_API_KEY,
@@ -187,15 +255,15 @@ async function runGeminiAssistantStream({ userId, message, history, bundle, emit
   const systemInstruction = buildSystemInstruction(bundle);
   const functionDeclarations = toGeminiFunctionDeclarations(Type);
 
-  const contents = buildGeminiContents(history, message);
+  const contents = buildGeminiContents(history, message, images);
 
   const actions = [];
   let mutated = false;
   let fullReply = '';
 
-  emit('status', { phase: 'thinking', label: 'Sto pensando...' });
+  emit('status', { phase: 'thinking', label: images.length ? 'Analizzo l’immagine...' : 'Sto pensando...' });
 
-  for (let round = 0; round < 6; round++) {
+  for (let round = 0; round < 10; round++) {
     if (isAborted()) return null;
 
     const stream = await ai.models.generateContentStream({
@@ -284,26 +352,18 @@ async function runGeminiAssistantStream({ userId, message, history, bundle, emit
   };
 }
 
-async function runLocalLlmAssistant({ userId, message, history, bundle }) {
+async function runLocalLlmAssistant({ userId, message, images = [], history, bundle }) {
   const baseUrl = String(process.env.LOCAL_LLM_URL || '').replace(/\/+$/, '');
   const model = process.env.LOCAL_LLM_MODEL || 'qwen2.5:7b';
   const systemInstruction = buildSystemInstruction(bundle);
   const tools = toOpenAiTools();
 
-  const messages = [{ role: 'system', content: systemInstruction }];
-  for (const h of history.slice(-10)) {
-    if (!h?.text) continue;
-    messages.push({
-      role: h.role === 'assistant' ? 'assistant' : 'user',
-      content: String(h.text).slice(0, 2000),
-    });
-  }
-  messages.push({ role: 'user', content: message });
+  const messages = buildOpenAiMessages(systemInstruction, history, message, images);
 
   const actions = [];
   let mutated = false;
 
-  for (let round = 0; round < 6; round++) {
+  for (let round = 0; round < 10; round++) {
     const res = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -366,29 +426,21 @@ async function runLocalLlmAssistant({ userId, message, history, bundle }) {
   };
 }
 
-async function runLocalLlmAssistantStream({ userId, message, history, bundle, emit, isAborted }) {
+async function runLocalLlmAssistantStream({ userId, message, images = [], history, bundle, emit, isAborted }) {
   const baseUrl = String(process.env.LOCAL_LLM_URL || '').replace(/\/+$/, '');
   const model = process.env.LOCAL_LLM_MODEL || 'qwen2.5:7b';
   const systemInstruction = buildSystemInstruction(bundle);
   const tools = toOpenAiTools();
 
-  const messages = [{ role: 'system', content: systemInstruction }];
-  for (const h of history.slice(-10)) {
-    if (!h?.text) continue;
-    messages.push({
-      role: h.role === 'assistant' ? 'assistant' : 'user',
-      content: String(h.text).slice(0, 2000),
-    });
-  }
-  messages.push({ role: 'user', content: message });
+  const messages = buildOpenAiMessages(systemInstruction, history, message, images);
 
   const actions = [];
   let mutated = false;
   let fullReply = '';
 
-  emit('status', { phase: 'thinking', label: 'Sto pensando...' });
+  emit('status', { phase: 'thinking', label: images.length ? 'Analizzo l’immagine...' : 'Sto pensando...' });
 
-  for (let round = 0; round < 6; round++) {
+  for (let round = 0; round < 10; round++) {
     if (isAborted()) return null;
 
     const res = await fetch(`${baseUrl}/chat/completions`, {
@@ -555,16 +607,24 @@ const aiHourlyLimit = rateLimit({
   keyGenerator: req => `ai-h:${req.user?.id || req.ip}`,
 });
 
+const DEFAULT_IMAGE_PROMPT = 'Analizza questa immagine e aiuta lo studente con il suo orario, compiti, verifiche o voti.';
+
 router.post('/chat', aiMinuteLimit, aiHourlyLimit, async (req, res) => {
-  const message = String(req.body?.message || '').trim();
+  const rawMessage = String(req.body?.message || '').trim();
+  const rawImages = req.body?.images;
+  const images = sanitizeImages(rawImages);
   const history = Array.isArray(req.body?.history) ? req.body.history : [];
 
-  if (!message) {
+  if (Array.isArray(rawImages) && rawImages.length > 0 && images.length === 0) {
+    return res.status(400).json({ error: 'Formato immagine non valido o file troppo grande' });
+  }
+  if (!rawMessage && images.length === 0) {
     return res.status(400).json({ error: 'Messaggio vuoto' });
   }
-  if (message.length > 2000) {
+  if (rawMessage.length > 2000) {
     return res.status(400).json({ error: 'Messaggio troppo lungo (max 2000 caratteri)' });
   }
+  const message = rawMessage || DEFAULT_IMAGE_PROMPT;
 
   const hasLocal = Boolean(process.env.LOCAL_LLM_URL);
   const hasGemini = Boolean(process.env.GEMINI_API_KEY);
@@ -578,8 +638,8 @@ router.post('/chat', aiMinuteLimit, aiHourlyLimit, async (req, res) => {
   try {
     const bundle = await fetchTimetableBundle(req.user.id, { runCleanupInBackground: false });
     const out = hasLocal
-      ? await runLocalLlmAssistant({ userId: req.user.id, message, history, bundle })
-      : await runGeminiAssistant({ userId: req.user.id, message, history, bundle });
+      ? await runLocalLlmAssistant({ userId: req.user.id, message, images, history, bundle })
+      : await runGeminiAssistant({ userId: req.user.id, message, images, history, bundle });
 
     let updatedBundle = null;
     if (out.mutated) {
@@ -592,6 +652,7 @@ router.post('/chat', aiMinuteLimit, aiHourlyLimit, async (req, res) => {
       mutated: out.mutated,
       provider: out.provider,
       timetableData: updatedBundle,
+      ...(out.mutated ? { undoSnapshot: bundle } : {}),
     });
   } catch (err) {
     console.error('AI assistant error:', err);
@@ -601,15 +662,21 @@ router.post('/chat', aiMinuteLimit, aiHourlyLimit, async (req, res) => {
 });
 
 router.post('/chat/stream', aiMinuteLimit, aiHourlyLimit, async (req, res) => {
-  const message = String(req.body?.message || '').trim();
+  const rawMessage = String(req.body?.message || '').trim();
+  const rawImages = req.body?.images;
+  const images = sanitizeImages(rawImages);
   const history = Array.isArray(req.body?.history) ? req.body.history : [];
 
-  if (!message) {
+  if (Array.isArray(rawImages) && rawImages.length > 0 && images.length === 0) {
+    return res.status(400).json({ error: 'Formato immagine non valido o file troppo grande' });
+  }
+  if (!rawMessage && images.length === 0) {
     return res.status(400).json({ error: 'Messaggio vuoto' });
   }
-  if (message.length > 2000) {
+  if (rawMessage.length > 2000) {
     return res.status(400).json({ error: 'Messaggio troppo lungo (max 2000 caratteri)' });
   }
+  const message = rawMessage || DEFAULT_IMAGE_PROMPT;
 
   const hasLocal = Boolean(process.env.LOCAL_LLM_URL);
   const hasGemini = Boolean(process.env.GEMINI_API_KEY);
@@ -646,8 +713,8 @@ router.post('/chat/stream', aiMinuteLimit, aiHourlyLimit, async (req, res) => {
   try {
     const bundle = await fetchTimetableBundle(req.user.id, { runCleanupInBackground: false });
     const out = hasLocal
-      ? await runLocalLlmAssistantStream({ userId: req.user.id, message, history, bundle, emit, isAborted })
-      : await runGeminiAssistantStream({ userId: req.user.id, message, history, bundle, emit, isAborted });
+      ? await runLocalLlmAssistantStream({ userId: req.user.id, message, images, history, bundle, emit, isAborted })
+      : await runGeminiAssistantStream({ userId: req.user.id, message, images, history, bundle, emit, isAborted });
 
     if (isAborted()) {
       if (!res.writableEnded) res.end();
@@ -670,6 +737,7 @@ router.post('/chat/stream', aiMinuteLimit, aiHourlyLimit, async (req, res) => {
       mutated: out.mutated,
       provider: out.provider,
       timetableData: updatedBundle,
+      ...(out.mutated ? { undoSnapshot: bundle } : {}),
     });
     if (!res.writableEnded) res.end();
   } catch (err) {
@@ -677,6 +745,168 @@ router.post('/chat/stream', aiMinuteLimit, aiHourlyLimit, async (req, res) => {
     const { friendly } = formatAiError(err);
     emit('error', { error: friendly });
     if (!res.writableEnded) res.end();
+  }
+});
+
+router.post('/undo', async (req, res) => {
+  const snapshot = req.body?.snapshot;
+  if (
+    !snapshot
+    || typeof snapshot !== 'object'
+    || !snapshot.settings
+    || !Array.isArray(snapshot.slots)
+    || !Array.isArray(snapshot.notes)
+    || !Array.isArray(snapshot.substitutions)
+  ) {
+    return res.status(400).json({ error: 'Snapshot non valido per il ripristino' });
+  }
+
+  const s = snapshot.settings;
+  const userId = req.user.id;
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    await client.query(
+      'UPDATE user_settings SET school_days=$1, hours_per_day=$2, setup_complete=1 WHERE user_id=$3',
+      [JSON.stringify(Array.isArray(s.schoolDays) ? s.schoolDays : []), Number(s.hoursPerDay) || 6, userId]
+    );
+    await client.query(
+      'UPDATE user_settings SET hidden_hours=$1 WHERE user_id=$2',
+      [JSON.stringify(Array.isArray(s.hiddenHours) ? s.hiddenHours : []), userId]
+    );
+    await client.query('UPDATE user_settings SET locked=$1 WHERE user_id=$2', [s.locked ? 1 : 0, userId]);
+    if (s.theme === 'dark' || s.theme === 'light') {
+      await client.query('UPDATE user_settings SET theme=$1 WHERE user_id=$2', [s.theme, userId]);
+    }
+    if (s.avatarColor) {
+      await client.query('UPDATE user_settings SET avatar_color=$1 WHERE user_id=$2', [s.avatarColor, userId]);
+    }
+    if (s.bellSchedule !== undefined) {
+      await client.query(
+        'UPDATE user_settings SET bell_schedule=$1 WHERE user_id=$2',
+        [JSON.stringify(s.bellSchedule || { default: [], byDay: {} }), userId]
+      );
+    }
+    if (Number.isInteger(Number(s.maxAbsences)) && Number(s.maxAbsences) >= 1) {
+      await client.query('UPDATE user_settings SET max_absences=$1 WHERE user_id=$2', [Number(s.maxAbsences), userId]);
+    }
+
+    await client.query('DELETE FROM packed_items WHERE user_id=$1', [userId]);
+    await client.query('DELETE FROM materials WHERE user_id=$1', [userId]);
+    await client.query('DELETE FROM slots WHERE user_id=$1', [userId]);
+    await client.query('DELETE FROM notes WHERE user_id=$1', [userId]);
+    await client.query('DELETE FROM substitutions WHERE user_id=$1', [userId]);
+    await client.query('DELETE FROM vacations WHERE user_id=$1', [userId]);
+    await client.query('DELETE FROM grades WHERE user_id=$1', [userId]);
+    await client.query('DELETE FROM absences WHERE user_id=$1', [userId]);
+    await client.query('DELETE FROM share_tokens WHERE user_id=$1', [userId]);
+
+    for (const sl of snapshot.slots) {
+      await client.query(
+        `INSERT INTO slots (user_id, day, hour, subject, color, slot_type, room) VALUES ($1,$2,$3,$4,$5,$6,$7)
+         ON CONFLICT (user_id, day, hour) DO UPDATE SET subject=EXCLUDED.subject, color=EXCLUDED.color, slot_type=EXCLUDED.slot_type, room=EXCLUDED.room`,
+        [userId, sl.day, sl.hour, sl.subject || '', sl.color || '#2563eb', sl.slot_type || 'subject', sl.room || '']
+      );
+    }
+
+    for (const n of snapshot.notes) {
+      await client.query(
+        'INSERT INTO notes (user_id, day, hour, content, note_date, kind, done, subject) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',
+        [userId, n.day, n.hour, n.content, n.note_date || null, n.kind || 'note', Boolean(n.done), n.subject || null]
+      );
+    }
+
+    for (const sub of snapshot.substitutions) {
+      await client.query(
+        'INSERT INTO substitutions (user_id, day, hour, hour_to, substitute, sub_date, note) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
+        [userId, sub.day, sub.hour, sub.hour_to || sub.hour, sub.substitute, sub.sub_date, sub.note || '']
+      );
+    }
+
+    if (Array.isArray(snapshot.vacations)) {
+      for (const v of snapshot.vacations) {
+        await client.query(
+          'INSERT INTO vacations (user_id, name, start_date, end_date, color) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+          [userId, v.name, v.start_date, v.end_date, v.color || '#7c3aed']
+        );
+      }
+    }
+
+    const materialIdMap = new Map();
+    if (Array.isArray(snapshot.materials)) {
+      for (const m of snapshot.materials) {
+        const ins = await client.query(
+          'INSERT INTO materials (user_id, subject, item, day, hour) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+          [userId, m.subject, m.item, m.day || null, m.hour ?? null]
+        );
+        if (m.id !== undefined && ins.rows[0]?.id !== undefined) {
+          materialIdMap.set(Number(m.id), Number(ins.rows[0].id));
+        }
+      }
+    }
+
+    if (Array.isArray(snapshot.packedItems)) {
+      for (const p of snapshot.packedItems) {
+        const mappedMatId = materialIdMap.get(Number(p.material_id));
+        if (!mappedMatId) continue;
+        await client.query(
+          `INSERT INTO packed_items (user_id, material_id, pack_date, packed) VALUES ($1,$2,$3,$4)
+           ON CONFLICT (user_id, material_id, pack_date) DO UPDATE SET packed=EXCLUDED.packed`,
+          [userId, mappedMatId, p.pack_date, Boolean(p.packed)]
+        );
+      }
+    }
+
+    if (Array.isArray(snapshot.grades)) {
+      for (const g of snapshot.grades) {
+        await client.query(
+          'INSERT INTO grades (user_id, subject, value, weight, kind, grade_date, period, note) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
+          [
+            userId,
+            g.subject,
+            Number(g.value),
+            Number(g.weight ?? 1),
+            g.kind || 'scritto',
+            g.grade_date,
+            Number(g.period ?? 1),
+            g.note || '',
+          ]
+        );
+      }
+    }
+
+    if (Array.isArray(snapshot.absences)) {
+      for (const a of snapshot.absences) {
+        await client.query(
+          'INSERT INTO absences (user_id, kind, absence_date, hours, subject, justified, note) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
+          [
+            userId,
+            a.kind || 'absence',
+            a.absence_date,
+            Number(a.hours ?? 1),
+            a.subject || '',
+            Boolean(a.justified),
+            a.note || '',
+          ]
+        );
+      }
+    }
+
+    if (snapshot.shareToken && /^[a-f0-9]{16,64}$/.test(String(snapshot.shareToken))) {
+      await client.query('INSERT INTO share_tokens (user_id, token) VALUES ($1, $2)', [userId, snapshot.shareToken]);
+    }
+
+    await client.query('COMMIT');
+    const timetableData = await fetchTimetableBundle(userId, { runCleanupInBackground: false });
+    res.json({ ok: true, timetableData });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('AI undo error:', err);
+    res.status(500).json({ error: 'Impossibile ripristinare lo stato precedente' });
+  } finally {
+    client.release();
   }
 });
 
@@ -692,6 +922,9 @@ function parseStoredMessages(raw) {
       role: m?.role === 'user' ? 'user' : 'assistant',
       text: String(m?.text || '').slice(0, 8000),
       ...(m?.thinkingText ? { thinkingText: String(m.thinkingText).slice(0, 3000) } : {}),
+      ...(Number.isInteger(Number(m?.imageCount)) && Number(m.imageCount) > 0
+        ? { imageCount: Math.min(3, Number(m.imageCount)) }
+        : {}),
       ...(Array.isArray(m?.actions) && m.actions.length > 0
         ? { actions: m.actions.slice(0, 20).map(a => String(a).slice(0, 300)) }
         : {}),
@@ -728,8 +961,8 @@ router.put('/chats/:id', async (req, res) => {
     return res.status(400).json({ error: 'ID chat non valido' });
   }
   const cleanMessages = parseStoredMessages(req.body?.messages);
-  const firstUserMsg = cleanMessages.find(m => m.role === 'user' && m.text)?.text || '';
-  const rawTitle = String(req.body?.title || firstUserMsg || 'Nuova chat').trim();
+  const firstUserMsg = cleanMessages.find(m => m.role === 'user' && (m.text || m.imageCount))?.text || '';
+  const rawTitle = String(req.body?.title || firstUserMsg || 'Foto allegata').trim();
   const title = (rawTitle.slice(0, 80) || 'Nuova chat');
 
   try {

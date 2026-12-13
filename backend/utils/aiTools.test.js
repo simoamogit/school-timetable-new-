@@ -200,4 +200,41 @@ test('AI assistant tools edit, toggle, swap, and delete every platform entity cl
   assert.equal(shareRevoke.ok, true);
   bundle = await fetchTimetableBundle(userId, { runCleanupInBackground: false });
   assert.equal(bundle.shareToken, null);
+
+  // Absences: add, update, context summary, delete
+  const aAdd = await executeToolCall(userId, 'add_absence', {
+    kind: 'absence',
+    absence_date: '2099-05-10',
+    hours: 5,
+    justified: false,
+    note: 'Influenza',
+  });
+  assert.equal(aAdd.ok, true);
+  const aLate = await executeToolCall(userId, 'add_absence', {
+    kind: 'late',
+    absence_date: '2099-05-12',
+    hours: 1,
+    subject: 'Italiano',
+    justified: false,
+  });
+  assert.equal(aLate.ok, true);
+  const aUpd = await executeToolCall(userId, 'update_absence', {
+    absence_id: aAdd.id,
+    justified: true,
+  });
+  assert.equal(aUpd.ok, true);
+
+  bundle = await fetchTimetableBundle(userId, { runCleanupInBackground: false });
+  assert.equal(bundle.absences.length, 2);
+  const ctxAfterAbs = buildStudentContextSummary(bundle);
+  assert.equal(ctxAfterAbs.absencesSummary.totalAbsenceDays, 1);
+  assert.equal(ctxAfterAbs.absencesSummary.totalAbsenceHours, 5);
+  assert.equal(ctxAfterAbs.absencesSummary.lateCount, 1);
+  assert.equal(ctxAfterAbs.absencesSummary.unjustifiedCount, 1);
+
+  const aDel1 = await executeToolCall(userId, 'delete_absence', { absence_id: aAdd.id });
+  const aDel2 = await executeToolCall(userId, 'delete_absence', { absence_id: aLate.id });
+  assert.equal(aDel1.ok, true);
+  assert.equal(aDel2.ok, true);
 });
+

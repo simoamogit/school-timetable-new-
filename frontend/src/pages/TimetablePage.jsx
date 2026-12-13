@@ -2238,6 +2238,7 @@ export default function TimetablePage({
   const [materials, setMaterials] = useState(() => initialData?.materials || []);
   const [packedItems, setPackedItems] = useState(() => initialData?.packedItems || []);
   const [grades, setGrades] = useState(() => initialData?.grades || []);
+  const [absences, setAbsences] = useState(() => initialData?.absences || []);
   const [showAssistant, setShowAssistant] = useState(false);
   const [assistantMode, setAssistantMode] = useState('modal');
   const openAssistantModal = useCallback(() => {
@@ -2302,6 +2303,7 @@ export default function TimetablePage({
     setMaterials(data.materials || []);
     setPackedItems(data.packedItems || []);
     setGrades(data.grades || []);
+    setAbsences(data.absences || []);
     if (data.shareToken !== undefined) setShareToken(data.shareToken || null);
   }, []);
 
@@ -2352,9 +2354,10 @@ export default function TimetablePage({
       materials,
       packedItems,
       grades,
+      absences,
       shareToken,
     });
-  }, [user?.username, settings, isLocked, hiddenHours, avatarColor, theme, slots, notes, substitutions, vacations, materials, packedItems, grades, shareToken]);
+  }, [user?.username, settings, isLocked, hiddenHours, avatarColor, theme, slots, notes, substitutions, vacations, materials, packedItems, grades, absences, shareToken]);
 
   useEffect(() => {
     const handler = (e) => {
@@ -2604,13 +2607,76 @@ export default function TimetablePage({
     showSnackbar('Voto eliminato');
   };
 
-  const handleAssistantMutated = (bundle) => {
+  const handleAddAbsence = async (data) => {
+    markMutated();
+    const res = await api.post('/timetable/absences', data);
+    const saved = res.data?.absence || { ...data, id: res.data?.id };
+    markMutated();
+    setAbsences(prev => [saved, ...prev]);
+    const label = saved.kind === 'late' ? 'Ritardo registrato' : saved.kind === 'early_exit' ? 'Uscita anticipata registrata' : 'Assenza registrata';
+    showSnackbar(label);
+  };
+
+  const handleEditAbsence = async (id, data) => {
+    markMutated();
+    const res = await api.put(`/timetable/absences/${id}`, data);
+    const updated = res.data?.absence || { ...data, id };
+    markMutated();
+    setAbsences(prev => prev.map(a => Number(a.id) === Number(id) ? { ...a, ...updated } : a));
+    showSnackbar('Voce aggiornata');
+  };
+
+  const handleDeleteAbsence = async (id) => {
+    markMutated();
+    await api.delete(`/timetable/absences/${id}`);
+    markMutated();
+    setAbsences(prev => prev.filter(a => Number(a.id) !== Number(id)));
+    showSnackbar('Voce eliminata');
+  };
+
+  const handleUpdateMaxAbsences = async (maxAbsences) => {
+    markMutated();
+    const res = await api.post('/timetable/settings/max-absences', { maxAbsences });
+    const saved = Number(res.data?.maxAbsences || maxAbsences);
+    markMutated();
+    setSettings(prev => (prev ? { ...prev, maxAbsences: saved } : prev));
+    showSnackbar(`Soglia annuale impostata a ${saved} giorni`);
+  };
+
+  const handleUndoAiSnapshot = async (snapshot) => {
+    if (!snapshot) return false;
+    markMutated();
+    const res = await api.post('/ai/undo', { snapshot });
+    const restored = res.data?.timetableData;
+    if (!isValidTimetableBundle(restored)) return false;
+    markMutated();
+    applyBundle(restored);
+    writeTimetableCache(user?.username, restored);
+    if (restored.settings?.theme && restored.settings.theme !== theme && onThemeChange) {
+      onThemeChange(restored.settings.theme);
+    }
+    showSnackbar('Modifiche AI annullate');
+    return true;
+  };
+
+  const handleAssistantMutated = (bundle, undoSnapshot = null) => {
     if (!isValidTimetableBundle(bundle)) return;
     markMutated();
     applyBundle(bundle);
     writeTimetableCache(user?.username, bundle);
     if (bundle.settings?.theme && bundle.settings.theme !== theme && onThemeChange) {
       onThemeChange(bundle.settings.theme);
+    }
+    if (undoSnapshot) {
+      showSnackbar('Modifiche AI applicate', {
+        actionLabel: 'Annulla',
+        duration: 9000,
+        onAction: () => {
+          handleUndoAiSnapshot(undoSnapshot).catch(() => {
+            showSnackbar('Impossibile annullare le modifiche AI');
+          });
+        },
+      });
     }
   };
 
@@ -3040,12 +3106,18 @@ export default function TimetablePage({
             vacations={vacations}
             hiddenHours={hiddenHours}
             grades={grades}
+            absences={absences}
+            maxAbsences={settings?.maxAbsences || 50}
             onToggleTask={handleToggleTask}
             onEditNote={n => setQuickEditTask(n)}
             onOpenTasks={() => chooseView('tasks')}
             onAddGrade={handleAddGrade}
             onEditGrade={handleEditGrade}
             onDeleteGrade={handleDeleteGrade}
+            onAddAbsence={handleAddAbsence}
+            onEditAbsence={handleEditAbsence}
+            onDeleteAbsence={handleDeleteAbsence}
+            onUpdateMaxAbsences={handleUpdateMaxAbsences}
             onOpenAssistant={openAssistantModal}
           />
         ) : timetableHidden ? (
@@ -3742,6 +3814,7 @@ export default function TimetablePage({
             setAssistantMode('modal');
           }}
           onApplyBundle={handleAssistantMutated}
+          onUndoSnapshot={handleUndoAiSnapshot}
         />
       )}
     </div>

@@ -103,7 +103,7 @@ export function sanitizeMessagesForStorage(messages) {
   return messages
     .filter(m => !m?.streaming)
     .slice(-60)
-    .map(({ streaming, ...rest }) => rest);
+    .map(({ streaming, undoSnapshot, imagePreviews, ...rest }) => rest);
 }
 
 export function readSavedChats(username, storage = defaultStorage()) {

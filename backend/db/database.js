@@ -17,6 +17,7 @@ function createMockDb() {
     materials: [],
     packed_items: [],
     grades: [],
+    absences: [],
     ai_chats: [],
   };
   const seq = {
@@ -31,6 +32,7 @@ function createMockDb() {
     materials: 1,
     packed_items: 1,
     grades: 1,
+    absences: 1,
   };
 
   async function query(rawSql, params = []) {
@@ -115,6 +117,7 @@ function createMockDb() {
         avatar_color: '#2563eb',
         hidden_hours: '[]',
         bell_schedule: '[]',
+        max_absences: 50,
       });
       return { rows: [{ id }] };
     }
@@ -166,6 +169,11 @@ function createMockDb() {
     if (upper.startsWith('UPDATE USER_SETTINGS SET BELL_SCHEDULE=')) {
       const [bell_schedule, user_id] = params;
       tables.user_settings.forEach(s => { if (s.user_id == user_id) s.bell_schedule = bell_schedule; });
+      return { rows: [] };
+    }
+    if (upper.startsWith('UPDATE USER_SETTINGS SET MAX_ABSENCES=')) {
+      const [max_absences, user_id] = params;
+      tables.user_settings.forEach(s => { if (s.user_id == user_id) s.max_absences = Number(max_absences); });
       return { rows: [] };
     }
 
@@ -587,6 +595,58 @@ function createMockDb() {
       return { rows: [] };
     }
 
+    // --- ABSENCES ---
+    if (upper.startsWith('SELECT') && upper.includes('FROM ABSENCES WHERE USER_ID=$1')) {
+      const rows = tables.absences
+        .filter(a => a.user_id == params[0])
+        .map(r => ({ ...r }))
+        .sort((a, b) => String(b.absence_date).localeCompare(String(a.absence_date)) || b.id - a.id);
+      return { rows };
+    }
+    if (upper.startsWith('INSERT INTO ABSENCES')) {
+      const [user_id, kind, absence_date, hours, subject, justified, note] = params;
+      const id = seq.absences++;
+      const row = {
+        id,
+        user_id: Number(user_id),
+        kind: kind || 'absence',
+        absence_date,
+        hours: Number(hours ?? 1),
+        subject: subject || '',
+        justified: Boolean(justified),
+        note: note || '',
+        created_at: new Date().toISOString(),
+      };
+      tables.absences.push(row);
+      return { rows: [{ ...row }] };
+    }
+    if (upper.startsWith('UPDATE ABSENCES SET')) {
+      const [kind, absence_date, hours, subject, justified, note, id, user_id] = params;
+      const a = tables.absences.find(x => x.id == id && x.user_id == user_id);
+      if (!a) return { rows: [] };
+      a.kind = kind || 'absence';
+      a.absence_date = absence_date;
+      a.hours = Number(hours ?? 1);
+      a.subject = subject || '';
+      a.justified = Boolean(justified);
+      a.note = note || '';
+      return { rows: [{ ...a }] };
+    }
+    if (upper.startsWith('DELETE FROM ABSENCES WHERE ID=$1 AND USER_ID=$2')) {
+      const [id, user_id] = params;
+      const removed = [];
+      tables.absences = tables.absences.filter(a => {
+        const match = a.id == id && a.user_id == user_id;
+        if (match) removed.push({ ...a });
+        return !match;
+      });
+      return { rows: removed };
+    }
+    if (upper.startsWith('DELETE FROM ABSENCES WHERE USER_ID=$1')) {
+      tables.absences = tables.absences.filter(a => a.user_id != params[0]);
+      return { rows: [] };
+    }
+
     // --- AI_CHATS ---
     if (upper.startsWith('SELECT') && upper.includes('FROM AI_CHATS WHERE USER_ID=$1')) {
       const rows = tables.ai_chats
@@ -754,6 +814,8 @@ async function initDB() {
         `CREATE TABLE IF NOT EXISTS materials (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), subject TEXT NOT NULL, item TEXT NOT NULL, day TEXT, hour INTEGER, created_at TIMESTAMPTZ DEFAULT NOW())`,
         `CREATE TABLE IF NOT EXISTS packed_items (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), material_id INTEGER NOT NULL REFERENCES materials(id) ON DELETE CASCADE, pack_date TEXT NOT NULL, packed BOOLEAN NOT NULL DEFAULT TRUE, UNIQUE(user_id, material_id, pack_date))`,
         `CREATE TABLE IF NOT EXISTS grades (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), subject TEXT NOT NULL, value NUMERIC(4,2) NOT NULL, weight NUMERIC(4,2) NOT NULL DEFAULT 1, kind TEXT NOT NULL DEFAULT 'scritto', grade_date TEXT NOT NULL, period INTEGER NOT NULL DEFAULT 1, note TEXT DEFAULT '', created_at TIMESTAMPTZ DEFAULT NOW())`,
+        `CREATE TABLE IF NOT EXISTS absences (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL DEFAULT 'absence', absence_date TEXT NOT NULL, hours INTEGER NOT NULL DEFAULT 1, subject TEXT DEFAULT '', justified BOOLEAN NOT NULL DEFAULT FALSE, note TEXT DEFAULT '', created_at TIMESTAMPTZ DEFAULT NOW())`,
+        `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS max_absences INTEGER DEFAULT 50`,
         `CREATE TABLE IF NOT EXISTS ai_chats (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), title TEXT NOT NULL, messages TEXT NOT NULL DEFAULT '[]', updated_at TIMESTAMPTZ DEFAULT NOW(), created_at TIMESTAMPTZ DEFAULT NOW())`,
         `ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT`,
         `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL`,
@@ -764,12 +826,13 @@ async function initDB() {
         `CREATE INDEX IF NOT EXISTS idx_materials_user ON materials(user_id)`,
         `CREATE INDEX IF NOT EXISTS idx_packed_user ON packed_items(user_id)`,
         `CREATE INDEX IF NOT EXISTS idx_grades_user ON grades(user_id)`,
+        `CREATE INDEX IF NOT EXISTS idx_absences_user ON absences(user_id)`,
         `CREATE INDEX IF NOT EXISTS idx_ai_chats_user ON ai_chats(user_id)`,
       ];
       await Promise.all(migrations.map(m => client.query(m).catch(() => {})));
 
       await Promise.all(
-        ['users', 'user_settings', 'slots', 'notes', 'substitutions', 'change_log', 'share_tokens', 'vacations', 'materials', 'packed_items', 'grades', 'ai_chats']
+        ['users', 'user_settings', 'slots', 'notes', 'substitutions', 'change_log', 'share_tokens', 'vacations', 'materials', 'packed_items', 'grades', 'absences', 'ai_chats']
           .map(t => client.query(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`).catch(() => {}))
       );
 

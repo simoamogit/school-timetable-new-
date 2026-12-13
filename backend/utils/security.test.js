@@ -211,3 +211,141 @@ test('POST /api/ai/chat/stream delivers full SSE events without aborting when PO
   }
 });
 
+test('POST /api/ai/chat/stream forwards image parts, emits undoSnapshot on mutation, and POST /api/ai/undo restores state cleanly', async () => {
+  let receivedImagePart = false;
+  let roundCount = 0;
+
+  const llmSrv = http.createServer((req, res) => {
+    if (req.url === '/chat/completions' && req.method === 'POST') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', () => {
+        roundCount += 1;
+        const parsed = JSON.parse(body || '{}');
+        const userMsg = (parsed.messages || []).find(m => m.role === 'user');
+        if (Array.isArray(userMsg?.content) && userMsg.content.some(p => p.type === 'image_url' && String(p.image_url?.url || '').startsWith('data:image/png;base64,'))) {
+          receivedImagePart = true;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        if (roundCount === 1) {
+          res.end(JSON.stringify({
+            choices: [{
+              message: {
+                role: 'assistant',
+                content: null,
+                tool_calls: [{
+                  id: 'call_1',
+                  type: 'function',
+                  function: {
+                    name: 'upsert_slot',
+                    arguments: JSON.stringify({ day: 'Lunedì', hour: 2, subject: 'Fisica', room: 'Lab 1' }),
+                  },
+                }],
+              },
+            }],
+          }));
+          return;
+        }
+        res.end(JSON.stringify({
+          choices: [{
+            message: {
+              role: 'assistant',
+              content: 'Ho aggiornato Lunedì 2ª ora con Fisica.',
+            },
+          }],
+        }));
+      });
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  await new Promise(resolve => llmSrv.listen(0, '127.0.0.1', resolve));
+  const { port: llmPort } = llmSrv.address();
+  const prevLocalUrl = process.env.LOCAL_LLM_URL;
+  process.env.LOCAL_LLM_URL = `http://127.0.0.1:${llmPort}`;
+
+  const { srv, baseUrl } = await createTestServer();
+  try {
+    const uname = `undo_${Date.now()}`;
+    const reg = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: uname, email: `${uname}@example.com`, password: 'Password123!' }),
+    }).then(r => r.json());
+    const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${reg.token}` };
+
+    // Seed initial timetable state (settings + slot + material + packedItem + absence)
+    await fetch(`${baseUrl}/api/timetable/settings`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ schoolDays: ['Lunedì', 'Martedì'], hoursPerDay: 6 }),
+    });
+    await fetch(`${baseUrl}/api/timetable/slots`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ day: 'Lunedì', hour: 1, subject: 'Matematica', color: '#2563eb', slot_type: 'subject', room: '1A' }),
+    });
+    const matRes = await fetch(`${baseUrl}/api/timetable/materials`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ subject: 'Matematica', item: 'Quaderno' }),
+    }).then(r => r.json());
+    await fetch(`${baseUrl}/api/timetable/materials/pack`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ materialId: matRes.id, packDate: '2026-12-14', packed: true }),
+    });
+    const absRes = await fetch(`${baseUrl}/api/timetable/absences`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ kind: 'late', absence_date: '2026-12-10', hours: 1, subject: 'Matematica', justified: false }),
+    }).then(r => r.json());
+    assert.ok(absRes.id);
+
+    // Send image-only prompt to stream endpoint
+    const tinypngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const streamRes = await fetch(`${baseUrl}/api/ai/chat/stream`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        message: '',
+        images: [{ mimeType: 'image/png', data: tinypngBase64 }],
+        history: [],
+      }),
+    });
+    assert.equal(streamRes.status, 200);
+    const rawSse = await streamRes.text();
+    assert.equal(receivedImagePart, true);
+
+    const doneMatch = rawSse.match(/event: done\ndata: (.+)\n\n/);
+    assert.ok(doneMatch);
+    const donePayload = JSON.parse(doneMatch[1]);
+    assert.equal(donePayload.mutated, true);
+    assert.ok(donePayload.undoSnapshot);
+    assert.equal(donePayload.timetableData.slots.length, 2);
+
+    // Undo mutation via POST /api/ai/undo
+    const undoRes = await fetch(`${baseUrl}/api/ai/undo`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ snapshot: donePayload.undoSnapshot }),
+    }).then(r => r.json());
+
+    assert.equal(undoRes.ok, true);
+    assert.equal(undoRes.timetableData.slots.length, 1);
+    assert.equal(undoRes.timetableData.slots[0].subject, 'Matematica');
+    assert.equal(undoRes.timetableData.materials.length, 1);
+    assert.equal(undoRes.timetableData.packedItems.length, 1);
+    assert.equal(undoRes.timetableData.packedItems[0].material_id, undoRes.timetableData.materials[0].id);
+    assert.equal(undoRes.timetableData.absences.length, 1);
+    assert.equal(undoRes.timetableData.absences[0].kind, 'late');
+  } finally {
+    if (prevLocalUrl === undefined) delete process.env.LOCAL_LLM_URL;
+    else process.env.LOCAL_LLM_URL = prevLocalUrl;
+    await new Promise(resolve => srv.close(resolve));
+    await new Promise(resolve => llmSrv.close(resolve));
+  }
+});
+
+

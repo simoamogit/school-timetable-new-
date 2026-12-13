@@ -4,6 +4,12 @@ import { clearTimetableCache } from '../utils/cache.js';
 import { streamAssistantChat } from '../utils/sseStream.js';
 import MarkdownMessage from './MarkdownMessage.jsx';
 import {
+  MAX_AI_IMAGES,
+  formatTranscriptAppend,
+  getSpeechRecognitionCtor,
+  processImageFile,
+} from '../utils/imageAttachment.js';
+import {
   clampFloatingPosition,
   getDefaultPipPosition,
   getPipDimensions,
@@ -27,7 +33,7 @@ const STARTER_PROMPTS = [
   'Quanto mi serve per arrivare a 6 in Matematica?',
   'Aggiungi una verifica di Storia per venerdì',
   'Sposta o modifica un compito esistente',
-  'Elimina l’ultimo voto di Matematica',
+  'Registra un ritardo di oggi alle 1ª ora',
 ];
 
 function initAssistantState(username) {
@@ -73,12 +79,40 @@ function initAssistantState(username) {
   };
 }
 
+async function copyTextToClipboard(text) {
+  const value = String(text || '');
+  if (!value) return false;
+  try {
+    if (navigator?.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {
+    // Fall back to execCommand below
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = value;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export default function AssistantModal({
   username,
   mode: controlledMode,
   onModeChange,
   onClose,
   onApplyBundle,
+  onUndoSnapshot,
 }) {
   const [internalMode, setInternalMode] = useState('modal');
   const mode = controlledMode || internalMode;
@@ -111,6 +145,12 @@ export default function AssistantModal({
   messagesRef.current = messages;
 
   const [input, setInput] = useState(() => initialRef.current.draft);
+  const [pendingImages, setPendingImages] = useState([]);
+  const [processingImage, setProcessingImage] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [copiedMsgId, setCopiedMsgId] = useState(null);
+  const [undoingMsgId, setUndoingMsgId] = useState(null);
+
   const [menuOpen, setMenuOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [statusLabel, setStatusLabel] = useState('Sto pensando...');
@@ -139,7 +179,11 @@ export default function AssistantModal({
 
   const listEndRef = useRef(null);
   const inputRef = useRef(null);
+  const fileInputRef = useRef(null);
   const abortRef = useRef(null);
+  const speechRecRef = useRef(null);
+  const baseDraftBeforeSpeechRef = useRef('');
+  const copyTimerRef = useRef(null);
 
   useEffect(() => {
     const onResize = () => {
@@ -210,9 +254,24 @@ export default function AssistantModal({
     }
   }, [messages, busy, error, mode, menuOpen]);
 
+  const stopVoiceInput = () => {
+    const rec = speechRecRef.current;
+    if (rec) {
+      try {
+        rec.stop();
+      } catch {
+        // ignore already stopped
+      }
+      speechRecRef.current = null;
+    }
+    setListening(false);
+  };
+
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      stopVoiceInput();
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, []);
 
@@ -220,7 +279,9 @@ export default function AssistantModal({
     const clean = sanitizeMessagesForStorage(threadMessages);
     if (!chatId || clean.length === 0) return;
 
-    const title = deriveChatTitle(clean);
+    const title = deriveChatTitle(clean) === 'Nuova chat' && clean.some(m => m.imageCount)
+      ? 'Foto allegata'
+      : deriveChatTitle(clean);
     const nowIso = new Date().toISOString();
 
     setSavedChats(prev => {
@@ -247,6 +308,7 @@ export default function AssistantModal({
 
   const handleClose = () => {
     abortRef.current?.abort();
+    stopVoiceInput();
     onClose?.();
   };
 
@@ -256,12 +318,155 @@ export default function AssistantModal({
     writeDraftForChat(username, activeChatIdRef.current, nextVal);
   };
 
+  const addImageFiles = async (fileList) => {
+    const files = Array.from(fileList || []).filter(Boolean);
+    if (files.length === 0) return;
+    const remainingSlots = MAX_AI_IMAGES - pendingImages.length;
+    if (remainingSlots <= 0) {
+      setError(`Puoi allegare massimo ${MAX_AI_IMAGES} immagini per messaggio.`);
+      return;
+    }
+
+    setError('');
+    setProcessingImage(true);
+    try {
+      const processed = [];
+      for (const file of files.slice(0, remainingSlots)) {
+        const img = await processImageFile(file);
+        processed.push(img);
+      }
+      if (processed.length > 0) {
+        setPendingImages(prev => [...prev, ...processed].slice(0, MAX_AI_IMAGES));
+      }
+      if (files.length > remainingSlots) {
+        setError(`Puoi allegare massimo ${MAX_AI_IMAGES} immagini per messaggio.`);
+      }
+    } catch (err) {
+      setError(err?.message || 'Impossibile caricare l’immagine selezionata.');
+    } finally {
+      setProcessingImage(false);
+    }
+  };
+
+  const handleFileInputChange = async (e) => {
+    const files = e.target.files;
+    await addImageFiles(files);
+    e.target.value = '';
+  };
+
+  const handlePaste = async (e) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const imgFiles = items
+      .filter(it => it.kind === 'file' && String(it.type || '').startsWith('image/'))
+      .map(it => it.getAsFile())
+      .filter(Boolean);
+    if (imgFiles.length > 0) {
+      e.preventDefault();
+      await addImageFiles(imgFiles);
+    }
+  };
+
+  const removePendingImage = (imgId) => {
+    setPendingImages(prev => prev.filter(img => img.id !== imgId));
+  };
+
+  const toggleVoiceInput = () => {
+    if (busy) return;
+    if (listening) {
+      stopVoiceInput();
+      return;
+    }
+    const SpeechRec = getSpeechRecognitionCtor();
+    if (!SpeechRec) {
+      setError('Dettatura vocale non supportata su questo browser (usa Chrome, Edge o Safari).');
+      return;
+    }
+
+    setError('');
+    const rec = new SpeechRec();
+    rec.lang = 'it-IT';
+    rec.interimResults = true;
+    rec.continuous = false;
+    baseDraftBeforeSpeechRef.current = input;
+
+    rec.onresult = (event) => {
+      let transcript = '';
+      for (let i = 0; i < event.results.length; i++) {
+        transcript += `${event.results[i][0]?.transcript || ''} `;
+      }
+      const nextText = formatTranscriptAppend(baseDraftBeforeSpeechRef.current, transcript);
+      setInput(nextText);
+      writeDraftForChat(username, activeChatIdRef.current, nextText);
+    };
+
+    rec.onerror = (event) => {
+      const code = event?.error;
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
+        setError('Permesso microfono negato dal browser.');
+      } else if (code !== 'aborted' && code !== 'no-speech') {
+        setError('Impossibile completare la dettatura vocale.');
+      }
+      setListening(false);
+      speechRecRef.current = null;
+    };
+
+    rec.onend = () => {
+      setListening(false);
+      speechRecRef.current = null;
+    };
+
+    speechRecRef.current = rec;
+    setListening(true);
+    try {
+      rec.start();
+    } catch {
+      setListening(false);
+      speechRecRef.current = null;
+      setError('Impossibile avviare il microfono.');
+    }
+  };
+
+  const handleCopyMessage = async (msg) => {
+    const ok = await copyTextToClipboard(msg?.text || '');
+    if (!ok) {
+      setError('Impossibile copiare negli appunti.');
+      return;
+    }
+    setCopiedMsgId(msg.id);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopiedMsgId(null), 2000);
+  };
+
+  const handleUndoMessage = async (msg) => {
+    if (!msg?.undoSnapshot || !onUndoSnapshot || undoingMsgId || busy) return;
+    setUndoingMsgId(msg.id);
+    setError('');
+    try {
+      const ok = await onUndoSnapshot(msg.undoSnapshot);
+      if (ok) {
+        setMessages(prev =>
+          prev.map(m =>
+            m.id === msg.id
+              ? { ...m, undone: true, undoSnapshot: undefined }
+              : m
+          )
+        );
+      }
+    } catch (err) {
+      setError(err?.response?.data?.error || 'Impossibile annullare le modifiche.');
+    } finally {
+      setUndoingMsgId(null);
+    }
+  };
+
   const startNewChat = () => {
     if (busy) return;
+    stopVoiceInput();
     setActiveChatId(null);
     activeChatIdRef.current = null;
     writeActiveChatId(username, null);
     setMessages([]);
+    setPendingImages([]);
     setError('');
     setUnreadReply(false);
     setMenuOpen(false);
@@ -271,10 +476,12 @@ export default function AssistantModal({
 
   const selectChat = (chat) => {
     if (busy || !chat?.id) return;
+    stopVoiceInput();
     setActiveChatId(chat.id);
     activeChatIdRef.current = chat.id;
     writeActiveChatId(username, chat.id);
     setMessages(sanitizeMessagesForStorage(chat.messages));
+    setPendingImages([]);
     setError('');
     setUnreadReply(false);
     setMenuOpen(false);
@@ -305,8 +512,10 @@ export default function AssistantModal({
   };
 
   const sendMessage = async (textOverride = null) => {
-    const text = String(textOverride !== null ? textOverride : input).trim();
-    if (!text || busy) return;
+    stopVoiceInput();
+    const rawText = String(textOverride !== null ? textOverride : input).trim();
+    const attachedImages = textOverride === null ? pendingImages : [];
+    if ((!rawText && attachedImages.length === 0) || busy || processingImage) return;
 
     const sourceDraftChatId = activeChatIdRef.current;
     let targetChatId = activeChatIdRef.current;
@@ -326,7 +535,17 @@ export default function AssistantModal({
     const now = Date.now();
     const userMsgId = `${now}-u`;
     const assistantMsgId = `${now}-a`;
-    const userMsg = { id: userMsgId, role: 'user', text };
+    const userMsg = {
+      id: userMsgId,
+      role: 'user',
+      text: rawText,
+      ...(attachedImages.length > 0
+        ? {
+            imageCount: attachedImages.length,
+            imagePreviews: attachedImages.map(img => img.previewUrl),
+          }
+        : {}),
+    };
 
     const nextMessages = [
       ...baseMessages,
@@ -345,13 +564,14 @@ export default function AssistantModal({
 
     if (textOverride === null) {
       setInput('');
+      setPendingImages([]);
       writeDraftForChat(username, sourceDraftChatId, '');
     }
     setMenuOpen(false);
     setError('');
     setUnreadReply(false);
     setBusy(true);
-    setStatusLabel('Sto pensando...');
+    setStatusLabel(attachedImages.length > 0 ? 'Analizzo l’immagine...' : 'Sto pensando...');
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -366,7 +586,8 @@ export default function AssistantModal({
       await streamAssistantChat({
         baseUrl: API_BASE_URL,
         token,
-        message: text,
+        message: rawText,
+        images: attachedImages,
         history: historyForApi,
         signal: controller.signal,
         onUnauthorized: () => {
@@ -428,9 +649,15 @@ export default function AssistantModal({
           }
           if (evt.event === 'done') {
             settledDone = true;
-            const { reply, actions = [], mutated = false, timetableData = null } = evt.data || {};
+            const {
+              reply,
+              actions = [],
+              mutated = false,
+              timetableData = null,
+              undoSnapshot = null,
+            } = evt.data || {};
             if (mutated && timetableData && onApplyBundle) {
-              onApplyBundle(timetableData);
+              onApplyBundle(timetableData, undoSnapshot);
             }
             const finalActions = Array.isArray(actions) && actions.length > 0 ? actions : accActions;
             const completed = [
@@ -442,6 +669,7 @@ export default function AssistantModal({
                 text: String(reply || accText || 'Fatto.'),
                 ...(accThinking ? { thinkingText: accThinking } : {}),
                 actions: finalActions,
+                ...(mutated && undoSnapshot ? { undoSnapshot } : {}),
                 streaming: false,
               },
             ];
@@ -702,7 +930,7 @@ export default function AssistantModal({
               compact ? 'p-3 text-xs' : 'p-4 text-sm'
             } text-on-surface-variant leading-relaxed`}
           >
-            Chiedimi qualsiasi cosa o dimmi cosa aggiungere, modificare o eliminare in tutto il tuo orario: lezioni, aule, compiti, verifiche, voti, supplenze, zaino, vacanze, campanella e impostazioni.
+            Chiedimi qualsiasi cosa, allega una <strong>foto</strong> dell’orario, della lavagna o del diario per compilare in automatico, oppure detta con il <strong>microfono</strong>.
           </div>
 
           <div>
@@ -731,7 +959,7 @@ export default function AssistantModal({
         messages.map(m => (
           <div
             key={m.id}
-            data-testid={m.streaming ? 'assistant-streaming-msg' : undefined}
+            data-testid={m.streaming ? 'assistant-streaming-msg' : `assistant-msg-${m.role}`}
             className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
           >
             <div
@@ -744,7 +972,26 @@ export default function AssistantModal({
               }`}
             >
               {m.role === 'user' ? (
-                <span>{m.text}</span>
+                <div className="space-y-1.5">
+                  {Array.isArray(m.imagePreviews) && m.imagePreviews.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {m.imagePreviews.map((src, idx) => (
+                        <img
+                          key={idx}
+                          src={src}
+                          alt={`Allegato ${idx + 1}`}
+                          className="w-16 h-16 object-cover rounded-lg border border-white/25"
+                        />
+                      ))}
+                    </div>
+                  ) : m.imageCount > 0 ? (
+                    <div className="inline-flex items-center gap-1 text-[11px] font-mono opacity-90">
+                      <span className="icon text-[14px]">photo_library</span>
+                      <span>{m.imageCount} {m.imageCount === 1 ? 'foto allegata' : 'foto allegate'}</span>
+                    </div>
+                  ) : null}
+                  {m.text && <div>{m.text}</div>}
+                </div>
               ) : m.streaming && !m.text?.trim() ? (
                 <div className="space-y-1.5">
                   <div className="text-xs font-mono text-on-surface-variant flex items-center gap-2">
@@ -766,17 +1013,66 @@ export default function AssistantModal({
               )}
             </div>
 
-            {Array.isArray(m.actions) && m.actions.length > 0 && (
-              <div className={`mt-1.5 ${compact ? 'max-w-[92%]' : 'max-w-[88%] sm:max-w-[80%]'} flex flex-col gap-1`}>
-                {m.actions.map((act, i) => (
-                  <div
-                    key={i}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-success-container text-on-success-container px-2.5 py-1 text-[11.5px] font-medium"
-                  >
-                    <span className="icon text-[14px] shrink-0">check_circle</span>
-                    <span>{act}</span>
+            {m.role === 'assistant' && !m.streaming && (
+              <div className={`mt-1.5 ${compact ? 'max-w-[92%]' : 'max-w-[88%] sm:max-w-[80%]'} flex flex-col gap-1.5`}>
+                {Array.isArray(m.actions) && m.actions.length > 0 && (
+                  <div className="flex flex-col gap-1">
+                    {m.actions.map((act, i) => {
+                      const label = typeof act === 'string' ? act : (act?.summary || act?.name || '');
+                      if (!label) return null;
+                      return (
+                        <div
+                          key={i}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-success-container text-on-success-container px-2.5 py-1 text-[11.5px] font-medium"
+                        >
+                          <span className="icon text-[14px] shrink-0">check_circle</span>
+                          <span>{label}</span>
+                        </div>
+                      );
+                    })}
                   </div>
-                ))}
+                )}
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {m.text?.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => handleCopyMessage(m)}
+                      data-testid="assistant-copy-btn"
+                      className="btn-ghost px-2.5 py-1 min-h-[30px] text-[11px] font-medium text-on-surface-variant hover:text-on-surface rounded-lg inline-flex items-center gap-1"
+                    >
+                      <span className="icon text-[14px]">
+                        {copiedMsgId === m.id ? 'check' : 'content_copy'}
+                      </span>
+                      <span>{copiedMsgId === m.id ? 'Copiato' : 'Copia'}</span>
+                    </button>
+                  )}
+
+                  {m.undoSnapshot && !m.undone && onUndoSnapshot && (
+                    <button
+                      type="button"
+                      disabled={busy || undoingMsgId === m.id}
+                      onClick={() => handleUndoMessage(m)}
+                      data-testid="assistant-undo-btn"
+                      className="btn-tonal px-2.5 py-1 min-h-[30px] text-[11px] font-semibold rounded-lg inline-flex items-center gap-1"
+                    >
+                      <span className={`icon text-[14px] ${undoingMsgId === m.id ? 'animate-spin' : ''}`}>
+                        {undoingMsgId === m.id ? 'progress_activity' : 'undo'}
+                      </span>
+                      <span>{undoingMsgId === m.id ? 'Ripristino...' : 'Annulla modifiche'}</span>
+                    </button>
+                  )}
+
+                  {m.undone && (
+                    <span
+                      data-testid="assistant-undone-label"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono text-on-surface-variant"
+                    >
+                      <span className="icon text-[13px]">history</span>
+                      Modifiche annullate
+                    </span>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -797,6 +1093,8 @@ export default function AssistantModal({
     </div>
   );
 
+  const canSend = Boolean(input.trim() || pendingImages.length > 0) && !processingImage;
+
   const renderComposer = (compact = false) => (
     <div
       className={
@@ -805,20 +1103,96 @@ export default function AssistantModal({
           : 'px-4 sm:px-5 pt-3 pb-[calc(12px+env(safe-area-inset-bottom,0px))] border-t border-outline-variant/70 bg-surface-container-lowest shrink-0'
       }
     >
-      <div className="flex items-end gap-2">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="hidden"
+        onChange={handleFileInputChange}
+        data-testid="assistant-image-input"
+      />
+
+      {pendingImages.length > 0 && (
+        <div
+          data-testid="assistant-image-preview-strip"
+          className="flex items-center gap-2 overflow-x-auto pb-2 mb-1.5"
+        >
+          {pendingImages.map(img => (
+            <div key={img.id} className="relative shrink-0">
+              <img
+                src={img.previewUrl}
+                alt={img.name}
+                className="w-14 h-14 object-cover rounded-xl border border-outline-variant"
+              />
+              <button
+                type="button"
+                onClick={() => removePendingImage(img.id)}
+                aria-label={`Rimuovi ${img.name}`}
+                data-testid={`assistant-remove-image-${img.id}`}
+                className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-surface-container-highest text-on-surface border border-outline-variant flex items-center justify-center shadow-xs"
+              >
+                <span className="icon text-[13px]">close</span>
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="flex items-end gap-1.5 sm:gap-2">
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={busy || processingImage || pendingImages.length >= MAX_AI_IMAGES}
+          aria-label="Allega foto o screenshot"
+          title="Allega foto orario, lavagna o diario"
+          data-testid="assistant-attach-btn"
+          className={`btn-ghost ${
+            compact ? 'w-10 h-10 min-w-[40px] min-h-[40px]' : 'w-11 h-11 min-w-[44px] min-h-[44px]'
+          } p-0 rounded-2xl shrink-0 text-on-surface-variant hover:text-primary`}
+        >
+          <span className={`icon text-[20px] ${processingImage ? 'animate-spin' : ''}`}>
+            {processingImage ? 'progress_activity' : 'add_photo_alternate'}
+          </span>
+        </button>
+
         <textarea
           ref={inputRef}
           rows={1}
           value={input}
           onChange={handleInputChange}
           onKeyDown={handleKeyDown}
-          placeholder={compact ? 'Chiedi all’AI...' : 'Scrivi, modifica o elimina qualcosa...'}
+          onPaste={handlePaste}
+          placeholder={
+            listening
+              ? 'Sto ascoltando...'
+              : compact
+                ? 'Chiedi o allega foto...'
+                : 'Scrivi, allega foto o detta...'
+          }
           disabled={busy}
           data-testid="assistant-input"
           className={`flex-1 resize-none ${
             compact ? 'min-h-[40px] max-h-20 py-2 px-3 text-[13px]' : 'min-h-[44px] max-h-28 py-2.5 px-3.5 text-sm'
           } rounded-2xl`}
         />
+
+        <button
+          type="button"
+          onClick={toggleVoiceInput}
+          disabled={busy}
+          aria-label={listening ? 'Interrompi dettatura vocale' : 'Dettatura vocale'}
+          title={listening ? 'Ferma microfono' : 'Detta a voce'}
+          data-testid="assistant-mic-btn"
+          className={`${listening ? 'btn-danger animate-pulse' : 'btn-ghost text-on-surface-variant hover:text-primary'} ${
+            compact ? 'w-10 h-10 min-w-[40px] min-h-[40px]' : 'w-11 h-11 min-w-[44px] min-h-[44px]'
+          } p-0 rounded-2xl shrink-0`}
+        >
+          <span className="icon text-[20px]">
+            {listening ? 'graphic_eq' : 'mic'}
+          </span>
+        </button>
+
         {busy ? (
           <button
             type="button"
@@ -836,7 +1210,7 @@ export default function AssistantModal({
           <button
             type="button"
             onClick={() => sendMessage()}
-            disabled={!input.trim()}
+            disabled={!canSend}
             aria-label="Invia messaggio"
             data-testid="assistant-send-btn"
             className={`btn-primary ${
@@ -1038,7 +1412,7 @@ export default function AssistantModal({
                 Assistente AI
               </h2>
               <p className="text-xs text-on-surface-variant truncate">
-                {busy ? statusLabel : 'Crea, modifica, elimina e chiedi tutto'}
+                {busy ? statusLabel : 'Crea, modifica, allega foto e detta a voce'}
               </p>
             </div>
           </div>

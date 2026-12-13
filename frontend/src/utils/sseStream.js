@@ -34,19 +34,25 @@ export async function streamAssistantChat({
   baseUrl,
   token,
   message,
+  images = [],
   history,
   signal,
   onEvent,
   onUnauthorized,
   fetchImpl = globalThis.fetch,
 }) {
+  const payload = { message, history };
+  if (Array.isArray(images) && images.length > 0) {
+    payload.images = images.map(img => ({ mimeType: img.mimeType, data: img.data }));
+  }
+
   const res = await fetchImpl(`${baseUrl}/ai/chat/stream`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
-    body: JSON.stringify({ message, history }),
+    body: JSON.stringify(payload),
     signal,
   });
 

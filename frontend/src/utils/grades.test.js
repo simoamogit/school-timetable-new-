@@ -84,3 +84,45 @@ test('summarizeGradesBySubject merges slot colors, filters periods, and sorts su
   const all = summarizeGradesBySubject(grades, slots, { period: 0 });
   assert.equal(all.every(s => s.count === 1), true);
 });
+
+import { simulateNextGrade, summarizeAbsences } from './grades.js';
+
+test('simulateNextGrade computes simulated average and signed delta accurately', () => {
+  const grades = [
+    { subject: 'Matematica', value: 5, weight: 1 },
+    { subject: 'Matematica', value: 6, weight: 1 },
+  ];
+  const simUp = simulateNextGrade({ grades, nextValue: 8.5, nextWeight: 1 });
+  assert.equal(simUp.currentAverage, 5.5);
+  assert.equal(simUp.simulatedAverage, 6.5);
+  assert.equal(simUp.delta, 1);
+
+  const simWeighted = simulateNextGrade({ grades, nextValue: 8, nextWeight: 2 });
+  // (5 + 6 + 8*2) / 4 = 27 / 4 = 6.75
+  assert.equal(simWeighted.simulatedAverage, 6.75);
+  assert.equal(simWeighted.delta, 1.25);
+
+  const simEmpty = simulateNextGrade({ grades: [], nextValue: 7.5, nextWeight: 1 });
+  assert.equal(simEmpty.currentAverage, null);
+  assert.equal(simEmpty.simulatedAverage, 7.5);
+  assert.equal(simEmpty.delta, 0);
+});
+
+test('summarizeAbsences aggregates days, hours, delays, early exits, and annual threshold', () => {
+  const list = [
+    { id: 1, kind: 'absence', absence_date: '2026-10-05', hours: 5, justified: true },
+    { id: 2, kind: 'absence', absence_date: '2026-10-12', hours: 6, justified: false },
+    { id: 3, kind: 'late', absence_date: '2026-10-15', hours: 1, justified: false },
+    { id: 4, kind: 'early_exit', absence_date: '2026-10-18', hours: 2, justified: true },
+  ];
+  const summary = summarizeAbsences(list, { maxAbsences: 2 });
+  assert.equal(summary.totalAbsenceDays, 2);
+  assert.equal(summary.totalAbsenceHours, 11);
+  assert.equal(summary.lateCount, 1);
+  assert.equal(summary.earlyExitCount, 1);
+  assert.equal(summary.unjustifiedCount, 2);
+  assert.equal(summary.remainingDays, 0);
+  assert.equal(summary.overLimit, true);
+  assert.equal(summary.percentUsed, 100);
+});
+

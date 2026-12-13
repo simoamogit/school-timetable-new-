@@ -53,7 +53,7 @@ async function fetchTimetableBundle(userId, { runCleanupInBackground = true } = 
   const thirtyDaysAgo = isoDaysAgo(30);
   const fourteenDaysAgo = isoDaysAgo(14);
 
-  const [sR, slR, nR, subR, vacR, matR, packR, shareR, grR] = await Promise.all([
+  const [sR, slR, nR, subR, vacR, matR, packR, shareR, grR, absR] = await Promise.all([
     pool.query('SELECT * FROM user_settings WHERE user_id=$1', [userId]),
     pool.query('SELECT * FROM slots WHERE user_id=$1', [userId]),
     pool.query('SELECT * FROM notes WHERE user_id=$1 ORDER BY created_at DESC', [userId]),
@@ -63,6 +63,7 @@ async function fetchTimetableBundle(userId, { runCleanupInBackground = true } = 
     pool.query('SELECT material_id, pack_date, packed FROM packed_items WHERE user_id=$1', [userId]),
     pool.query('SELECT token FROM share_tokens WHERE user_id=$1', [userId]),
     pool.query('SELECT * FROM grades WHERE user_id=$1 ORDER BY grade_date DESC, id DESC', [userId]),
+    pool.query('SELECT * FROM absences WHERE user_id=$1 ORDER BY absence_date DESC, id DESC', [userId]),
   ]);
 
   if (runCleanupInBackground) {
@@ -86,6 +87,11 @@ async function fetchTimetableBundle(userId, { runCleanupInBackground = true } = 
     weight: Number(g.weight ?? 1),
     period: Number(g.period ?? 1),
   }));
+  const absences = absR.rows.map(a => ({
+    ...a,
+    hours: Number(a.hours ?? 1),
+    justified: Boolean(a.justified),
+  }));
 
   const s = sR.rows[0];
   return {
@@ -98,6 +104,7 @@ async function fetchTimetableBundle(userId, { runCleanupInBackground = true } = 
       avatarColor: s?.avatar_color || '#2563eb',
       hiddenHours: JSON.parse(s?.hidden_hours || '[]'),
       bellSchedule: parseBellSchedule(s?.bell_schedule),
+      maxAbsences: Number(s?.max_absences || 50),
     },
     slots,
     notes,
@@ -106,6 +113,7 @@ async function fetchTimetableBundle(userId, { runCleanupInBackground = true } = 
     materials: matR.rows,
     packedItems,
     grades,
+    absences,
     shareToken: shareR.rows[0]?.token || null,
   };
 }

@@ -93,6 +93,24 @@ function buildStudentContextSummary(bundle) {
   const mats = bundle.materials || [];
   const vacations = bundle.vacations || [];
   const packedItems = bundle.packedItems || [];
+  const absences = bundle.absences || [];
+  const maxAbsences = Number(bundle.settings?.maxAbsences || 50);
+
+  let totalAbsenceDays = 0;
+  let totalAbsenceHours = 0;
+  let lateCount = 0;
+  let earlyExitCount = 0;
+  let unjustifiedCount = 0;
+  for (const a of absences) {
+    const k = a.kind || 'absence';
+    if (k === 'late') lateCount += 1;
+    else if (k === 'early_exit') earlyExitCount += 1;
+    else {
+      totalAbsenceDays += 1;
+      totalAbsenceHours += Number(a.hours ?? 1);
+    }
+    if (!a.justified) unjustifiedCount += 1;
+  }
 
   const bySubject = new Map();
   for (const g of grades) {
@@ -134,6 +152,7 @@ function buildStudentContextSummary(bundle) {
       theme: bundle.settings?.theme || 'dark',
       avatarColor: bundle.settings?.avatarColor || '#2563eb',
       bellSchedule: bundle.settings?.bellSchedule || { default: [], byDay: {} },
+      maxAbsences,
       shareToken: bundle.shareToken || null,
     },
     timetableSlots: slots
@@ -179,6 +198,24 @@ function buildStudentContextSummary(bundle) {
       hour: m.hour,
     })),
     packedItems: packedItems.slice(-60),
+    absencesSummary: {
+      totalAbsenceDays,
+      totalAbsenceHours,
+      lateCount,
+      earlyExitCount,
+      unjustifiedCount,
+      maxAbsences,
+      remainingDays: Math.max(0, maxAbsences - totalAbsenceDays),
+    },
+    absences: absences.slice(0, 100).map(a => ({
+      id: a.id,
+      kind: a.kind || 'absence',
+      absence_date: a.absence_date,
+      hours: Number(a.hours ?? 1),
+      subject: a.subject || '',
+      justified: Boolean(a.justified),
+      note: a.note || '',
+    })),
     overallGradeAverage: overall.average !== null ? Number(overall.average.toFixed(2)) : null,
     gradesBySubject: gradeSummaries,
   };
@@ -188,9 +225,10 @@ function buildSystemInstruction(bundle) {
   const ctx = buildStudentContextSummary(bundle);
   return [
     "Sei l'assistente scolastico personale integrato nell'app Orario Scolastico.",
-    'Rispondi sempre in italiano chiaro, conciso e amichevole.',
-    'Puoi gestire TUTTO all’interno della piattaforma: leggere, aggiungere, modificare, completare, scambiare ed eliminare compiti, verifiche, note, voti, lezioni/aule/ore libere dell’orario, supplenze, materiali dello zaino (e spunta zaino), vacanze, orari della campanella, giorni/ore, tema, blocco orario e link di condivisione.',
-    'Quando l’utente chiede una modifica o eliminazione, usa sempre gli ID esatti presenti in CONTESTO ATTUALE DELLO STUDENTE (es. task_id, grade_id, substitution_id, material_id, vacation_id) o giorno+ora per gli slot dell’orario, e CHIAMA SUBITO i tool appropriati senza inventare conferme false.',
+    'Rispondi sempre in italiano chiaro, conciso e amichevole (puoi usare Markdown pulito).',
+    'Puoi gestire TUTTO all’interno della piattaforma: leggere, aggiungere, modificare, completare, scambiare ed eliminare compiti, verifiche, note, voti, assenze/ritardi/uscite anticipate, lezioni/aule/ore libere dell’orario, supplenze, materiali dello zaino (e spunta zaino), vacanze, orari della campanella, giorni/ore, tema, blocco orario e link di condivisione.',
+    'Quando l’utente allega una foto o uno screenshot (es. orario scolastico stampato, lavagna, diario o registro voti), analizza con attenzione tutte le righe/celle leggibili e chiama subito i tool necessari anche in blocco (es. più chiamate upsert_slot, add_task, add_grade) per compilare o aggiornare direttamente i dati.',
+    'Quando l’utente chiede una modifica o eliminazione, usa sempre gli ID esatti presenti in CONTESTO ATTUALE DELLO STUDENTE (es. task_id, grade_id, absence_id, substitution_id, material_id, vacation_id) o giorno+ora per gli slot dell’orario, e CHIAMA SUBITO i tool appropriati senza inventare conferme false.',
     'Se ci sono più elementi molto simili e non è chiaro quale modificare o eliminare, chiedi una breve conferma indicando gli elementi trovati.',
     'Quando l’utente chiede calcoli su voti o medie (es. "quanto mi serve per arrivare a 6 in matematica?"), usa sempre calculate_needed_grade oppure i dati esatti nel contesto.',
     'Per le date usa sempre il formato YYYY-MM-DD coerente con next14Days.',
@@ -542,6 +580,50 @@ function getToolSpecs() {
           action: { type: 'STRING', description: "'create' per creare/mostrare il link pubblico, 'revoke' per revocarlo." },
         },
         required: ['action'],
+      },
+    },
+    {
+      name: 'add_absence',
+      description: 'Registra una assenza, un ritardo o una uscita anticipata dello studente.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          kind: { type: 'STRING', description: "'absence' (assenza), 'late' (ritardo), 'early_exit' (uscita anticipata)." },
+          absence_date: { type: 'STRING', description: 'Data in formato YYYY-MM-DD (default oggi).' },
+          hours: { type: 'INTEGER', description: 'Numero di ore perse/coinvolte (1-12, default 1 per ritardo/uscita, 5-6 per giornata).' },
+          subject: { type: 'STRING', description: 'Materia opzionale (es. prima ora saltata).' },
+          justified: { type: 'BOOLEAN', description: 'true se già giustificata, false altrimenti.' },
+          note: { type: 'STRING', description: 'Nota opzionale.' },
+        },
+        required: ['kind'],
+      },
+    },
+    {
+      name: 'update_absence',
+      description: 'Modifica una assenza, un ritardo o una uscita anticipata esistente (es. segna come giustificata).',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          absence_id: { type: 'INTEGER', description: 'ID numerico della voce dal contesto.' },
+          kind: { type: 'STRING', description: "'absence', 'late' o 'early_exit'." },
+          absence_date: { type: 'STRING', description: 'Nuova data YYYY-MM-DD.' },
+          hours: { type: 'INTEGER', description: 'Ore aggiornate (1-12).' },
+          subject: { type: 'STRING', description: 'Materia aggiornata.' },
+          justified: { type: 'BOOLEAN', description: 'true se giustificata.' },
+          note: { type: 'STRING', description: 'Nota aggiornata.' },
+        },
+        required: ['absence_id'],
+      },
+    },
+    {
+      name: 'delete_absence',
+      description: 'Elimina una assenza, ritardo o uscita anticipata registrata.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          absence_id: { type: 'INTEGER', description: 'ID numerico della voce da eliminare.' },
+        },
+        required: ['absence_id'],
       },
     },
     {
@@ -1208,6 +1290,78 @@ async function executeToolCall(userId, name, args = {}) {
       shareToken: token,
       sharePath: `/share/${token}`,
       summary: `Link di condivisione attivo: /share/${token}`,
+    };
+  }
+
+  // ── ABSENCES ────────────────────────────────────────────────────────────────
+  if (name === 'add_absence') {
+    const kind = ['absence', 'late', 'early_exit'].includes(args.kind) ? args.kind : 'absence';
+    const absenceDate = args.absence_date && /^\d{4}-\d{2}-\d{2}$/.test(args.absence_date)
+      ? args.absence_date
+      : todayIsoRome();
+    const defaultHours = kind === 'absence' ? (bundle.settings?.hoursPerDay || 5) : 1;
+    const hoursRaw = Number(args.hours);
+    const hours = Number.isInteger(hoursRaw) && hoursRaw >= 1 && hoursRaw <= 12 ? hoursRaw : defaultHours;
+    const subject = args.subject ? findMatchingSubjectName(bundle, args.subject).slice(0, 80) : '';
+    const justified = Boolean(args.justified);
+    const note = String(args.note || '').trim().slice(0, 160);
+
+    const r = await pool.query(
+      'INSERT INTO absences (user_id, kind, absence_date, hours, subject, justified, note) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
+      [userId, kind, absenceDate, hours, subject, justified, note]
+    );
+    const label = kind === 'late' ? 'Ritardo' : kind === 'early_exit' ? 'Uscita anticipata' : 'Assenza';
+    return {
+      ok: true,
+      mutated: true,
+      id: r.rows[0]?.id,
+      summary: `${label} registrata (${absenceDate}, ${hours}h${justified ? ', giustificata' : ''})`,
+    };
+  }
+
+  if (name === 'update_absence') {
+    const absId = Number(args.absence_id);
+    const existing = (bundle.absences || []).find(a => Number(a.id) === absId);
+    if (!existing) return { ok: false, mutated: false, error: 'Assenza/ritardo non trovato' };
+    const kind = ['absence', 'late', 'early_exit'].includes(args.kind) ? args.kind : (existing.kind || 'absence');
+    const absenceDate = args.absence_date && /^\d{4}-\d{2}-\d{2}$/.test(args.absence_date)
+      ? args.absence_date
+      : existing.absence_date;
+    const hoursRaw = Number(args.hours);
+    const hours = args.hours !== undefined && Number.isInteger(hoursRaw) && hoursRaw >= 1 && hoursRaw <= 12
+      ? hoursRaw
+      : Number(existing.hours ?? 1);
+    const subject = args.subject !== undefined
+      ? (args.subject ? findMatchingSubjectName(bundle, args.subject).slice(0, 80) : '')
+      : (existing.subject || '');
+    const justified = args.justified !== undefined ? Boolean(args.justified) : Boolean(existing.justified);
+    const note = args.note !== undefined ? String(args.note).trim().slice(0, 160) : (existing.note || '');
+
+    const r = await pool.query(
+      'UPDATE absences SET kind=$1, absence_date=$2, hours=$3, subject=$4, justified=$5, note=$6 WHERE id=$7 AND user_id=$8 RETURNING *',
+      [kind, absenceDate, hours, subject, justified, note, absId, userId]
+    );
+    if (!r.rows[0]) return { ok: false, mutated: false, error: 'Assenza/ritardo non trovato' };
+    const label = kind === 'late' ? 'Ritardo' : kind === 'early_exit' ? 'Uscita anticipata' : 'Assenza';
+    return {
+      ok: true,
+      mutated: true,
+      id: absId,
+      summary: `${label} aggiornata (${absenceDate}, ${justified ? 'giustificata' : 'da giustificare'})`,
+    };
+  }
+
+  if (name === 'delete_absence') {
+    const absId = Number(args.absence_id);
+    const r = await pool.query('DELETE FROM absences WHERE id=$1 AND user_id=$2 RETURNING *', [absId, userId]);
+    if (!r.rows[0]) return { ok: false, mutated: false, error: 'Assenza/ritardo non trovato' };
+    const kind = r.rows[0].kind || 'absence';
+    const label = kind === 'late' ? 'Ritardo' : kind === 'early_exit' ? 'Uscita anticipata' : 'Assenza';
+    return {
+      ok: true,
+      mutated: true,
+      id: absId,
+      summary: `${label} eliminata (${r.rows[0].absence_date})`,
     };
   }
 

@@ -222,6 +222,17 @@ router.post('/settings/bell-schedule', async (req, res) => {
   } catch (e) { res.status(500).json({ error: 'Errore server' }); }
 });
 
+router.post('/settings/max-absences', async (req, res) => {
+  const raw = Number(req.body?.maxAbsences);
+  if (!Number.isInteger(raw) || raw < 1 || raw > 250) {
+    return res.status(400).json({ error: 'Soglia assenze non valida (1–250)' });
+  }
+  try {
+    await pool.query(`UPDATE user_settings SET max_absences=$1 WHERE user_id=$2`, [raw, req.user.id]);
+    res.json({ ok: true, maxAbsences: raw });
+  } catch (e) { res.status(500).json({ error: 'Errore server' }); }
+});
+
 // --- SLOTS ---
 router.get('/slots', async (req, res) => {
   try {
@@ -407,7 +418,7 @@ router.delete('/share', async (req, res) => {
 // --- EXPORT / IMPORT ---
 router.get('/export', async (req, res) => {
   try {
-    const [sR, slR, nR, subR, vacR, matR, grR] = await Promise.all([
+    const [sR, slR, nR, subR, vacR, matR, grR, absR] = await Promise.all([
       pool.query('SELECT * FROM user_settings WHERE user_id=$1', [req.user.id]),
       pool.query('SELECT day, hour, subject, color, slot_type, room FROM slots WHERE user_id=$1', [req.user.id]),
       pool.query('SELECT day, hour, content, note_date, kind, done, subject FROM notes WHERE user_id=$1', [req.user.id]),
@@ -415,15 +426,17 @@ router.get('/export', async (req, res) => {
       pool.query('SELECT name, start_date, end_date, color FROM vacations WHERE user_id=$1 ORDER BY start_date', [req.user.id]),
       pool.query('SELECT subject, item, day, hour FROM materials WHERE user_id=$1 ORDER BY subject, id', [req.user.id]),
       pool.query('SELECT subject, value, weight, kind, grade_date, period, note FROM grades WHERE user_id=$1 ORDER BY grade_date DESC, id DESC', [req.user.id]),
+      pool.query('SELECT kind, absence_date, hours, subject, justified, note FROM absences WHERE user_id=$1 ORDER BY absence_date DESC, id DESC', [req.user.id]),
     ]);
     const s = sR.rows[0];
     res.json({
-      version: 6,
+      version: 7,
       exportedAt: new Date().toISOString(),
       settings: {
         schoolDays: JSON.parse(s?.school_days || '[]'),
         hoursPerDay: s?.hours_per_day || 6,
         bellSchedule: parseBellSchedule(s?.bell_schedule),
+        maxAbsences: Number(s?.max_absences || 50),
       },
       slots: slR.rows,
       notes: nR.rows,
@@ -431,12 +444,13 @@ router.get('/export', async (req, res) => {
       vacations: vacR.rows,
       materials: matR.rows,
       grades: grR.rows.map(g => ({ ...g, value: Number(g.value), weight: Number(g.weight ?? 1), period: Number(g.period ?? 1) })),
+      absences: absR.rows.map(a => ({ ...a, hours: Number(a.hours ?? 1), justified: Boolean(a.justified) })),
     });
   } catch (e) { res.status(500).json({ error: 'Errore export' }); }
 });
 
 router.post('/import', async (req, res) => {
-  const { settings, slots, notes, substitutions, vacations, materials, grades } = req.body;
+  const { settings, slots, notes, substitutions, vacations, materials, grades, absences } = req.body;
   if (!settings || !Array.isArray(slots) || !Array.isArray(notes) || !Array.isArray(substitutions))
     return res.status(400).json({ error: 'Formato non valido' });
   const client = await pool.connect();
@@ -451,12 +465,16 @@ router.post('/import', async (req, res) => {
           [JSON.stringify(sanitized), req.user.id]);
       }
     }
+    if (Number.isInteger(Number(settings.maxAbsences)) && Number(settings.maxAbsences) >= 1 && Number(settings.maxAbsences) <= 250) {
+      await client.query(`UPDATE user_settings SET max_absences=$1 WHERE user_id=$2`, [Number(settings.maxAbsences), req.user.id]);
+    }
     await client.query('DELETE FROM slots WHERE user_id=$1', [req.user.id]);
     await client.query('DELETE FROM notes WHERE user_id=$1', [req.user.id]);
     await client.query('DELETE FROM substitutions WHERE user_id=$1', [req.user.id]);
     await client.query('DELETE FROM vacations WHERE user_id=$1', [req.user.id]);
     await client.query('DELETE FROM materials WHERE user_id=$1', [req.user.id]);
     await client.query('DELETE FROM grades WHERE user_id=$1', [req.user.id]);
+    await client.query('DELETE FROM absences WHERE user_id=$1', [req.user.id]);
     for (const s of slots)
       await client.query('INSERT INTO slots (user_id,day,hour,subject,color,slot_type,room) VALUES ($1,$2,$3,$4,$5,$6,$7)',
         [req.user.id, s.day, s.hour, s.subject, s.color, s.slot_type || 'subject', s.room || '']);
@@ -483,6 +501,15 @@ router.post('/import', async (req, res) => {
         await client.query(
           'INSERT INTO grades (user_id,subject,value,weight,kind,grade_date,period,note) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
           [req.user.id, String(g.subject).trim(), val, Number(g.weight) > 0 ? Number(g.weight) : 1, normGradeKind(g.kind), g.grade_date || todayIsoRome(), Number(g.period) === 2 ? 2 : 1, g.note || '']
+        );
+      }
+    }
+    if (Array.isArray(absences)) {
+      for (const a of absences) {
+        const kind = ['absence', 'late', 'early_exit'].includes(a.kind) ? a.kind : 'absence';
+        await client.query(
+          'INSERT INTO absences (user_id,kind,absence_date,hours,subject,justified,note) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+          [req.user.id, kind, a.absence_date || todayIsoRome(), Math.max(1, Math.min(10, Number(a.hours) || 1)), String(a.subject || '').trim().slice(0, 80), Boolean(a.justified), String(a.note || '').trim().slice(0, 160)]
         );
       }
     }
@@ -728,6 +755,78 @@ router.delete('/grades/:id', async (req, res) => {
     const r = await pool.query('DELETE FROM grades WHERE id=$1 AND user_id=$2 RETURNING *', [req.params.id, req.user.id]);
     if (r.rows[0]) {
       await logChange(req.user.id, 'grade_deleted', { subject: r.rows[0].subject, value: Number(r.rows[0].value) });
+    }
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: 'Errore server' }); }
+});
+
+// --- ABSENCES ("Assenze, Ritardi e Uscite") ---
+function normAbsenceKind(raw) {
+  return ['absence', 'late', 'early_exit'].includes(raw) ? raw : 'absence';
+}
+
+router.get('/absences', async (req, res) => {
+  try {
+    const r = await pool.query('SELECT * FROM absences WHERE user_id=$1 ORDER BY absence_date DESC, id DESC', [req.user.id]);
+    res.json(r.rows.map(a => ({ ...a, hours: Number(a.hours ?? 1), justified: Boolean(a.justified) })));
+  } catch (e) { res.status(500).json({ error: 'Errore server' }); }
+});
+
+router.post('/absences', async (req, res) => {
+  const kind = normAbsenceKind(req.body?.kind);
+  const absenceDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body?.absence_date || ''))
+    ? String(req.body.absence_date)
+    : todayIsoRome();
+  const hoursRaw = Number(req.body?.hours);
+  const hours = Number.isInteger(hoursRaw) && hoursRaw >= 1 && hoursRaw <= 12 ? hoursRaw : 1;
+  const subject = String(req.body?.subject || '').trim().slice(0, 80);
+  const justified = Boolean(req.body?.justified);
+  const note = String(req.body?.note || '').trim().slice(0, 160);
+
+  try {
+    const r = await pool.query(
+      'INSERT INTO absences (user_id, kind, absence_date, hours, subject, justified, note) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
+      [req.user.id, kind, absenceDate, hours, subject, justified, note]
+    );
+    const created = r.rows[0];
+    await logChange(req.user.id, 'absence_added', { kind, absenceDate, hours });
+    res.json({
+      id: created.id,
+      absence: { ...created, hours: Number(created.hours ?? 1), justified: Boolean(created.justified) },
+    });
+  } catch (e) { console.error(e); res.status(500).json({ error: 'Errore server' }); }
+});
+
+router.put('/absences/:id', async (req, res) => {
+  const kind = normAbsenceKind(req.body?.kind);
+  const absenceDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body?.absence_date || ''))
+    ? String(req.body.absence_date)
+    : todayIsoRome();
+  const hoursRaw = Number(req.body?.hours);
+  const hours = Number.isInteger(hoursRaw) && hoursRaw >= 1 && hoursRaw <= 12 ? hoursRaw : 1;
+  const subject = String(req.body?.subject || '').trim().slice(0, 80);
+  const justified = Boolean(req.body?.justified);
+  const note = String(req.body?.note || '').trim().slice(0, 160);
+
+  try {
+    const r = await pool.query(
+      'UPDATE absences SET kind=$1, absence_date=$2, hours=$3, subject=$4, justified=$5, note=$6 WHERE id=$7 AND user_id=$8 RETURNING *',
+      [kind, absenceDate, hours, subject, justified, note, req.params.id, req.user.id]
+    );
+    if (!r.rows[0]) return res.status(404).json({ error: 'Voce non trovata' });
+    const updated = r.rows[0];
+    res.json({
+      ok: true,
+      absence: { ...updated, hours: Number(updated.hours ?? 1), justified: Boolean(updated.justified) },
+    });
+  } catch (e) { res.status(500).json({ error: 'Errore server' }); }
+});
+
+router.delete('/absences/:id', async (req, res) => {
+  try {
+    const r = await pool.query('DELETE FROM absences WHERE id=$1 AND user_id=$2 RETURNING *', [req.params.id, req.user.id]);
+    if (r.rows[0]) {
+      await logChange(req.user.id, 'absence_deleted', { kind: r.rows[0].kind, absenceDate: r.rows[0].absence_date });
     }
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: 'Errore server' }); }
