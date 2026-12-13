@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import api, { API_BASE_URL } from '../api/index.js';
 import { clearTimetableCache } from '../utils/cache.js';
 import { streamAssistantChat } from '../utils/sseStream.js';
+import MarkdownMessage from './MarkdownMessage.jsx';
 import {
   clampFloatingPosition,
   getDefaultPipPosition,
@@ -736,34 +737,32 @@ export default function AssistantModal({
             <div
               className={`${
                 compact ? 'max-w-[92%] px-3 py-2 text-[13px]' : 'max-w-[88%] sm:max-w-[80%] px-4 py-2.5 text-sm'
-              } rounded-2xl leading-relaxed whitespace-pre-wrap break-words ${
+              } min-w-0 rounded-2xl leading-relaxed break-words ${
                 m.role === 'user'
-                  ? 'bg-primary text-on-primary rounded-br-md'
+                  ? 'bg-primary text-on-primary rounded-br-md whitespace-pre-wrap'
                   : 'bg-surface-container-lowest text-on-surface border border-outline-variant/70 rounded-bl-md'
               }`}
             >
-              {m.role === 'assistant' && m.streaming && !m.text ? (
+              {m.role === 'user' ? (
+                <span>{m.text}</span>
+              ) : m.streaming && !m.text?.trim() ? (
                 <div className="space-y-1.5">
                   <div className="text-xs font-mono text-on-surface-variant flex items-center gap-2">
                     <span className="icon text-[15px] animate-spin text-primary">progress_activity</span>
                     <span>{statusLabel}</span>
                   </div>
                   {m.thinkingText && (
-                    <div className="text-[11.5px] text-on-surface-variant/80 border-t border-outline-variant/40 pt-1.5 line-clamp-3 font-mono">
+                    <div className="text-[11.5px] text-on-surface-variant/80 border-t border-outline-variant/40 pt-1.5 line-clamp-3 font-mono whitespace-pre-wrap">
                       {m.thinkingText}
                     </div>
                   )}
                 </div>
               ) : (
-                <>
-                  <span>{m.text}</span>
-                  {m.streaming && (
-                    <span
-                      aria-hidden="true"
-                      className="inline-block w-1.5 h-3.5 align-middle bg-primary ml-1 rounded-xs"
-                    />
-                  )}
-                </>
+                <MarkdownMessage
+                  text={m.text}
+                  compact={compact}
+                  streaming={Boolean(m.streaming)}
+                />
               )}
             </div>
 
