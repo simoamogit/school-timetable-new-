@@ -10,6 +10,8 @@ import {
   buildMaterialPayload,
   applyMaterialUpdate,
   groupMaterialsBySubject,
+  findSchoolDayNear,
+  buildBackpackDiff,
 } from './materials.js';
 
 const baseSettings = {
@@ -178,4 +180,84 @@ test('material editing helpers normalize payload, format scope, update immutably
   assert.equal(grouped[0].color, '#FCE5A8');
   assert.equal(grouped[0].items.length, 2);
 });
+
+test('buildBackpackDiff computes toRemove, toAdd, and keep between today and tomorrow', () => {
+  const slots = [
+    // Lunedì
+    { day: 'Lunedì', hour: 1, subject: 'Storia', color: '#B45309', slot_type: 'lesson' },
+    { day: 'Lunedì', hour: 2, subject: 'Matematica', color: '#2563EB', slot_type: 'lesson' },
+    // Martedì
+    { day: 'Martedì', hour: 1, subject: 'Matematica', color: '#2563EB', slot_type: 'lesson' },
+    { day: 'Martedì', hour: 2, subject: 'Chimica', color: '#059669', slot_type: 'lesson' },
+  ];
+  const materials = [
+    { id: 1, subject: 'Storia', item: 'Libro di Storia', day: null, hour: null },
+    { id: 2, subject: 'Matematica', item: 'Calcolatrice', day: null, hour: null },
+    { id: 3, subject: 'Chimica', item: 'Camice', day: null, hour: null },
+  ];
+  // 2026-11-23 is Monday, 2026-11-24 is Tuesday
+  const diff = buildBackpackDiff({
+    now: new Date(2026, 10, 23, 18, 0),
+    settings: baseSettings,
+    slots,
+    materials,
+    packedItems: [{ material_id: 3, pack_date: '2026-11-24', packed: true }],
+  });
+
+  assert.equal(diff.from.dayName, 'Lunedì');
+  assert.equal(diff.from.isToday, true);
+  assert.equal(diff.to.dayName, 'Martedì');
+  assert.equal(diff.to.isTomorrow, true);
+
+  assert.deepEqual(diff.toRemove.map(x => x.item), ['Libro di Storia']);
+  assert.deepEqual(diff.toAdd.map(x => x.item), ['Camice']);
+  assert.equal(diff.toAdd[0].packed, true);
+  assert.deepEqual(diff.keep.map(x => x.item), ['Calcolatrice']);
+  assert.deepEqual(diff.keep[0].fromHours, [2]);
+  assert.deepEqual(diff.keep[0].hours, [1]);
+  assert.equal(diff.noChanges, false);
+});
+
+test('buildBackpackDiff bridges weekends/vacations and respects substitutions', () => {
+  const slots = [
+    { day: 'Venerdì', hour: 1, subject: 'Motoria', color: '#10b981', slot_type: 'lesson' },
+    { day: 'Venerdì', hour: 2, subject: 'Italiano', color: '#6200A9', slot_type: 'lesson' },
+    { day: 'Lunedì', hour: 1, subject: 'Italiano', color: '#6200A9', slot_type: 'lesson' },
+    { day: 'Lunedì', hour: 2, subject: 'Arte', color: '#D97706', slot_type: 'lesson' },
+  ];
+  const materials = [
+    { id: 1, subject: 'Motoria', item: 'Scarpe da ginnastica', day: null, hour: null },
+    { id: 2, subject: 'Italiano', item: 'Antologia', day: null, hour: null },
+    { id: 3, subject: 'Arte', item: 'Album da disegno', day: null, hour: null },
+  ];
+
+  // Sunday 2026-11-22: today has no school, so `from` is Friday 2026-11-20 and `to` is Monday 2026-11-23
+  // Plus substitution on Monday hour 2 skips Arte!
+  const diff = buildBackpackDiff({
+    now: new Date(2026, 10, 22, 19, 0),
+    settings: baseSettings,
+    slots,
+    materials,
+    substitutions: [
+      { day: 'Lunedì', hour: 2, hour_to: 2, substitute: 'Prof. Rossi', sub_date: '2026-11-23' },
+    ],
+  });
+
+  assert.equal(diff.from.dateIso, '2026-11-20');
+  assert.equal(diff.from.isToday, false);
+  assert.equal(diff.to.dateIso, '2026-11-23');
+  assert.equal(diff.to.isTomorrow, true);
+  assert.deepEqual(diff.toRemove.map(x => x.item), ['Scarpe da ginnastica']);
+  assert.deepEqual(diff.keep.map(x => x.item), ['Antologia']);
+  assert.equal(diff.toAdd.length, 0);
+
+  const near = findSchoolDayNear({
+    startDate: new Date(2026, 10, 21), // Saturday
+    direction: 1,
+    settings: baseSettings,
+    vacations: [{ name: 'Ponte', start_date: '2026-11-23', end_date: '2026-11-23' }],
+  });
+  assert.equal(near.dateIso, '2026-11-24'); // Tuesday
+});
+
 

@@ -1,4 +1,5 @@
 // Pure helpers for subject materials ("materiale da portare") and daily backpack checklist.
+import { addDays, dayName, toIso } from './dates.js';
 
 export const MATERIAL_SUGGESTIONS = [
   'Camice',
@@ -220,3 +221,152 @@ export function groupMaterialsBySubject(materials = [], subjects = []) {
   return [...groups.values()].sort((a, b) => a.subject.localeCompare(b.subject, 'it'));
 }
 
+function isActiveSchoolDate({ dateIso, day, schoolDays = [], vacations = [] }) {
+  if (!schoolDays.includes(day)) return false;
+  return !vacations.some(v => dateIso >= v.start_date && dateIso <= v.end_date);
+}
+
+/**
+ * Finds the closest active school date (in `schoolDays` and not inside a vacation)
+ * starting from `startDate` moving `direction` (+1 forward, -1 backward).
+ */
+export function findSchoolDayNear({
+  startDate,
+  direction = 1,
+  settings,
+  vacations = [],
+  maxLookahead = 14,
+}) {
+  const schoolDays = settings?.schoolDays || [];
+  if (schoolDays.length === 0 || !startDate) return null;
+
+  for (let offset = 0; offset <= maxLookahead; offset++) {
+    const candidate = offset === 0 ? startDate : addDays(startDate, offset * direction);
+    const iso = toIso(candidate);
+    const name = dayName(candidate);
+    if (isActiveSchoolDate({ dateIso: iso, day: name, schoolDays, vacations })) {
+      return { date: candidate, dateIso: iso, dayName: name };
+    }
+  }
+  return null;
+}
+
+function materialDiffKey(entry) {
+  return `${normalizeSubject(entry?.subject)}::${normalizeSubject(entry?.item)}`;
+}
+
+/**
+ * Computes the backpack diff ("Cosa cambio") comparing what is currently in the bag
+ * (`today`, or most recent school day if today is off/vacation) against what is needed next
+ * (`tomorrow`, or next active school day if tomorrow is off/vacation).
+ */
+export function buildBackpackDiff({
+  now = new Date(),
+  settings,
+  slots = [],
+  substitutions = [],
+  vacations = [],
+  hiddenHours = [],
+  materials = [],
+  packedItems = [],
+  extraHours = 0,
+}) {
+  const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const tomorrowDate = addDays(todayDate, 1);
+  const todayIso = toIso(todayDate);
+  const tomorrowIso = toIso(tomorrowDate);
+
+  const fromFound = findSchoolDayNear({
+    startDate: todayDate,
+    direction: -1,
+    settings,
+    vacations,
+  });
+  const toFound = findSchoolDayNear({
+    startDate: tomorrowDate,
+    direction: 1,
+    settings,
+    vacations,
+  });
+
+  const from = fromFound
+    ? { ...fromFound, isToday: fromFound.dateIso === todayIso }
+    : null;
+  const to = toFound
+    ? { ...toFound, isTomorrow: toFound.dateIso === tomorrowIso }
+    : null;
+
+  const emptyPacking = { items: [], total: 0, packedCount: 0, allPacked: false };
+
+  const fromPacking = from
+    ? buildPackingListForDay({
+        dateIso: from.dateIso,
+        dayName: from.dayName,
+        settings,
+        slots,
+        substitutions,
+        vacations,
+        hiddenHours,
+        materials,
+        packedItems,
+        extraHours,
+      })
+    : emptyPacking;
+
+  const toPacking = to
+    ? buildPackingListForDay({
+        dateIso: to.dateIso,
+        dayName: to.dayName,
+        settings,
+        slots,
+        substitutions,
+        vacations,
+        hiddenHours,
+        materials,
+        packedItems,
+        extraHours,
+      })
+    : emptyPacking;
+
+  const fromBuckets = new Map();
+  for (const item of fromPacking.items) {
+    const k = materialDiffKey(item);
+    if (!fromBuckets.has(k)) fromBuckets.set(k, []);
+    fromBuckets.get(k).push(item);
+  }
+
+  const toAdd = [];
+  const keep = [];
+
+  for (const toItem of toPacking.items) {
+    const k = materialDiffKey(toItem);
+    const matches = fromBuckets.get(k);
+    if (matches && matches.length > 0) {
+      const fromMatch = matches.shift();
+      keep.push({
+        ...toItem,
+        fromHours: fromMatch.hours,
+      });
+    } else {
+      toAdd.push(toItem);
+    }
+  }
+
+  const toRemove = [];
+  for (const remaining of fromBuckets.values()) {
+    for (const item of remaining) {
+      toRemove.push(item);
+    }
+  }
+  toRemove.sort((a, b) => a.hours[0] - b.hours[0] || a.item.localeCompare(b.item, 'it'));
+
+  return {
+    from,
+    to,
+    toRemove,
+    toAdd,
+    keep,
+    hasAnySchoolDays: Boolean(to),
+    noChanges: Boolean(to) && toRemove.length === 0 && toAdd.length === 0 && keep.length > 0,
+  };
+}

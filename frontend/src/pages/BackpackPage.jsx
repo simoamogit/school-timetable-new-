@@ -1,8 +1,10 @@
 import { useState, useMemo, useEffect } from 'react';
 import BackpackCard from '../components/BackpackCard.jsx';
+import BackpackDiffCard from '../components/BackpackDiffCard.jsx';
 import { addDays, autoDayView, dayName, toIso } from '../utils/dates.js';
 import {
   buildPackingListForDay,
+  buildBackpackDiff,
   getUniqueSubjects,
   normalizeSubject,
   formatMaterialScope,
@@ -77,6 +79,18 @@ export default function BackpackPage({
     packedItems,
     extraHours,
   }), [targetIso, targetDayName, settings, slots, substitutions, vacations, hiddenHours, materials, packedItems, extraHours]);
+
+  const diff = useMemo(() => buildBackpackDiff({
+    now,
+    settings,
+    slots,
+    substitutions,
+    vacations,
+    hiddenHours,
+    materials,
+    packedItems,
+    extraHours,
+  }), [now, settings, slots, substitutions, vacations, hiddenHours, materials, packedItems, extraHours]);
 
   const activeSubject = selectedSubject === '__custom__' ? customSubject.trim() : selectedSubject;
   const canSubmit = activeSubject.length > 0 && itemText.trim().length > 0 && !busy;
@@ -159,18 +173,27 @@ export default function BackpackPage({
       <div className="flex flex-wrap items-end justify-between gap-3 mb-6">
         <div>
           <div className="font-mono text-[11px] font-bold tracking-[0.12em] text-primary uppercase mb-1">
-            PREPARA LA CARTELLA · {dateFormatted}
+            {dayMode === 'diff'
+              ? 'RISPETTO A OGGI · PREPARAZIONE RAPIDA'
+              : `PREPARA LA CARTELLA · ${dateFormatted}`}
           </div>
           <h1 className="font-display font-bold text-2xl sm:text-[32px] leading-tight text-on-surface">
             Zaino
           </h1>
         </div>
 
-        <div className="flex items-center p-1 rounded-full bg-surface-container-highest">
+        <div
+          role="tablist"
+          aria-label="Modalità preparazione zaino"
+          className="flex flex-wrap items-center p-1 rounded-full bg-surface-container-highest gap-0.5"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={dayMode === 'today'}
             onClick={() => setDayMode('today')}
-            className={`px-4 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
+            data-testid="backpack-tab-today"
+            className={`px-3.5 sm:px-4 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
               dayMode === 'today'
                 ? 'bg-surface-container-lowest text-primary shadow-xs'
                 : 'text-on-surface-variant hover:text-on-surface'
@@ -180,14 +203,32 @@ export default function BackpackPage({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={dayMode === 'tomorrow'}
             onClick={() => setDayMode('tomorrow')}
-            className={`px-4 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
+            data-testid="backpack-tab-tomorrow"
+            className={`px-3.5 sm:px-4 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
               dayMode === 'tomorrow'
                 ? 'bg-surface-container-lowest text-primary shadow-xs'
                 : 'text-on-surface-variant hover:text-on-surface'
             }`}
           >
             Domani
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={dayMode === 'diff'}
+            onClick={() => setDayMode('diff')}
+            data-testid="backpack-tab-diff"
+            className={`px-3.5 sm:px-4 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+              dayMode === 'diff'
+                ? 'bg-surface-container-lowest text-primary shadow-xs'
+                : 'text-on-surface-variant hover:text-on-surface'
+            }`}
+          >
+            <span className="icon text-[15px]">swap_horiz</span>
+            <span>Cosa cambio</span>
           </button>
         </div>
       </div>
@@ -196,7 +237,12 @@ export default function BackpackPage({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
         {/* Left on Desktop / Second on Mobile: Checklist + Grouped Materials */}
         <div className="order-2 lg:order-1 lg:col-span-7 space-y-6">
-          {packing.vacation ? (
+          {dayMode === 'diff' ? (
+            <BackpackDiffCard
+              diff={diff}
+              onTogglePack={onTogglePack}
+            />
+          ) : packing.vacation ? (
             <div className="card-surface p-5 flex items-center gap-3.5">
               <span className="text-3xl">🏖️</span>
               <div>
