@@ -22,8 +22,12 @@ import {
   formatMaterialScope,
   buildBackpackDiff,
   getSubjectDiffSummary,
+  getSubjectDayStatus,
+  getSubjectConsecutiveRepeats,
   readDiffRemovedIds,
   writeDiffRemovedIds,
+  readSubjectDiffState,
+  writeSubjectDiffState,
 } from '../utils/materials.js';
 import {
   getNoteSubject,
@@ -445,9 +449,11 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
     return getMaterialsForSlot({ subject: cell.subject, day: cell.day, hour: cell.hour, materials });
   }, [cell, materials]);
 
-  const subjectDiff = useMemo(() => {
-    if (!cell.subject || cell.slot_type === 'free' || !settings) return null;
-    const fullDiff = buildBackpackDiff({
+  const { fullDiff, subjectDiff, subjectDayStatus, weeklyRepeats } = useMemo(() => {
+    if (!cell.subject || cell.slot_type === 'free' || !settings) {
+      return { fullDiff: null, subjectDiff: null, subjectDayStatus: null, weeklyRepeats: [] };
+    }
+    const computed = buildBackpackDiff({
       now: new Date(),
       settings,
       slots,
@@ -458,31 +464,92 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
       packedItems,
       extraHours,
     });
-    const summary = getSubjectDiffSummary(fullDiff, cell.subject);
-    if (summary.status === 'none') return null;
+    const summary = getSubjectDiffSummary(computed, cell.subject);
+    const dayStatus = getSubjectDayStatus(computed.subjects, cell.subject);
+    const repeats = getSubjectConsecutiveRepeats({
+      subject: cell.subject,
+      settings,
+      slots,
+      hiddenHours,
+      extraHours,
+    });
+
     return {
-      fromDateIso: fullDiff.from?.dateIso || '',
-      toDateIso: fullDiff.to?.dateIso || '',
-      toDayName: fullDiff.to?.dayName || '',
-      isTomorrow: Boolean(fullDiff.to?.isTomorrow),
-      ...summary,
+      fullDiff: computed,
+      subjectDiff: summary.status === 'none' ? null : {
+        fromDateIso: computed.from?.dateIso || '',
+        toDateIso: computed.to?.dateIso || '',
+        toDayName: computed.to?.dayName || '',
+        isTomorrow: Boolean(computed.to?.isTomorrow),
+        ...summary,
+      },
+      subjectDayStatus: dayStatus.status === 'none' ? null : {
+        fromDateIso: computed.from?.dateIso || '',
+        toDateIso: computed.to?.dateIso || '',
+        fromDayName: computed.from?.dayName || '',
+        toDayName: computed.to?.dayName || '',
+        isFromToday: Boolean(computed.from?.isToday),
+        isToTomorrow: Boolean(computed.to?.isTomorrow),
+        ...dayStatus,
+      },
+      weeklyRepeats: repeats,
     };
   }, [cell.subject, cell.slot_type, settings, slots, substitutions, vacations, hiddenHours, materials, packedItems, extraHours]);
 
+  const diffFromIso = fullDiff?.from?.dateIso || '';
+  const diffToIso = fullDiff?.to?.dateIso || '';
+
   const [diffRemovedIds, setDiffRemovedIds] = useState(() =>
-    readDiffRemovedIds(subjectDiff?.fromDateIso, subjectDiff?.toDateIso)
+    readDiffRemovedIds(diffFromIso, diffToIso)
+  );
+  const [subjectDiffChecks, setSubjectDiffChecks] = useState(() =>
+    readSubjectDiffState(diffFromIso, diffToIso)
   );
 
   useEffect(() => {
-    setDiffRemovedIds(readDiffRemovedIds(subjectDiff?.fromDateIso, subjectDiff?.toDateIso));
-  }, [subjectDiff?.fromDateIso, subjectDiff?.toDateIso]);
+    setDiffRemovedIds(readDiffRemovedIds(diffFromIso, diffToIso));
+    setSubjectDiffChecks(readSubjectDiffState(diffFromIso, diffToIso));
+  }, [diffFromIso, diffToIso]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !diffFromIso || !diffToIso) return undefined;
+    const onSync = (ev) => {
+      if (ev?.detail?.fromDateIso === diffFromIso && ev?.detail?.toDateIso === diffToIso) {
+        setSubjectDiffChecks(readSubjectDiffState(diffFromIso, diffToIso));
+      }
+    };
+    window.addEventListener('zaino-subject-diff-change', onSync);
+    return () => window.removeEventListener('zaino-subject-diff-change', onSync);
+  }, [diffFromIso, diffToIso]);
 
   const toggleDiffRemoveItem = (id) => {
-    if (!subjectDiff?.fromDateIso || !subjectDiff?.toDateIso) return;
+    if (!diffFromIso || !diffToIso) return;
     const numId = Number(id);
     setDiffRemovedIds(prev => {
       const next = prev.includes(numId) ? prev.filter(x => x !== numId) : [...prev, numId];
-      writeDiffRemovedIds(subjectDiff.fromDateIso, subjectDiff.toDateIso, next);
+      writeDiffRemovedIds(diffFromIso, diffToIso, next);
+      return next;
+    });
+  };
+
+  const toggleCellSubjectDiff = (bucket) => {
+    if (!diffFromIso || !diffToIso || !cell.subject) return;
+    const key = normalizeSubject(cell.subject);
+    if (!key) return;
+    setSubjectDiffChecks(prev => {
+      const list = prev[bucket] || [];
+      const next = {
+        ...prev,
+        [bucket]: list.includes(key) ? list.filter(x => x !== key) : [...list, key],
+      };
+      writeSubjectDiffState(diffFromIso, diffToIso, next);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('zaino-subject-diff-change', {
+            detail: { fromDateIso: diffFromIso, toDateIso: diffToIso },
+          })
+        );
+      }
       return next;
     });
   };
@@ -860,6 +927,41 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                       </span>
                     )}
                   </div>
+                  {cell.subject && (subjectDayStatus || weeklyRepeats.length > 0) && (
+                    <div
+                      data-testid="cell-modal-edit-subject-repeat"
+                      className="rounded-xl bg-surface-container-low border border-outline-variant/70 px-3.5 py-2.5 mb-3 flex items-center justify-between gap-2.5"
+                    >
+                      <div className="min-w-0 text-xs text-on-surface-variant">
+                        {subjectDayStatus && (
+                          <div className="font-semibold text-on-surface flex items-center gap-1.5">
+                            <span className="icon text-[15px] text-primary">
+                              {subjectDayStatus.status === 'repeated' ? 'repeat' : 'swap_horiz'}
+                            </span>
+                            <span>
+                              {subjectDayStatus.status === 'repeated'
+                                ? `Ripetuta da ${subjectDayStatus.isFromToday ? 'oggi' : subjectDayStatus.fromDayName.slice(0, 3)} a ${subjectDayStatus.isToTomorrow ? 'domani' : subjectDayStatus.toDayName.slice(0, 3)}`
+                                : subjectDayStatus.status === 'add'
+                                  ? `Nuova per ${subjectDayStatus.isToTomorrow ? 'domani' : subjectDayStatus.toDayName.slice(0, 3)} (da aggiungere)`
+                                  : `Solo ${subjectDayStatus.isFromToday ? 'oggi' : subjectDayStatus.fromDayName.slice(0, 3)} (da togliere)`}
+                            </span>
+                          </div>
+                        )}
+                        {weeklyRepeats.length > 0 && (
+                          <div className="font-mono text-[10.5px] mt-0.5 tabular-nums">
+                            Ripetuta: {weeklyRepeats.map(p => `${p.fromDay.slice(0, 3)} → ${p.toDay.slice(0, 3)}`).join(', ')}
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setTab('materials')}
+                        className="text-xs font-semibold text-primary hover:underline shrink-0 whitespace-nowrap"
+                      >
+                        Zaino →
+                      </button>
+                    </div>
+                  )}
                 </>
               )}
 
@@ -1217,6 +1319,110 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                 </div>
               ) : (
                 <>
+                  {(subjectDayStatus || weeklyRepeats.length > 0) && (
+                    <div
+                      data-testid="cell-modal-subject-repeat"
+                      className="mb-4 pb-4 border-b border-outline-variant/70 space-y-2"
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-on-surface">
+                        <span className="icon text-[17px] text-primary">repeat</span>
+                        <span>Continuità materia tra giorni</span>
+                      </div>
+
+                      {subjectDayStatus && (() => {
+                        const subjKey = normalizeSubject(cell.subject);
+                        const fromBrief = subjectDayStatus.isFromToday ? 'oggi' : subjectDayStatus.fromDayName.slice(0, 3);
+                        const toBrief = subjectDayStatus.isToTomorrow ? 'domani' : subjectDayStatus.toDayName.slice(0, 3);
+                        const isRemoved = subjectDiffChecks.removed.includes(subjKey);
+                        const isAdded = subjectDiffChecks.added.includes(subjKey);
+                        const isConfirmed = subjectDiffChecks.confirmed.includes(subjKey);
+                        const checked =
+                          subjectDayStatus.status === 'remove'
+                            ? isRemoved
+                            : subjectDayStatus.status === 'add'
+                              ? isAdded
+                              : isConfirmed;
+                        const bucket =
+                          subjectDayStatus.status === 'remove'
+                            ? 'removed'
+                            : subjectDayStatus.status === 'add'
+                              ? 'added'
+                              : 'confirmed';
+
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => toggleCellSubjectDiff(bucket)}
+                            aria-pressed={checked}
+                            data-testid={`cell-subject-diff-toggle-${subjectDayStatus.status}`}
+                            className={`w-full min-h-[46px] flex items-center justify-between gap-3 px-3.5 py-2 rounded-xl border text-left transition-colors ${
+                              checked
+                                ? 'bg-success-container/60 border-success/30 text-on-surface'
+                                : subjectDayStatus.status === 'remove'
+                                  ? 'bg-error-container/35 hover:bg-error-container/50 border-error/25 text-on-surface'
+                                  : 'bg-surface-container-low hover:bg-surface-container border-outline-variant text-on-surface'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5 min-w-0 flex-1">
+                              <span
+                                aria-hidden="true"
+                                className={`w-4.5 h-4.5 rounded-md border-2 flex items-center justify-center shrink-0 ${
+                                  checked
+                                    ? 'bg-success border-success text-on-success'
+                                    : subjectDayStatus.status === 'remove'
+                                      ? 'border-error/70 text-transparent'
+                                      : 'border-primary/70 text-transparent'
+                                }`}
+                              >
+                                {checked && <span className="icon text-[13px]">check</span>}
+                              </span>
+                              <span className="min-w-0">
+                                <span className={`block text-xs sm:text-sm font-semibold ${checked && subjectDayStatus.status !== 'repeated' ? 'line-through opacity-80' : ''}`}>
+                                  {subjectDayStatus.status === 'repeated'
+                                    ? `Ripetuta da ${fromBrief} a ${toBrief}`
+                                    : subjectDayStatus.status === 'add'
+                                      ? `Nuova materia per ${toBrief}`
+                                      : `Solo ${fromBrief} — non c'è ${toBrief}`}
+                                </span>
+                                <span className="block font-mono text-[10.5px] text-on-surface-variant tabular-nums">
+                                  {subjectDayStatus.status === 'repeated'
+                                    ? `${fromBrief} ${subjectDayStatus.entry.fromHours.map(h => `${h}ª`).join(', ')} → ${toBrief} ${subjectDayStatus.entry.toHours.map(h => `${h}ª`).join(', ')}`
+                                    : subjectDayStatus.status === 'add'
+                                      ? `${toBrief} · ${subjectDayStatus.entry.toHours.map(h => `${h}ª ora`).join(', ')}`
+                                      : `${fromBrief} · ${subjectDayStatus.entry.fromHours.map(h => `${h}ª ora`).join(', ')}`}
+                                </span>
+                              </span>
+                            </span>
+                            <span className={`text-xs font-semibold shrink-0 whitespace-nowrap ${
+                              checked
+                                ? 'text-success'
+                                : subjectDayStatus.status === 'remove'
+                                  ? 'text-error'
+                                  : subjectDayStatus.status === 'add'
+                                    ? 'text-primary'
+                                    : 'text-on-surface-variant'
+                            }`}>
+                              {subjectDayStatus.status === 'remove'
+                                ? (checked ? 'Tolta' : 'Da togliere')
+                                : subjectDayStatus.status === 'add'
+                                  ? (checked ? 'Nello zaino' : 'Da aggiungere')
+                                  : (checked ? 'Confermata' : 'Già dentro')}
+                            </span>
+                          </button>
+                        );
+                      })()}
+
+                      {weeklyRepeats.length > 0 && (
+                        <div className="text-xs text-on-surface-variant px-1">
+                          Giorni consecutivi nella settimana:{' '}
+                          <span className="font-mono font-semibold text-on-surface tabular-nums">
+                            {weeklyRepeats.map(p => `${p.fromDay.slice(0, 3)} → ${p.toDay.slice(0, 3)}`).join(' · ')}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <div className="form-group">
                     <label className="label" htmlFor="cm-mat-item">Materiale da portare per {cell.subject}</label>
                     <input

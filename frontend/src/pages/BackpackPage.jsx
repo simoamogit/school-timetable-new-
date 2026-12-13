@@ -11,6 +11,7 @@ import {
   buildMaterialPayload,
   groupMaterialsBySubject,
   getSubjectDiffSummary,
+  getSubjectDayStatus,
 } from '../utils/materials.js';
 
 export default function BackpackPage({
@@ -297,22 +298,80 @@ export default function BackpackPage({
             </div>
 
             {groupedMaterials.length === 0 ? (
-              <div className="empty-state">
-                Non hai ancora salvato nessun materiale da portare.
+              <div className="space-y-3">
+                <div className="empty-state">
+                  Non hai ancora salvato nessun materiale da portare.
+                </div>
+                {subjects.length > 0 && diff?.subjects?.hasAny && (
+                  <div className="card-surface p-4 space-y-2.5" data-testid="backpack-subjects-continuity-fallback">
+                    <div className="font-mono text-[10.5px] font-bold tracking-[0.1em] text-on-surface-variant uppercase">
+                      Materie dell&apos;orario · confronto con {diff.from?.isToday ? 'oggi' : diff.from?.dayName}
+                    </div>
+                    <div className="space-y-1.5">
+                      {subjects.map(s => {
+                        const subjDay = getSubjectDayStatus(diff?.subjects, s.subject);
+                        if (subjDay.status === 'none') return null;
+                        const label =
+                          subjDay.status === 'repeated'
+                            ? 'Ripetuta (resta nello zaino)'
+                            : subjDay.status === 'add'
+                              ? 'Nuova (da aggiungere)'
+                              : 'Solo giorno prima (da togliere)';
+                        const tone =
+                          subjDay.status === 'remove'
+                            ? 'text-error'
+                            : subjDay.status === 'add'
+                              ? 'text-primary'
+                              : 'text-on-surface-variant';
+                        return (
+                          <button
+                            key={s.subject}
+                            type="button"
+                            onClick={() => {
+                              setDayMode('diff');
+                              setDiffSubjectFilter(s.subject);
+                              if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
+                            className="w-full flex items-center justify-between gap-2.5 rounded-xl bg-surface-container-low hover:bg-surface-container px-3 py-2 text-left transition-colors"
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: s.color }} />
+                              <span className="text-sm font-medium text-on-surface truncate">{s.subject}</span>
+                            </span>
+                            <span className={`text-xs font-medium whitespace-nowrap ${tone}`}>{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="space-y-3">
                 {groupedMaterials.map(group => {
                   const subjDiff = getSubjectDiffSummary(diff, group.subject);
+                  const subjDay = getSubjectDayStatus(diff?.subjects, group.subject);
                   const isFilteredOnSubject =
                     dayMode === 'diff' &&
                     normalizeSubject(diffSubjectFilter) === normalizeSubject(group.subject);
                   const diffParts = [];
+                  if (subjDay.status === 'repeated') {
+                    diffParts.push(`Ripetuta da ${diff.from?.isToday ? 'oggi' : diff.from?.dayName?.slice(0, 3)}`);
+                  } else if (subjDay.status === 'add') {
+                    diffParts.push(`Nuova per ${diff.to?.isTomorrow ? 'domani' : diff.to?.dayName?.slice(0, 3)}`);
+                  } else if (subjDay.status === 'remove') {
+                    diffParts.push(`Solo ${diff.from?.isToday ? 'oggi' : diff.from?.dayName?.slice(0, 3)} · da togliere`);
+                  }
                   if (subjDiff.toRemove.length > 0) diffParts.push(`${subjDiff.toRemove.length} da togliere`);
                   if (subjDiff.toAdd.length > 0) diffParts.push(`${subjDiff.toAdd.length} da aggiungere`);
-                  if (subjDiff.keep.length > 0) {
-                    diffParts.push(`${subjDiff.keep.length} ${subjDiff.keep.length === 1 ? 'resta nello zaino' : 'restano nello zaino'}`);
-                  }
+
+                  const hasStatus = subjDay.status !== 'none' || subjDiff.status !== 'none';
+                  const statusTone =
+                    subjDay.status === 'remove' || subjDiff.status === 'remove'
+                      ? 'text-error'
+                      : subjDay.status === 'add' || subjDiff.status === 'add'
+                        ? 'text-primary'
+                        : 'text-on-surface-variant';
 
                   return (
                   <div key={group.subject} className="card-surface p-4">
@@ -333,20 +392,14 @@ export default function BackpackPage({
                         {diffParts.length > 0 && (
                           <div
                             data-testid={`subject-diff-summary-${group.subject}`}
-                            className={`text-xs mt-1 pl-[22px] tabular-nums ${
-                              subjDiff.status === 'remove'
-                                ? 'text-error'
-                                : subjDiff.status === 'add'
-                                  ? 'text-primary'
-                                  : 'text-on-surface-variant'
-                            }`}
+                            className={`text-xs mt-1 pl-[22px] tabular-nums ${statusTone}`}
                           >
                             {diffParts.join(' · ')}
                           </div>
                         )}
                       </div>
 
-                      {subjDiff.status !== 'none' && (
+                      {hasStatus && (
                         <button
                           type="button"
                           onClick={() => {

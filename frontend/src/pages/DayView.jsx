@@ -3,7 +3,13 @@ import { getContrastText } from '../constants/colors.js';
 import { addDays, dayName, toIso, TASK_KINDS, isTask } from '../utils/dates.js';
 import BackpackCard from '../components/BackpackCard.jsx';
 import BackpackDiffCard from '../components/BackpackDiffCard.jsx';
-import { buildPackingListForDay, buildBackpackDiff, getMaterialsForSlot, normalizeSubject } from '../utils/materials.js';
+import {
+  buildPackingListForDay,
+  buildBackpackDiff,
+  getMaterialsForSlot,
+  getSubjectDayStatus,
+  normalizeSubject,
+} from '../utils/materials.js';
 import { getNoteSubject } from '../utils/tasks.js';
 import {
   formatCountdown,
@@ -187,15 +193,21 @@ export default function DayView({
   );
 
   const allPacked = packing.total > 0 && packing.packedCount >= packing.total;
-  const diffChangeCount = (diff?.toRemove?.length || 0) + (diff?.toAdd?.length || 0);
+  const subjectDiff = diff?.subjects;
+  const hasSubjectDiff = Boolean(subjectDiff?.hasAny);
+  const subjChangeCount = (subjectDiff?.toRemove?.length || 0) + (subjectDiff?.toAdd?.length || 0);
+  const diffChangeCount = hasSubjectDiff
+    ? subjChangeCount
+    : (diff?.toRemove?.length || 0) + (diff?.toAdd?.length || 0);
   const hasDiffItems = Boolean(
-    diff && ((diff.toRemove?.length || 0) + (diff.toAdd?.length || 0) + (diff.keep?.length || 0) > 0)
+    hasSubjectDiff || (diff && ((diff.toRemove?.length || 0) + (diff.toAdd?.length || 0) + (diff.keep?.length || 0) > 0))
   );
 
   const renderBackpackSection = ({ hideWhenDone = false } = {}) => {
     if (activeVacation) return null;
 
-    if ((packing.total > 0 || hasDiffItems) && onTogglePack) {
+    // When individual materials are configured, let user toggle Checklist vs Cosa cambio.
+    if (packing.total > 0 && onTogglePack) {
       if (hideWhenDone && backpackTab === 'checklist' && allPacked && diffChangeCount === 0) {
         return null;
       }
@@ -221,11 +233,9 @@ export default function DayView({
                 }`}
               >
                 {isToday ? 'Zaino oggi' : 'Zaino domani'}
-                {packing.total > 0 && (
-                  <span className="font-mono text-[10px] opacity-80 ml-1 tabular-nums">
-                    {packing.packedCount}/{packing.total}
-                  </span>
-                )}
+                <span className="font-mono text-[10px] opacity-80 ml-1 tabular-nums">
+                  {packing.packedCount}/{packing.total}
+                </span>
               </button>
               <button
                 type="button"
@@ -257,7 +267,7 @@ export default function DayView({
               onOpenManage={onOpenBackpack}
               compact
             />
-          ) : packing.total > 0 ? (
+          ) : (
             <BackpackCard
               title={`PREPARA LA CARTELLA · ${isToday ? 'OGGI' : 'DOMANI'}`}
               dateIso={iso}
@@ -267,22 +277,25 @@ export default function DayView({
               onOpenManage={onOpenBackpack}
               compact
             />
-          ) : (
-            <div className="rounded-2xl border border-outline-variant bg-surface-container-lowest p-4 text-xs text-on-surface-variant flex items-center justify-between gap-3">
-              <span>
-                Nessun materiale da portare {isToday ? 'oggi' : 'domani'}{diff?.toRemove?.length ? `, ma hai ${diff.toRemove.length} da togliere` : ''}.
-              </span>
-              {diff?.toRemove?.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setBackpackTab('diff')}
-                  className="font-semibold text-primary whitespace-nowrap hover:underline"
-                >
-                  Vedi cambi →
-                </button>
-              )}
-            </div>
           )}
+        </div>
+      );
+    }
+
+    // Even when 0 individual materials are configured, show subject-level Cosa cambio directly!
+    if (hasDiffItems) {
+      if (hideWhenDone && diffChangeCount === 0) {
+        return null;
+      }
+
+      return (
+        <div className="space-y-2.5" data-testid="dayview-backpack-wrapper">
+          <BackpackDiffCard
+            diff={diff}
+            onTogglePack={onTogglePack}
+            onOpenManage={onOpenBackpack}
+            compact
+          />
         </div>
       );
     }
@@ -505,9 +518,33 @@ export default function DayView({
                       ) : (
                         <div>
                           <div className="font-semibold text-[15px] pr-8">{slot.subject}</div>
-                          <div className="font-mono text-[11px] opacity-75 tabular-nums mt-0.5">
-                            {timeRange}{slot?.room ? ` · ${slot.room}` : ''}
-                          </div>
+                          {(() => {
+                            const subjStatus = getSubjectDayStatus(subjectDiff, slot.subject).status;
+                            const fromShort = subjectDiff?.from?.isToday
+                              ? 'oggi'
+                              : subjectDiff?.from?.dayName?.slice(0, 3);
+                            const toShort = subjectDiff?.to?.isTomorrow
+                              ? 'domani'
+                              : subjectDiff?.to?.dayName?.slice(0, 3);
+                            let cue = '';
+                            if (!isToday && subjectDiff?.to?.dateIso === iso) {
+                              if (subjStatus === 'repeated') cue = `ripetuta da ${fromShort || 'oggi'}`;
+                              else if (subjStatus === 'add') cue = `nuova per ${toShort || 'domani'}`;
+                            } else if (isToday && subjectDiff?.from?.dateIso === iso) {
+                              if (subjStatus === 'repeated') cue = `anche ${toShort || 'domani'}`;
+                              else if (subjStatus === 'remove') cue = `solo ${fromShort || 'oggi'}`;
+                            }
+                            return (
+                              <div className="font-mono text-[11px] opacity-80 tabular-nums mt-0.5">
+                                {timeRange}{slot?.room ? ` · ${slot.room}` : ''}
+                                {cue && (
+                                  <span data-testid={`dayview-subject-cue-${hour}`}>
+                                    {` · ${cue}`}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()}
 
                           {cellMats.length > 0 && (
                             <div className="flex flex-wrap gap-1.5 mt-2">

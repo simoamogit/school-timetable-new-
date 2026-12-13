@@ -16,6 +16,10 @@ import {
   filterBackpackDiffBySubject,
   groupBackpackDiffBySubject,
   getSubjectDiffSummary,
+  getDaySubjectsSummary,
+  buildSubjectDiff,
+  getSubjectDayStatus,
+  getSubjectConsecutiveRepeats,
 } from './materials.js';
 
 const baseSettings = {
@@ -307,6 +311,58 @@ test('getDiffSubjects, filterBackpackDiffBySubject, groupBackpackDiffBySubject, 
   assert.equal(getSubjectDiffSummary(diff, 'Matematica').status, 'mixed');
   assert.equal(getSubjectDiffSummary(diff, 'Fisica').status, 'none');
 });
+
+test('buildSubjectDiff identifies subjects to remove, add, and repeated across days even without materials', () => {
+  const slots = [
+    { day: 'Venerdì', hour: 1, subject: 'Motoria', color: '#EA580C', slot_type: 'lesson' },
+    { day: 'Venerdì', hour: 2, subject: 'Matematica', color: '#2563EB', slot_type: 'lesson' },
+    { day: 'Lunedì', hour: 1, subject: 'Matematica', color: '#2563EB', slot_type: 'lesson' },
+    { day: 'Lunedì', hour: 2, subject: 'Chimica', color: '#059669', slot_type: 'lesson' },
+    { day: 'Lunedì', hour: 3, subject: 'Matematica', color: '#2563EB', slot_type: 'lesson' },
+    { day: 'Lunedì', hour: 4, subject: '', slot_type: 'free' },
+    { day: 'Martedì', hour: 1, subject: 'Chimica', color: '#059669', slot_type: 'lesson' },
+  ];
+
+  // Sunday Dec 13, 2026 -> from: Friday Dec 11, to: Monday Dec 14
+  const subjectDiff = buildSubjectDiff({
+    now: new Date(2026, 11, 13, 12, 0),
+    settings: baseSettings,
+    slots,
+    materials: [],
+  });
+
+  assert.equal(subjectDiff.from.dayName, 'Venerdì');
+  assert.equal(subjectDiff.to.dayName, 'Lunedì');
+  assert.deepEqual(subjectDiff.toRemove.map(s => s.subject), ['Motoria']);
+  assert.deepEqual(subjectDiff.toAdd.map(s => s.subject), ['Chimica']);
+  assert.deepEqual(subjectDiff.repeated.map(s => s.subject), ['Matematica']);
+  assert.deepEqual(subjectDiff.repeated[0].fromHours, [2]);
+  assert.deepEqual(subjectDiff.repeated[0].toHours, [1, 3]);
+
+  assert.equal(getSubjectDayStatus(subjectDiff, 'Matematica').status, 'repeated');
+  assert.equal(getSubjectDayStatus(subjectDiff, 'Chimica').status, 'add');
+  assert.equal(getSubjectDayStatus(subjectDiff, 'Motoria').status, 'remove');
+  assert.equal(getSubjectDayStatus(subjectDiff, 'Storia').status, 'none');
+
+  const daySummary = getDaySubjectsSummary({
+    dateIso: '2026-12-14',
+    dayName: 'Lunedì',
+    settings: baseSettings,
+    slots,
+    substitutions: [{ day: 'Lunedì', sub_date: '2026-12-14', hour: 2, hour_to: 2, substitute: 'Supplente' }],
+  });
+  assert.deepEqual(daySummary.subjects.map(s => s.subject), ['Matematica']);
+
+  const chimicaRepeats = getSubjectConsecutiveRepeats({
+    subject: 'Chimica',
+    settings: baseSettings,
+    slots,
+  });
+  assert.deepEqual(chimicaRepeats, [
+    { fromDay: 'Lunedì', toDay: 'Martedì', fromHours: [2], toHours: [1] },
+  ]);
+});
+
 
 
 

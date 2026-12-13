@@ -260,6 +260,242 @@ function materialDiffKey(entry) {
  * (`today`, or most recent school day if today is off/vacation) against what is needed next
  * (`tomorrow`, or next active school day if tomorrow is off/vacation).
  */
+export function getDaySubjectsSummary({
+  dateIso,
+  dayName: targetDayName,
+  settings,
+  slots = [],
+  substitutions = [],
+  vacations = [],
+  hiddenHours = [],
+  extraHours = 0,
+}) {
+  const schoolDays = settings?.schoolDays || [];
+  const isSchoolDay = schoolDays.includes(targetDayName);
+  const vacation = vacations.find(v => dateIso >= v.start_date && dateIso <= v.end_date) || null;
+  if (!isSchoolDay || vacation) {
+    return { isSchoolDay, vacation, subjects: [] };
+  }
+
+  const hoursPerDay = settings?.hoursPerDay || 6;
+  const maxHour = Math.min(hoursPerDay + extraHours, 10);
+  const byKey = new Map();
+
+  for (let hour = 1; hour <= maxHour; hour++) {
+    if (hiddenHours.includes(hour)) continue;
+    const slot = slots.find(s => s.day === targetDayName && Number(s.hour) === hour);
+    if (!slot || slot.slot_type === 'free' || !String(slot.subject || '').trim()) continue;
+
+    const hasSub = substitutions.some(
+      s => s.day === targetDayName && s.sub_date === dateIso && Number(s.hour) <= hour && Number(s.hour_to || s.hour) >= hour
+    );
+    if (hasSub) continue;
+
+    const subject = slot.subject.trim();
+    const key = normalizeSubject(subject);
+    const room = String(slot.room || '').trim();
+    if (!byKey.has(key)) {
+      byKey.set(key, {
+        subjectKey: key,
+        subject,
+        color: slot.color || '#435CC8',
+        hours: [hour],
+        rooms: room ? [room] : [],
+      });
+    } else {
+      const existing = byKey.get(key);
+      if (!existing.hours.includes(hour)) existing.hours.push(hour);
+      if (room && !existing.rooms.includes(room)) existing.rooms.push(room);
+    }
+  }
+
+  const subjects = [...byKey.values()].sort(
+    (a, b) => a.hours[0] - b.hours[0] || a.subject.localeCompare(b.subject, 'it')
+  );
+  return { isSchoolDay, vacation: null, subjects };
+}
+
+export function buildSubjectDiff({
+  now = new Date(),
+  from = null,
+  to = null,
+  settings,
+  slots = [],
+  substitutions = [],
+  vacations = [],
+  hiddenHours = [],
+  extraHours = 0,
+  materials = [],
+}) {
+  const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const tomorrowDate = addDays(todayDate, 1);
+  const todayIso = toIso(todayDate);
+  const tomorrowIso = toIso(tomorrowDate);
+
+  const resolvedFrom = from || (() => {
+    const f = findSchoolDayNear({ startDate: todayDate, direction: -1, settings, vacations });
+    return f ? { ...f, isToday: f.dateIso === todayIso } : null;
+  })();
+
+  const resolvedTo = to || (() => {
+    const t = findSchoolDayNear({ startDate: tomorrowDate, direction: 1, settings, vacations });
+    return t ? { ...t, isTomorrow: t.dateIso === tomorrowIso } : null;
+  })();
+
+  const fromSummary = resolvedFrom
+    ? getDaySubjectsSummary({
+        dateIso: resolvedFrom.dateIso,
+        dayName: resolvedFrom.dayName,
+        settings,
+        slots,
+        substitutions,
+        vacations,
+        hiddenHours,
+        extraHours,
+      })
+    : { subjects: [] };
+
+  const toSummary = resolvedTo
+    ? getDaySubjectsSummary({
+        dateIso: resolvedTo.dateIso,
+        dayName: resolvedTo.dayName,
+        settings,
+        slots,
+        substitutions,
+        vacations,
+        hiddenHours,
+        extraHours,
+      })
+    : { subjects: [] };
+
+  const matsForDaySubject = (subj, dayNameStr, hoursList = []) => {
+    const seen = new Set();
+    const out = [];
+    for (const h of hoursList) {
+      for (const m of getMaterialsForSlot({ subject: subj, day: dayNameStr, hour: h, materials })) {
+        if (!seen.has(m.id)) {
+          seen.add(m.id);
+          out.push(m);
+        }
+      }
+    }
+    return out;
+  };
+
+  const fromMap = new Map(fromSummary.subjects.map(s => [s.subjectKey, s]));
+  const toMap = new Map(toSummary.subjects.map(s => [s.subjectKey, s]));
+
+  const toAdd = [];
+  const repeated = [];
+
+  for (const toSubj of toSummary.subjects) {
+    const fromMatch = fromMap.get(toSubj.subjectKey);
+    const mats = matsForDaySubject(toSubj.subject, resolvedTo?.dayName, toSubj.hours);
+    if (fromMatch) {
+      repeated.push({
+        subjectKey: toSubj.subjectKey,
+        subject: toSubj.subject,
+        color: toSubj.color || fromMatch.color,
+        fromHours: fromMatch.hours,
+        toHours: toSubj.hours,
+        rooms: toSubj.rooms,
+        materials: mats,
+      });
+    } else {
+      toAdd.push({
+        subjectKey: toSubj.subjectKey,
+        subject: toSubj.subject,
+        color: toSubj.color,
+        hours: toSubj.hours,
+        toHours: toSubj.hours,
+        rooms: toSubj.rooms,
+        materials: mats,
+      });
+    }
+  }
+
+  const toRemove = [];
+  for (const fromSubj of fromSummary.subjects) {
+    if (!toMap.has(fromSubj.subjectKey)) {
+      toRemove.push({
+        subjectKey: fromSubj.subjectKey,
+        subject: fromSubj.subject,
+        color: fromSubj.color,
+        hours: fromSubj.hours,
+        fromHours: fromSubj.hours,
+        rooms: fromSubj.rooms,
+        materials: matsForDaySubject(fromSubj.subject, resolvedFrom?.dayName, fromSubj.hours),
+      });
+    }
+  }
+
+  const hasAny = toRemove.length > 0 || toAdd.length > 0 || repeated.length > 0;
+  return {
+    from: resolvedFrom,
+    to: resolvedTo,
+    toRemove,
+    toAdd,
+    repeated,
+    hasAny,
+    hasAnySchoolDays: Boolean(resolvedTo),
+    noChanges: Boolean(resolvedTo) && toRemove.length === 0 && toAdd.length === 0 && repeated.length > 0,
+  };
+}
+
+export function getSubjectDayStatus(subjectDiff, subject) {
+  const key = normalizeSubject(subject);
+  if (!subjectDiff || !key) return { status: 'none', entry: null };
+  const rep = (subjectDiff.repeated || []).find(s => s.subjectKey === key);
+  if (rep) return { status: 'repeated', entry: rep };
+  const add = (subjectDiff.toAdd || []).find(s => s.subjectKey === key);
+  if (add) return { status: 'add', entry: add };
+  const rem = (subjectDiff.toRemove || []).find(s => s.subjectKey === key);
+  if (rem) return { status: 'remove', entry: rem };
+  return { status: 'none', entry: null };
+}
+
+export function getSubjectConsecutiveRepeats({
+  subject,
+  settings,
+  slots = [],
+  hiddenHours = [],
+  extraHours = 0,
+}) {
+  const key = normalizeSubject(subject);
+  const schoolDays = settings?.schoolDays || [];
+  if (!key || schoolDays.length < 2) return [];
+
+  const hoursPerDay = settings?.hoursPerDay || 6;
+  const maxHour = Math.min(hoursPerDay + extraHours, 10);
+
+  const dayHoursMap = schoolDays.map(day => {
+    const hrs = [];
+    for (let h = 1; h <= maxHour; h++) {
+      if (hiddenHours.includes(h)) continue;
+      const slot = slots.find(s => s.day === day && Number(s.hour) === h);
+      if (slot && slot.slot_type !== 'free' && normalizeSubject(slot.subject) === key) {
+        hrs.push(h);
+      }
+    }
+    return { day, hours: hrs };
+  });
+
+  const pairs = [];
+  for (let i = 0; i < dayHoursMap.length - 1; i++) {
+    const cur = dayHoursMap[i];
+    const next = dayHoursMap[i + 1];
+    if (cur.hours.length > 0 && next.hours.length > 0) {
+      pairs.push({
+        fromDay: cur.day,
+        toDay: next.day,
+        fromHours: cur.hours,
+        toHours: next.hours,
+      });
+    }
+  }
+  return pairs;
+}
+
 export function buildBackpackDiff({
   now = new Date(),
   settings,
@@ -360,12 +596,26 @@ export function buildBackpackDiff({
   }
   toRemove.sort((a, b) => a.hours[0] - b.hours[0] || a.item.localeCompare(b.item, 'it'));
 
+  const subjectDiff = buildSubjectDiff({
+    now,
+    from,
+    to,
+    settings,
+    slots,
+    substitutions,
+    vacations,
+    hiddenHours,
+    extraHours,
+    materials,
+  });
+
   return {
     from,
     to,
     toRemove,
     toAdd,
     keep,
+    subjects: subjectDiff,
     hasAnySchoolDays: Boolean(to),
     noChanges: Boolean(to) && toRemove.length === 0 && toAdd.length === 0 && keep.length > 0,
   };
@@ -489,4 +739,47 @@ export function writeDiffRemovedIds(fromDateIso, toDateIso, ids = []) {
     // Ignore storage quota errors
   }
 }
+
+export function subjectDiffStorageKey(fromDateIso, toDateIso) {
+  if (!fromDateIso || !toDateIso) return null;
+  return `zaino_subject_diff_${fromDateIso}_${toDateIso}`;
+}
+
+export function readSubjectDiffState(fromDateIso, toDateIso) {
+  const empty = { removed: [], added: [], confirmed: [] };
+  const key = subjectDiffStorageKey(fromDateIso, toDateIso);
+  if (!key || typeof window === 'undefined') return empty;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw);
+    return {
+      removed: Array.isArray(parsed?.removed) ? parsed.removed.map(normalizeSubject).filter(Boolean) : [],
+      added: Array.isArray(parsed?.added) ? parsed.added.map(normalizeSubject).filter(Boolean) : [],
+      confirmed: Array.isArray(parsed?.confirmed) ? parsed.confirmed.map(normalizeSubject).filter(Boolean) : [],
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export function writeSubjectDiffState(fromDateIso, toDateIso, state) {
+  const key = subjectDiffStorageKey(fromDateIso, toDateIso);
+  if (!key || typeof window === 'undefined') return;
+  const clean = {
+    removed: [...new Set((state?.removed || []).map(normalizeSubject).filter(Boolean))],
+    added: [...new Set((state?.added || []).map(normalizeSubject).filter(Boolean))],
+    confirmed: [...new Set((state?.confirmed || []).map(normalizeSubject).filter(Boolean))],
+  };
+  try {
+    if (clean.removed.length === 0 && clean.added.length === 0 && clean.confirmed.length === 0) {
+      window.localStorage.removeItem(key);
+    } else {
+      window.localStorage.setItem(key, JSON.stringify(clean));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 
