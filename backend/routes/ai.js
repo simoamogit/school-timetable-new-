@@ -28,7 +28,7 @@ function toGeminiSchema(Type, schema = {}) {
     out.properties = Object.fromEntries(
       Object.entries(schema.properties).map(([k, v]) => [k, toGeminiSchema(Type, v)])
     );
-    if (Array.isArray(schema.required)) {
+    if (Array.isArray(schema.required) && schema.required.length > 0) {
       out.required = schema.required;
     }
   }
@@ -56,7 +56,7 @@ function toOpenAiSchema(schema = {}) {
     out.properties = Object.fromEntries(
       Object.entries(schema.properties).map(([k, v]) => [k, toOpenAiSchema(v)])
     );
-    if (Array.isArray(schema.required)) {
+    if (Array.isArray(schema.required) && schema.required.length > 0) {
       out.required = schema.required;
     }
   }
@@ -74,6 +74,35 @@ function toOpenAiTools() {
   }));
 }
 
+function buildGeminiContents(history, message) {
+  const rawTurns = [];
+  for (const h of (Array.isArray(history) ? history : []).slice(-10)) {
+    const text = String(h?.text || '').trim();
+    if (!text) continue;
+    rawTurns.push({
+      role: h.role === 'assistant' ? 'model' : 'user',
+      text: text.slice(0, 2000),
+    });
+  }
+  rawTurns.push({ role: 'user', text: message });
+
+  // Gemini expects the conversation to start with 'user' and prefers alternating roles
+  while (rawTurns.length > 1 && rawTurns[0].role === 'model') {
+    rawTurns.shift();
+  }
+
+  const contents = [];
+  for (const turn of rawTurns) {
+    const prev = contents[contents.length - 1];
+    if (prev && prev.role === turn.role) {
+      prev.parts.push({ text: turn.text });
+    } else {
+      contents.push({ role: turn.role, parts: [{ text: turn.text }] });
+    }
+  }
+  return contents;
+}
+
 async function runGeminiAssistant({ userId, message, history, bundle }) {
   const { GoogleGenAI, Type } = await import('@google/genai');
   const ai = new GoogleGenAI({
@@ -88,15 +117,7 @@ async function runGeminiAssistant({ userId, message, history, bundle }) {
   const systemInstruction = buildSystemInstruction(bundle);
   const functionDeclarations = toGeminiFunctionDeclarations(Type);
 
-  const contents = [];
-  for (const h of history.slice(-10)) {
-    if (!h?.text) continue;
-    contents.push({
-      role: h.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: String(h.text).slice(0, 2000) }],
-    });
-  }
-  contents.push({ role: 'user', parts: [{ text: message }] });
+  const contents = buildGeminiContents(history, message);
 
   const actions = [];
   let mutated = false;
@@ -166,15 +187,7 @@ async function runGeminiAssistantStream({ userId, message, history, bundle, emit
   const systemInstruction = buildSystemInstruction(bundle);
   const functionDeclarations = toGeminiFunctionDeclarations(Type);
 
-  const contents = [];
-  for (const h of history.slice(-10)) {
-    if (!h?.text) continue;
-    contents.push({
-      role: h.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: String(h.text).slice(0, 2000) }],
-    });
-  }
-  contents.push({ role: 'user', parts: [{ text: message }] });
+  const contents = buildGeminiContents(history, message);
 
   const actions = [];
   let mutated = false;
@@ -616,8 +629,13 @@ router.post('/chat/stream', aiMinuteLimit, aiHourlyLimit, async (req, res) => {
   }
 
   let aborted = false;
-  req.on('close', () => {
+  req.on('aborted', () => {
     aborted = true;
+  });
+  res.on('close', () => {
+    if (!res.writableFinished && !res.writableEnded) {
+      aborted = true;
+    }
   });
   const isAborted = () => aborted || res.writableEnded;
   const emit = (event, data) => {
@@ -631,7 +649,12 @@ router.post('/chat/stream', aiMinuteLimit, aiHourlyLimit, async (req, res) => {
       ? await runLocalLlmAssistantStream({ userId: req.user.id, message, history, bundle, emit, isAborted })
       : await runGeminiAssistantStream({ userId: req.user.id, message, history, bundle, emit, isAborted });
 
-    if (!out || isAborted()) {
+    if (isAborted()) {
+      if (!res.writableEnded) res.end();
+      return;
+    }
+    if (!out) {
+      emit('error', { error: 'Nessuna risposta ricevuta dal modello AI. Riprova.' });
       if (!res.writableEnded) res.end();
       return;
     }

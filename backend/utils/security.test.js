@@ -153,3 +153,61 @@ test('auth validation, unauthenticated access blocking, and per-user data isolat
     await new Promise(resolve => srv.close(resolve));
   }
 });
+
+test('POST /api/ai/chat/stream delivers full SSE events without aborting when POST body ends', async () => {
+  const llmSrv = http.createServer((req, res) => {
+    if (req.url === '/chat/completions' && req.method === 'POST') {
+      req.resume();
+      req.on('end', () => {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write('data: {"choices":[{"delta":{"content":"Ciao "}}]}\n\n');
+        setTimeout(() => {
+          res.write('data: {"choices":[{"delta":{"content":"Simone!"}}]}\n\n');
+          res.write('data: [DONE]\n\n');
+          res.end();
+        }, 25);
+      });
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  await new Promise(resolve => llmSrv.listen(0, '127.0.0.1', resolve));
+  const { port: llmPort } = llmSrv.address();
+  const prevLocalUrl = process.env.LOCAL_LLM_URL;
+  process.env.LOCAL_LLM_URL = `http://127.0.0.1:${llmPort}`;
+
+  const { srv, baseUrl } = await createTestServer();
+  try {
+    const uname = `sse_${Date.now()}`;
+    const reg = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: uname, email: `${uname}@example.com`, password: 'Password123!' }),
+    }).then(r => r.json());
+    assert.ok(reg.token);
+
+    const streamRes = await fetch(`${baseUrl}/api/ai/chat/stream`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${reg.token}`,
+      },
+      body: JSON.stringify({ message: 'Saluta', history: [] }),
+    });
+    assert.equal(streamRes.status, 200);
+    assert.match(streamRes.headers.get('content-type') || '', /text\/event-stream/);
+    const rawSse = await streamRes.text();
+    assert.match(rawSse, /event: status/);
+    assert.match(rawSse, /event: delta/);
+    assert.match(rawSse, /Ciao /);
+    assert.match(rawSse, /Simone!/);
+    assert.match(rawSse, /event: done/);
+  } finally {
+    if (prevLocalUrl === undefined) delete process.env.LOCAL_LLM_URL;
+    else process.env.LOCAL_LLM_URL = prevLocalUrl;
+    await new Promise(resolve => srv.close(resolve));
+    await new Promise(resolve => llmSrv.close(resolve));
+  }
+});
+

@@ -469,6 +469,9 @@ export default function AssistantModal({
         ];
         setMessages(fallbackCompleted);
         persistConversation(targetChatId, fallbackCompleted, { syncServer: true });
+        if (!accText && accActions.length === 0) {
+          setError('Connessione interrotta prima di ricevere una risposta dal server. Riprova.');
+        }
       }
     } catch (err) {
       if (err?.name === 'AbortError') {
@@ -852,9 +855,11 @@ export default function AssistantModal({
   if (mode === 'minimized') {
     const dockText = busy
       ? statusLabel
-      : unreadReply
-        ? 'Risposta pronta'
-        : 'Assistente AI';
+      : error
+        ? 'Errore risposta'
+        : unreadReply
+          ? 'Risposta pronta'
+          : 'Assistente AI';
 
     return (
       <div
@@ -867,13 +872,15 @@ export default function AssistantModal({
           aria-label="Apri assistente AI"
           data-testid="assistant-minimized-restore"
           className={`min-h-[40px] px-3 py-1.5 rounded-xl inline-flex items-center gap-2 text-xs font-semibold transition-colors whitespace-nowrap min-w-0 ${
-            unreadReply
-              ? 'bg-primary-container text-on-primary-container'
-              : 'hover:bg-surface-container text-on-surface'
+            error && !busy
+              ? 'bg-error-container text-on-error-container'
+              : unreadReply
+                ? 'bg-primary-container text-on-primary-container'
+                : 'hover:bg-surface-container text-on-surface'
           }`}
         >
-          <span className={`icon text-[18px] text-primary shrink-0 ${busy ? 'animate-spin' : ''}`}>
-            {busy ? 'progress_activity' : 'smart_toy'}
+          <span className={`icon text-[18px] shrink-0 ${busy ? 'animate-spin text-primary' : error ? 'text-error' : 'text-primary'}`}>
+            {busy ? 'progress_activity' : error ? 'error' : 'smart_toy'}
           </span>
           <span className="truncate max-w-[155px] sm:max-w-[200px]">{dockText}</span>
         </button>
