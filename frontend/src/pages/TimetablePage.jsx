@@ -20,6 +20,10 @@ import {
   applyMaterialUpdate,
   buildMaterialPayload,
   formatMaterialScope,
+  buildBackpackDiff,
+  getSubjectDiffSummary,
+  readDiffRemovedIds,
+  writeDiffRemovedIds,
 } from '../utils/materials.js';
 import {
   getNoteSubject,
@@ -365,9 +369,10 @@ function VacationModal({ onClose, onSave, existing }) {
 }
 
 // ─── CellModal ────────────────────────────────────────────────────────────────
-function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [], defaultDate = null, isLocked, notes, substitutions, materials = [], initialTab,
+function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [], defaultDate = null, isLocked, notes, substitutions, materials = [],
+  settings = null, vacations = [], packedItems = [], extraHours = 0, initialTab,
   initialEditNoteId = null, onClose, onSave, onDelete, onAddNote, onEditNote, onDeleteNote, onToggleTask,
-  onAddSub, onEditSub, onDeleteSub, onAddMaterial, onUpdateMaterial, onDeleteMaterial }) {
+  onAddSub, onEditSub, onDeleteSub, onAddMaterial, onUpdateMaterial, onDeleteMaterial, onTogglePack }) {
   const confirmDialog = useConfirm();
 
   const [tab, setTab] = useState(initialTab || (isLocked ? 'notes' : 'edit'));
@@ -439,6 +444,48 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
     if (!cell.subject || cell.slot_type === 'free') return [];
     return getMaterialsForSlot({ subject: cell.subject, day: cell.day, hour: cell.hour, materials });
   }, [cell, materials]);
+
+  const subjectDiff = useMemo(() => {
+    if (!cell.subject || cell.slot_type === 'free' || !settings) return null;
+    const fullDiff = buildBackpackDiff({
+      now: new Date(),
+      settings,
+      slots,
+      substitutions,
+      vacations,
+      hiddenHours,
+      materials,
+      packedItems,
+      extraHours,
+    });
+    const summary = getSubjectDiffSummary(fullDiff, cell.subject);
+    if (summary.status === 'none') return null;
+    return {
+      fromDateIso: fullDiff.from?.dateIso || '',
+      toDateIso: fullDiff.to?.dateIso || '',
+      toDayName: fullDiff.to?.dayName || '',
+      isTomorrow: Boolean(fullDiff.to?.isTomorrow),
+      ...summary,
+    };
+  }, [cell.subject, cell.slot_type, settings, slots, substitutions, vacations, hiddenHours, materials, packedItems, extraHours]);
+
+  const [diffRemovedIds, setDiffRemovedIds] = useState(() =>
+    readDiffRemovedIds(subjectDiff?.fromDateIso, subjectDiff?.toDateIso)
+  );
+
+  useEffect(() => {
+    setDiffRemovedIds(readDiffRemovedIds(subjectDiff?.fromDateIso, subjectDiff?.toDateIso));
+  }, [subjectDiff?.fromDateIso, subjectDiff?.toDateIso]);
+
+  const toggleDiffRemoveItem = (id) => {
+    if (!subjectDiff?.fromDateIso || !subjectDiff?.toDateIso) return;
+    const numId = Number(id);
+    setDiffRemovedIds(prev => {
+      const next = prev.includes(numId) ? prev.filter(x => x !== numId) : [...prev, numId];
+      writeDiffRemovedIds(subjectDiff.fromDateIso, subjectDiff.toDateIso, next);
+      return next;
+    });
+  };
 
   const cellNotes = notes
     .filter(n => n.day === cell.day && n.hour === cell.hour)
@@ -1322,6 +1369,124 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                         )}
                       </div>
                     ))
+                  )}
+
+                  {subjectDiff && (
+                    <div
+                      data-testid="cell-modal-backpack-diff"
+                      className="mt-4 pt-4 pb-4 border-t border-outline-variant/70 space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-on-surface">
+                          <span className="icon text-[17px] text-primary">swap_horiz</span>
+                          <span>
+                            Zaino rispetto a oggi
+                            {subjectDiff.toDayName
+                              ? ` · per ${subjectDiff.isTomorrow ? 'domani' : subjectDiff.toDayName.toLowerCase()}`
+                              : ''}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col gap-1.5">
+                        {subjectDiff.toRemove.map(entry => {
+                          const isRemoved = diffRemovedIds.includes(Number(entry.id));
+                          return (
+                            <button
+                              key={`cm-diff-remove-${entry.id}`}
+                              type="button"
+                              onClick={() => toggleDiffRemoveItem(entry.id)}
+                              aria-pressed={isRemoved}
+                              data-testid={`cell-diff-remove-${entry.id}`}
+                              className={`w-full min-h-[42px] flex items-center justify-between gap-3 px-3 py-2 rounded-xl border text-left transition-colors ${
+                                isRemoved
+                                  ? 'bg-surface-container-low/70 border-outline-variant/50 text-on-surface-variant'
+                                  : 'bg-error-container/35 hover:bg-error-container/50 border-error/25 text-on-surface'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2.5 min-w-0 flex-1">
+                                <span
+                                  aria-hidden="true"
+                                  className={`w-4.5 h-4.5 rounded-md border-2 flex items-center justify-center shrink-0 ${
+                                    isRemoved ? 'bg-success border-success text-on-success' : 'border-error/70 text-transparent'
+                                  }`}
+                                >
+                                  {isRemoved && <span className="icon text-[13px]">check</span>}
+                                </span>
+                                <span className={`text-xs sm:text-sm font-medium truncate ${isRemoved ? 'line-through opacity-75' : ''}`}>
+                                  {entry.item}
+                                </span>
+                              </span>
+                              <span className={`text-xs font-semibold shrink-0 whitespace-nowrap ${isRemoved ? 'text-success' : 'text-error'}`}>
+                                {isRemoved ? 'Tolto' : 'Da togliere'}
+                              </span>
+                            </button>
+                          );
+                        })}
+
+                        {subjectDiff.toAdd.map(entry => (
+                          <button
+                            key={`cm-diff-add-${entry.id}`}
+                            type="button"
+                            onClick={() => onTogglePack?.(entry.id, subjectDiff.toDateIso, !entry.packed)}
+                            aria-pressed={entry.packed}
+                            data-testid={`cell-diff-add-${entry.id}`}
+                            className={`w-full min-h-[42px] flex items-center justify-between gap-3 px-3 py-2 rounded-xl border text-left transition-colors ${
+                              entry.packed
+                                ? 'bg-success-container text-on-success-container border-success/30'
+                                : 'bg-surface-container-low hover:bg-surface-container border-outline-variant text-on-surface'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5 min-w-0 flex-1">
+                              <span
+                                aria-hidden="true"
+                                className={`w-4.5 h-4.5 rounded-md border-2 flex items-center justify-center shrink-0 ${
+                                  entry.packed ? 'bg-success border-success text-on-success' : 'border-primary/70 text-transparent'
+                                }`}
+                              >
+                                {entry.packed && <span className="icon text-[13px]">check</span>}
+                              </span>
+                              <span className={`text-xs sm:text-sm font-medium truncate ${entry.packed ? 'line-through opacity-85' : ''}`}>
+                                {entry.item}
+                              </span>
+                            </span>
+                            <span className={`text-xs font-semibold shrink-0 whitespace-nowrap ${entry.packed ? 'text-on-success-container' : 'text-primary'}`}>
+                              {entry.packed ? 'Nello zaino' : 'Da aggiungere'}
+                            </span>
+                          </button>
+                        ))}
+
+                        {subjectDiff.keep.map(entry => (
+                          <button
+                            key={`cm-diff-keep-${entry.id}`}
+                            type="button"
+                            onClick={() => onTogglePack?.(entry.id, subjectDiff.toDateIso, !entry.packed)}
+                            aria-pressed={entry.packed}
+                            data-testid={`cell-diff-keep-${entry.id}`}
+                            className={`w-full min-h-[40px] flex items-center justify-between gap-3 px-3 py-1.5 rounded-xl border text-left transition-colors ${
+                              entry.packed
+                                ? 'bg-success-container/50 border-success/25 text-on-surface'
+                                : 'bg-surface-container-low/60 hover:bg-surface-container border-outline-variant/60 text-on-surface'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5 min-w-0 flex-1">
+                              <span
+                                aria-hidden="true"
+                                className={`w-4.5 h-4.5 rounded-md border-2 flex items-center justify-center shrink-0 ${
+                                  entry.packed ? 'bg-success border-success text-on-success' : 'border-outline text-transparent'
+                                }`}
+                              >
+                                {entry.packed && <span className="icon text-[13px]">check</span>}
+                              </span>
+                              <span className="text-xs sm:text-sm font-medium truncate">{entry.item}</span>
+                            </span>
+                            <span className="text-xs font-medium text-on-surface-variant shrink-0 whitespace-nowrap">
+                              {entry.packed ? 'Confermato' : 'Resta nello zaino'}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   )}
                 </>
               )}
@@ -3755,6 +3920,10 @@ export default function TimetablePage({
           notes={notes}
           substitutions={substitutions}
           materials={materials}
+          settings={settings}
+          vacations={vacations}
+          packedItems={packedItems}
+          extraHours={extraHours}
           initialTab={modalInitialTab}
           initialEditNoteId={modalInitialEditNoteId}
           onClose={() => { setSelectedCell(null); setModalInitialTab(null); setModalInitialEditNoteId(null); }}
@@ -3770,6 +3939,7 @@ export default function TimetablePage({
           onAddMaterial={handleAddMaterial}
           onUpdateMaterial={handleUpdateMaterial}
           onDeleteMaterial={handleDeleteMaterial}
+          onTogglePack={handleTogglePack}
         />
       )}
 

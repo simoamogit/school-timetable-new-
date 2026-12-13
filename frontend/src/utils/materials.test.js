@@ -12,6 +12,10 @@ import {
   groupMaterialsBySubject,
   findSchoolDayNear,
   buildBackpackDiff,
+  getDiffSubjects,
+  filterBackpackDiffBySubject,
+  groupBackpackDiffBySubject,
+  getSubjectDiffSummary,
 } from './materials.js';
 
 const baseSettings = {
@@ -259,5 +263,50 @@ test('buildBackpackDiff bridges weekends/vacations and respects substitutions', 
   });
   assert.equal(near.dateIso, '2026-11-24'); // Tuesday
 });
+
+test('getDiffSubjects, filterBackpackDiffBySubject, groupBackpackDiffBySubject, and getSubjectDiffSummary work cleanly', () => {
+  const slots = [
+    { day: 'Lunedì', hour: 1, subject: 'Storia', color: '#B45309', slot_type: 'lesson' },
+    { day: 'Lunedì', hour: 2, subject: 'Matematica', color: '#2563EB', slot_type: 'lesson' },
+    { day: 'Martedì', hour: 1, subject: 'Matematica', color: '#2563EB', slot_type: 'lesson' },
+    { day: 'Martedì', hour: 2, subject: 'Chimica', color: '#059669', slot_type: 'lesson' },
+  ];
+  const materials = [
+    { id: 1, subject: 'Storia', item: 'Libro di Storia', day: null, hour: null },
+    { id: 2, subject: 'Matematica', item: 'Calcolatrice', day: null, hour: null },
+    { id: 3, subject: 'Matematica', item: 'Righello', day: 'Martedì', hour: 1 },
+    { id: 4, subject: 'Chimica', item: 'Camice', day: null, hour: null },
+  ];
+
+  const diff = buildBackpackDiff({
+    now: new Date(2026, 10, 23, 18, 0),
+    settings: baseSettings,
+    slots,
+    materials,
+  });
+
+  const subjects = getDiffSubjects(diff);
+  assert.deepEqual(subjects.map(s => s.subject), ['Chimica', 'Matematica', 'Storia']);
+  assert.equal(subjects[1].addCount, 1);
+  assert.equal(subjects[1].keepCount, 1);
+
+  const mathFiltered = filterBackpackDiffBySubject(diff, 'matematica');
+  assert.equal(mathFiltered.toRemove.length, 0);
+  assert.deepEqual(mathFiltered.toAdd.map(x => x.item), ['Righello']);
+  assert.deepEqual(mathFiltered.keep.map(x => x.item), ['Calcolatrice']);
+
+  const grouped = groupBackpackDiffBySubject(diff);
+  assert.equal(grouped.length, 3);
+  assert.equal(grouped[0].subject, 'Chimica');
+  assert.equal(grouped[0].toAdd.length, 1);
+  assert.equal(grouped[2].subject, 'Storia');
+  assert.equal(grouped[2].toRemove.length, 1);
+
+  assert.equal(getSubjectDiffSummary(diff, 'Chimica').status, 'add');
+  assert.equal(getSubjectDiffSummary(diff, 'Storia').status, 'remove');
+  assert.equal(getSubjectDiffSummary(diff, 'Matematica').status, 'mixed');
+  assert.equal(getSubjectDiffSummary(diff, 'Fisica').status, 'none');
+});
+
 
 

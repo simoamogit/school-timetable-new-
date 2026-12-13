@@ -2,7 +2,8 @@ import { Fragment, useState, useEffect, useMemo } from 'react';
 import { getContrastText } from '../constants/colors.js';
 import { addDays, dayName, toIso, TASK_KINDS, isTask } from '../utils/dates.js';
 import BackpackCard from '../components/BackpackCard.jsx';
-import { buildPackingListForDay, getMaterialsForSlot, normalizeSubject } from '../utils/materials.js';
+import BackpackDiffCard from '../components/BackpackDiffCard.jsx';
+import { buildPackingListForDay, buildBackpackDiff, getMaterialsForSlot, normalizeSubject } from '../utils/materials.js';
 import { getNoteSubject } from '../utils/tasks.js';
 import {
   formatCountdown,
@@ -33,6 +34,7 @@ export default function DayView({
   onExpand,
 }) {
   const [now, setNow] = useState(() => new Date());
+  const [backpackTab, setBackpackTab] = useState('checklist'); // 'checklist' | 'diff'
 
   const isToday = mode === 'today';
   const date = isToday ? now : addDays(now, 1);
@@ -87,6 +89,27 @@ export default function DayView({
     packedItems,
     extraHours,
   }), [iso, name, settings, slots, substitutions, vacations, hiddenHours, materials, packedItems, extraHours]);
+
+  const diff = useMemo(() => buildBackpackDiff({
+    now,
+    settings,
+    slots,
+    substitutions,
+    vacations,
+    hiddenHours,
+    materials,
+    packedItems,
+    extraHours,
+  }), [now, settings, slots, substitutions, vacations, hiddenHours, materials, packedItems, extraHours]);
+
+  const addIdSet = useMemo(
+    () => new Set((diff?.toAdd || []).map(i => Number(i.id))),
+    [diff]
+  );
+  const keepIdSet = useMemo(
+    () => new Set((diff?.keep || []).map(i => Number(i.id))),
+    [diff]
+  );
 
   const packedIdSet = useMemo(() => new Set(
     packedItems.filter(p => p.pack_date === iso && p.packed).map(p => Number(p.material_id))
@@ -164,36 +187,126 @@ export default function DayView({
   );
 
   const allPacked = packing.total > 0 && packing.packedCount >= packing.total;
-
-  const renderBackpackSection = ({ hideWhenDone = false } = {}) => !activeVacation && (
-    packing.total > 0 && onTogglePack ? (
-      hideWhenDone && allPacked ? null : (
-        <BackpackCard
-          title={`PREPARA LA CARTELLA · ${isToday ? 'OGGI' : 'DOMANI'}`}
-          dateIso={iso}
-          packing={packing}
-          onTogglePack={onTogglePack}
-          onResetPack={resetPackForDay}
-          onOpenManage={onOpenBackpack}
-          compact
-        />
-      )
-    ) : materials.length === 0 && onOpenBackpack ? (
-      <button
-        type="button"
-        onClick={onOpenBackpack}
-        className="w-full flex items-center justify-between gap-3 bg-surface-container-low hover:bg-surface-container text-on-surface-variant border border-dashed border-outline-variant rounded-2xl px-4 py-3.5 text-left transition-colors min-h-[52px]"
-      >
-        <span className="flex items-center gap-2.5 text-xs sm:text-sm min-w-0">
-          <span className="icon text-[20px] text-primary">backpack</span>
-          <span className="truncate">Hai materiale da ricordare per le lezioni?</span>
-        </span>
-        <span className="text-xs font-semibold text-primary shrink-0 whitespace-nowrap">
-          Configura →
-        </span>
-      </button>
-    ) : null
+  const diffChangeCount = (diff?.toRemove?.length || 0) + (diff?.toAdd?.length || 0);
+  const hasDiffItems = Boolean(
+    diff && ((diff.toRemove?.length || 0) + (diff.toAdd?.length || 0) + (diff.keep?.length || 0) > 0)
   );
+
+  const renderBackpackSection = ({ hideWhenDone = false } = {}) => {
+    if (activeVacation) return null;
+
+    if ((packing.total > 0 || hasDiffItems) && onTogglePack) {
+      if (hideWhenDone && backpackTab === 'checklist' && allPacked && diffChangeCount === 0) {
+        return null;
+      }
+
+      return (
+        <div className="space-y-2.5" data-testid="dayview-backpack-wrapper">
+          <div className="flex items-center justify-between gap-2">
+            <div
+              role="tablist"
+              aria-label="Vista zaino del giorno"
+              className="inline-flex items-center p-0.5 rounded-full bg-surface-container-highest"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={backpackTab === 'checklist'}
+                onClick={() => setBackpackTab('checklist')}
+                data-testid="dayview-backpack-tab-checklist"
+                className={`px-3 py-1 min-h-[32px] rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
+                  backpackTab === 'checklist'
+                    ? 'bg-surface-container-lowest text-primary shadow-xs'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                {isToday ? 'Zaino oggi' : 'Zaino domani'}
+                {packing.total > 0 && (
+                  <span className="font-mono text-[10px] opacity-80 ml-1 tabular-nums">
+                    {packing.packedCount}/{packing.total}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={backpackTab === 'diff'}
+                onClick={() => setBackpackTab('diff')}
+                data-testid="dayview-backpack-tab-diff"
+                className={`px-3 py-1 min-h-[32px] rounded-full text-xs font-semibold transition-all whitespace-nowrap inline-flex items-center gap-1 ${
+                  backpackTab === 'diff'
+                    ? 'bg-surface-container-lowest text-primary shadow-xs'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                <span className="icon text-[14px]">swap_horiz</span>
+                <span>Cosa cambio</span>
+                {diffChangeCount > 0 && (
+                  <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                    ({diffChangeCount})
+                  </span>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {backpackTab === 'diff' ? (
+            <BackpackDiffCard
+              diff={diff}
+              onTogglePack={onTogglePack}
+              onOpenManage={onOpenBackpack}
+              compact
+            />
+          ) : packing.total > 0 ? (
+            <BackpackCard
+              title={`PREPARA LA CARTELLA · ${isToday ? 'OGGI' : 'DOMANI'}`}
+              dateIso={iso}
+              packing={packing}
+              onTogglePack={onTogglePack}
+              onResetPack={resetPackForDay}
+              onOpenManage={onOpenBackpack}
+              compact
+            />
+          ) : (
+            <div className="rounded-2xl border border-outline-variant bg-surface-container-lowest p-4 text-xs text-on-surface-variant flex items-center justify-between gap-3">
+              <span>
+                Nessun materiale da portare {isToday ? 'oggi' : 'domani'}{diff?.toRemove?.length ? `, ma hai ${diff.toRemove.length} da togliere` : ''}.
+              </span>
+              {diff?.toRemove?.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setBackpackTab('diff')}
+                  className="font-semibold text-primary whitespace-nowrap hover:underline"
+                >
+                  Vedi cambi →
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (materials.length === 0 && onOpenBackpack) {
+      return (
+        <button
+          type="button"
+          onClick={onOpenBackpack}
+          className="w-full flex items-center justify-between gap-3 bg-surface-container-low hover:bg-surface-container text-on-surface-variant border border-dashed border-outline-variant rounded-2xl px-4 py-3.5 text-left transition-colors min-h-[52px]"
+        >
+          <span className="flex items-center gap-2.5 text-xs sm:text-sm min-w-0">
+            <span className="icon text-[20px] text-primary">backpack</span>
+            <span className="truncate">Hai materiale da ricordare per le lezioni?</span>
+          </span>
+          <span className="text-xs font-semibold text-primary shrink-0 whitespace-nowrap">
+            Configura →
+          </span>
+        </button>
+      );
+    }
+
+    return null;
+  };
 
   const backpackSection = renderBackpackSection();
   const mobileBackpackSection = renderBackpackSection({ hideWhenDone: true });
@@ -400,20 +513,45 @@ export default function DayView({
                             <div className="flex flex-wrap gap-1.5 mt-2">
                               {cellMats.map(m => {
                                 const isPacked = packedIdSet.has(Number(m.id));
+                                const isNewTomorrow = !isToday && addIdSet.has(Number(m.id));
+                                const isKeepTomorrow = !isToday && keepIdSet.has(Number(m.id));
                                 return (
-                                  <span
+                                  <button
                                     key={m.id}
-                                    className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
+                                    type="button"
+                                    onClick={e => {
+                                      e.stopPropagation();
+                                      onTogglePack?.(m.id, iso, !isPacked);
+                                    }}
+                                    aria-pressed={isPacked}
+                                    title={isPacked ? 'Segna come da mettere' : 'Segna come nello zaino'}
+                                    className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 min-h-[28px] rounded-full transition-colors ${
                                       isPacked
                                         ? 'bg-success-container text-on-success-container line-through'
-                                        : 'bg-surface-container-lowest text-on-surface'
+                                        : 'bg-surface-container-lowest text-on-surface hover:bg-surface-container'
                                     }`}
                                   >
-                                    <span className="icon text-[12px]">
-                                      {isPacked ? 'check' : 'backpack'}
+                                    <span className="icon text-[13px]">
+                                      {isPacked
+                                        ? 'check'
+                                        : isNewTomorrow
+                                          ? 'add_circle_outline'
+                                          : isKeepTomorrow
+                                            ? 'inventory_2'
+                                            : 'backpack'}
                                     </span>
-                                    {m.item}
-                                  </span>
+                                    <span>{m.item}</span>
+                                    {!isPacked && isNewTomorrow && (
+                                      <span className="font-mono text-[9.5px] text-primary opacity-90">
+                                        · da mettere
+                                      </span>
+                                    )}
+                                    {!isPacked && isKeepTomorrow && (
+                                      <span className="font-mono text-[9.5px] opacity-65">
+                                        · da oggi
+                                      </span>
+                                    )}
+                                  </button>
                                 );
                               })}
                             </div>

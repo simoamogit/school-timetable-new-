@@ -370,3 +370,123 @@ export function buildBackpackDiff({
     noChanges: Boolean(to) && toRemove.length === 0 && toAdd.length === 0 && keep.length > 0,
   };
 }
+
+export function getDiffSubjects(diff) {
+  if (!diff) return [];
+  const map = new Map();
+  const touch = (entry, bucket) => {
+    const subj = String(entry?.subjectDisplay || entry?.subject || '').trim();
+    if (!subj) return;
+    const key = normalizeSubject(subj);
+    if (!map.has(key)) {
+      map.set(key, {
+        subject: subj,
+        color: entry?.color || '#435CC8',
+        removeCount: 0,
+        addCount: 0,
+        keepCount: 0,
+      });
+    }
+    map.get(key)[bucket] += 1;
+  };
+  for (const item of diff.toRemove || []) touch(item, 'removeCount');
+  for (const item of diff.toAdd || []) touch(item, 'addCount');
+  for (const item of diff.keep || []) touch(item, 'keepCount');
+  return [...map.values()].sort((a, b) => a.subject.localeCompare(b.subject, 'it'));
+}
+
+export function filterBackpackDiffBySubject(diff, subjectFilter = 'all') {
+  if (!diff) return diff;
+  const clean = normalizeSubject(subjectFilter);
+  if (!clean || clean === 'all') return diff;
+  const matches = (entry) => normalizeSubject(entry?.subjectDisplay || entry?.subject) === clean;
+  const toRemove = (diff.toRemove || []).filter(matches);
+  const toAdd = (diff.toAdd || []).filter(matches);
+  const keep = (diff.keep || []).filter(matches);
+  return {
+    ...diff,
+    toRemove,
+    toAdd,
+    keep,
+    noChanges: Boolean(diff.to) && toRemove.length === 0 && toAdd.length === 0 && keep.length > 0,
+  };
+}
+
+export function groupBackpackDiffBySubject(diff) {
+  if (!diff) return [];
+  const map = new Map();
+  const ensure = (entry) => {
+    const subj = String(entry?.subjectDisplay || entry?.subject || '').trim();
+    const key = normalizeSubject(subj);
+    if (!key) return null;
+    if (!map.has(key)) {
+      map.set(key, {
+        subject: subj,
+        color: entry?.color || '#435CC8',
+        toRemove: [],
+        toAdd: [],
+        keep: [],
+      });
+    }
+    return map.get(key);
+  };
+  for (const item of diff.toRemove || []) {
+    const g = ensure(item);
+    if (g) g.toRemove.push(item);
+  }
+  for (const item of diff.toAdd || []) {
+    const g = ensure(item);
+    if (g) g.toAdd.push(item);
+  }
+  for (const item of diff.keep || []) {
+    const g = ensure(item);
+    if (g) g.keep.push(item);
+  }
+  return [...map.values()].sort((a, b) => a.subject.localeCompare(b.subject, 'it'));
+}
+
+export function getSubjectDiffSummary(diff, subject) {
+  const empty = { status: 'none', toRemove: [], toAdd: [], keep: [] };
+  if (!diff || !subject) return empty;
+  const filtered = filterBackpackDiffBySubject(diff, subject);
+  const r = filtered.toRemove || [];
+  const a = filtered.toAdd || [];
+  const k = filtered.keep || [];
+  if (r.length === 0 && a.length === 0 && k.length === 0) return empty;
+  if (r.length > 0 && a.length === 0 && k.length === 0) return { status: 'remove', toRemove: r, toAdd: a, keep: k };
+  if (a.length > 0 && r.length === 0 && k.length === 0) return { status: 'add', toRemove: r, toAdd: a, keep: k };
+  if (k.length > 0 && r.length === 0 && a.length === 0) return { status: 'keep', toRemove: r, toAdd: a, keep: k };
+  return { status: 'mixed', toRemove: r, toAdd: a, keep: k };
+}
+
+export function diffRemovedStorageKey(fromDateIso, toDateIso) {
+  if (!fromDateIso || !toDateIso) return null;
+  return `zaino_diff_removed_${fromDateIso}_${toDateIso}`;
+}
+
+export function readDiffRemovedIds(fromDateIso, toDateIso) {
+  const key = diffRemovedStorageKey(fromDateIso, toDateIso);
+  if (!key || typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(key);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.map(Number).filter(Number.isFinite) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeDiffRemovedIds(fromDateIso, toDateIso, ids = []) {
+  const key = diffRemovedStorageKey(fromDateIso, toDateIso);
+  if (!key || typeof window === 'undefined') return;
+  try {
+    if (ids.length === 0) {
+      window.localStorage.removeItem(key);
+    } else {
+      window.localStorage.setItem(key, JSON.stringify(ids));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+

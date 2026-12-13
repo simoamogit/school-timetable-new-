@@ -10,6 +10,7 @@ import {
   formatMaterialScope,
   buildMaterialPayload,
   groupMaterialsBySubject,
+  getSubjectDiffSummary,
 } from '../utils/materials.js';
 
 export default function BackpackPage({
@@ -47,6 +48,7 @@ export default function BackpackPage({
   const [scopeHour, setScopeHour] = useState('');
   const [busy, setBusy] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [diffSubjectFilter, setDiffSubjectFilter] = useState('all');
 
   const [editingId, setEditingId] = useState(null);
   const [editSubject, setEditSubject] = useState('__custom__');
@@ -241,6 +243,8 @@ export default function BackpackPage({
             <BackpackDiffCard
               diff={diff}
               onTogglePack={onTogglePack}
+              selectedSubject={diffSubjectFilter}
+              onSelectSubject={setDiffSubjectFilter}
             />
           ) : packing.vacation ? (
             <div className="card-surface p-5 flex items-center gap-3.5">
@@ -298,19 +302,75 @@ export default function BackpackPage({
               </div>
             ) : (
               <div className="space-y-3">
-                {groupedMaterials.map(group => (
+                {groupedMaterials.map(group => {
+                  const subjDiff = getSubjectDiffSummary(diff, group.subject);
+                  const isFilteredOnSubject =
+                    dayMode === 'diff' &&
+                    normalizeSubject(diffSubjectFilter) === normalizeSubject(group.subject);
+                  const diffParts = [];
+                  if (subjDiff.toRemove.length > 0) diffParts.push(`${subjDiff.toRemove.length} da togliere`);
+                  if (subjDiff.toAdd.length > 0) diffParts.push(`${subjDiff.toAdd.length} da aggiungere`);
+                  if (subjDiff.keep.length > 0) {
+                    diffParts.push(`${subjDiff.keep.length} ${subjDiff.keep.length === 1 ? 'resta nello zaino' : 'restano nello zaino'}`);
+                  }
+
+                  return (
                   <div key={group.subject} className="card-surface p-4">
-                    <div className="flex items-center gap-2.5 mb-3">
-                      <span
-                        className="w-3 h-3 rounded-full shrink-0"
-                        style={{ background: group.color }}
-                      />
-                      <span className="font-display font-bold text-[15px] text-on-surface">
-                        {group.subject}
-                      </span>
-                      <span className="font-mono text-[10px] font-bold text-on-surface-variant bg-surface-container-highest px-2 py-0.5 rounded-full tabular-nums">
-                        {group.items.length}
-                      </span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className="w-3 h-3 rounded-full shrink-0"
+                            style={{ background: group.color }}
+                          />
+                          <span className="font-display font-bold text-[15px] text-on-surface truncate">
+                            {group.subject}
+                          </span>
+                          <span className="font-mono text-[10px] font-bold text-on-surface-variant bg-surface-container-highest px-2 py-0.5 rounded-full tabular-nums shrink-0">
+                            {group.items.length}
+                          </span>
+                        </div>
+                        {diffParts.length > 0 && (
+                          <div
+                            data-testid={`subject-diff-summary-${group.subject}`}
+                            className={`text-xs mt-1 pl-[22px] tabular-nums ${
+                              subjDiff.status === 'remove'
+                                ? 'text-error'
+                                : subjDiff.status === 'add'
+                                  ? 'text-primary'
+                                  : 'text-on-surface-variant'
+                            }`}
+                          >
+                            {diffParts.join(' · ')}
+                          </div>
+                        )}
+                      </div>
+
+                      {subjDiff.status !== 'none' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isFilteredOnSubject) {
+                              setDiffSubjectFilter('all');
+                            } else {
+                              setDayMode('diff');
+                              setDiffSubjectFilter(group.subject);
+                              if (typeof window !== 'undefined') {
+                                window.scrollTo({ top: 0, behavior: 'smooth' });
+                              }
+                            }
+                          }}
+                          data-testid={`subject-diff-jump-${group.subject}`}
+                          className={`px-2.5 py-1 min-h-[32px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1 border ${
+                            isFilteredOnSubject
+                              ? 'bg-primary-container text-on-primary-container border-primary/40'
+                              : 'bg-surface-container-low text-primary border-outline-variant/70 hover:bg-surface-container'
+                          }`}
+                        >
+                          <span className="icon text-[15px]">swap_horiz</span>
+                          <span>{isFilteredOnSubject ? 'Mostra tutte' : 'Cosa cambio'}</span>
+                        </button>
+                      )}
                     </div>
 
                     <div className="space-y-2">
@@ -461,7 +521,8 @@ export default function BackpackPage({
                       ))}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
