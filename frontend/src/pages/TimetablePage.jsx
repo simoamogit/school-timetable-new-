@@ -3714,7 +3714,7 @@ export default function TimetablePage({
                           </div>
 
                           <div
-                            className="rounded-2xl px-4 py-3.5 min-h-[64px] flex flex-col justify-center gap-1.5 relative"
+                            className="min-w-0 overflow-hidden rounded-2xl px-4 py-3.5 min-h-[64px] flex flex-col justify-center gap-1.5 relative"
                             style={{
                               background: cardBg,
                               color: cardFg,
@@ -3744,26 +3744,26 @@ export default function TimetablePage({
                             {isFree ? (
                               <div className="font-mono text-xs font-bold tracking-wider">ORA LIBERA</div>
                             ) : isEmpty ? (
-                              <div className="text-sm flex items-center gap-1.5">
+                              <div className="text-sm flex items-center gap-1.5 min-w-0">
                                 <Icon name={isLocked ? 'lock' : 'add'} size={17} />
-                                <span>{isLocked ? 'Vuota' : 'Aggiungi materia'}</span>
+                                <span className="truncate">{isLocked ? 'Vuota' : 'Aggiungi materia'}</span>
                               </div>
                             ) : hasSub ? (
-                              <div>
+                              <div className="min-w-0">
                                 {slot?.subject && (
-                                  <div className="text-xs line-through opacity-75">{slot.subject}</div>
+                                  <div className="text-xs line-through opacity-75 break-words pr-8">{slot.subject}</div>
                                 )}
-                                <div className="font-bold text-[15px]">{latestSub.substitute}</div>
-                                <div className="font-mono text-[10.5px] opacity-85 mt-0.5">
+                                <div className="font-bold text-[15px] break-words pr-8">{latestSub.substitute}</div>
+                                <div className="font-mono text-[10.5px] opacity-85 mt-0.5 break-words">
                                   Supplenza · {fromIso(latestSub.sub_date).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' })}
                                 </div>
                               </div>
                             ) : (
-                              <div className="font-semibold text-[15px] pr-8">{slot.subject}</div>
+                              <div className="font-semibold text-[15px] pr-8 break-words">{slot.subject}</div>
                             )}
 
                             {(hasCustomBell || (!isFree && !isEmpty && slot?.room)) && (
-                              <div className="font-mono text-[10.5px] opacity-75 tabular-nums">
+                              <div className="font-mono text-[10.5px] opacity-75 tabular-nums break-words">
                                 {hasCustomBell ? `${entry.start} – ${entry.end}` : ''}
                                 {hasCustomBell && !isFree && !isEmpty && slot?.room ? ' · ' : ''}
                                 {!isFree && !isEmpty && slot?.room ? slot.room : ''}
@@ -3771,9 +3771,9 @@ export default function TimetablePage({
                             )}
 
                             {(cellMats.length > 0 || cellNotes.length > 0) && (
-                              <div className="flex flex-wrap gap-1.5 mt-1">
+                              <div className="flex flex-wrap gap-1.5 mt-1 min-w-0">
                                 {cellMats.length > 0 && (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/15 text-[10.5px] font-mono font-bold tabular-nums">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/15 text-[10.5px] font-mono font-bold tabular-nums shrink-0">
                                     <Icon name="backpack" size={12} />
                                     {cellMats.length}
                                   </span>
@@ -3781,7 +3781,8 @@ export default function TimetablePage({
                                 {cellNotes.filter(n => !(isTask(n) && n.done)).map(n => (
                                   <span
                                     key={n.id}
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-medium max-w-full truncate"
+                                    data-testid={`mobile-cell-note-badge-${n.id}`}
+                                    className="inline-block px-2.5 py-1 rounded-lg text-[11px] font-medium leading-snug max-w-full min-w-0 whitespace-normal break-words"
                                     style={{
                                       background: isTask(n) ? `var(--${n.kind}-container)` : 'var(--surface-container-lowest)',
                                       color: isTask(n) ? `var(--on-${n.kind}-container)` : 'var(--on-surface)',
@@ -3800,9 +3801,9 @@ export default function TimetablePage({
                             <div className="flex justify-center text-on-surface-variant">
                               <Icon name="coffee" size={15} />
                             </div>
-                            <div className="rounded-full bg-tertiary-container text-on-tertiary-container px-3.5 py-1.5 flex items-center justify-between font-mono text-[10.5px] font-semibold tabular-nums">
-                              <span>INTERVALLO · {entry.end}–{nextEntry.start}</span>
-                              <span>{gap} min</span>
+                            <div className="min-w-0 rounded-full bg-tertiary-container text-on-tertiary-container px-3.5 py-1.5 flex items-center justify-between gap-2 font-mono text-[10.5px] font-semibold tabular-nums">
+                              <span className="truncate">INTERVALLO · {entry.end}–{nextEntry.start}</span>
+                              <span className="shrink-0 whitespace-nowrap">{gap} min</span>
                             </div>
                           </div>
                         )}

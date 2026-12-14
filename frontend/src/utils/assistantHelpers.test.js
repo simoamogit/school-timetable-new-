@@ -108,6 +108,44 @@ test('streamAssistantChat streams incremental SSE events from ReadableStream', a
   assert.equal(donePayload.reply, 'Ti serve 7.5');
 });
 
+test('parseSseBuffer ignores SSE comment heartbeats and streamAssistantChat unblocks stalled streams', async () => {
+  const parsed = parseSseBuffer(': ping\n\nevent: delta\ndata: {"delta":"Ok"}\n\n');
+  assert.equal(parsed.events.length, 1);
+  assert.deepEqual(parsed.events[0], { event: 'delta', data: { delta: 'Ok' } });
+
+  let cancelled = false;
+  const hangingRes = {
+    ok: true,
+    status: 200,
+    body: {
+      getReader() {
+        return {
+          read() {
+            return new Promise(() => {});
+          },
+          async cancel() {
+            cancelled = true;
+          },
+        };
+      },
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      streamAssistantChat({
+        baseUrl: '/api',
+        token: 'jwt-123',
+        message: 'Ciao',
+        history: [],
+        inactivityTimeoutMs: 25,
+        fetchImpl: async () => hangingRes,
+      }),
+    err => err.code === 'AI_STREAM_TIMEOUT'
+  );
+  assert.equal(cancelled, true);
+});
+
 function createMemStorage() {
   const store = new Map();
   return {

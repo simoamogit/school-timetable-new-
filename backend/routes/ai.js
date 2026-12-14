@@ -11,6 +11,14 @@ const {
   consumeOpenAiSseBuffer,
   accumulateOpenAiToolCalls,
 } = require('../utils/aiStream');
+const {
+  PRIMARY_GEMINI_MODEL,
+  FALLBACK_GEMINI_MODEL,
+  classifyAiError,
+  sanitizeContentsForModelSwitch,
+  withTimeout,
+  executeWithModelFallback,
+} = require('../utils/aiResilience');
 
 const router = express.Router();
 router.use(auth);
@@ -171,8 +179,23 @@ function buildOpenAiMessages(systemInstruction, history, message, images = []) {
   return messages;
 }
 
+function buildGeminiConfig({ model, systemInstruction, functionDeclarations, ThinkingLevel }) {
+  const config = {
+    systemInstruction,
+    tools: [{ functionDeclarations }],
+  };
+  if (model === PRIMARY_GEMINI_MODEL && ThinkingLevel?.MEDIUM) {
+    config.thinkingConfig = { thinkingLevel: ThinkingLevel.MEDIUM };
+  }
+  return config;
+}
+
+const GEMINI_STREAM_OPEN_TIMEOUT_MS = 25_000;
+const GEMINI_STREAM_CHUNK_TIMEOUT_MS = 35_000;
+const GEMINI_NON_STREAM_TIMEOUT_MS = 45_000;
+
 async function runGeminiAssistant({ userId, message, images = [], history, bundle }) {
-  const { GoogleGenAI, Type } = await import('@google/genai');
+  const { GoogleGenAI, Type, ThinkingLevel } = await import('@google/genai');
   const ai = new GoogleGenAI({
     apiKey: process.env.GEMINI_API_KEY,
     httpOptions: {
@@ -185,18 +208,31 @@ async function runGeminiAssistant({ userId, message, images = [], history, bundl
   const systemInstruction = buildSystemInstruction(bundle);
   const functionDeclarations = toGeminiFunctionDeclarations(Type);
 
-  const contents = buildGeminiContents(history, message, images);
+  let contents = buildGeminiContents(history, message, images);
+  let activeModels = [PRIMARY_GEMINI_MODEL, FALLBACK_GEMINI_MODEL];
 
   const actions = [];
   let mutated = false;
 
   for (let round = 0; round < 10; round++) {
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents,
-      config: {
-        systemInstruction,
-        tools: [{ functionDeclarations }],
+    const response = await executeWithModelFallback({
+      models: activeModels,
+      maxAttemptsPerModel: 2,
+      baseDelayMs: 700,
+      runAttempt: async ({ model, isFallback }) => {
+        if (isFallback) {
+          activeModels = [model];
+          contents = sanitizeContentsForModelSwitch(contents);
+        }
+        return await withTimeout(
+          ai.models.generateContent({
+            model,
+            contents,
+            config: buildGeminiConfig({ model, systemInstruction, functionDeclarations, ThinkingLevel }),
+          }),
+          GEMINI_NON_STREAM_TIMEOUT_MS,
+          'Il modello AI sta impiegando troppo tempo a rispondere. Riprova.'
+        );
       },
     });
 
@@ -242,7 +278,7 @@ async function runGeminiAssistant({ userId, message, images = [], history, bundl
 }
 
 async function runGeminiAssistantStream({ userId, message, images = [], history, bundle, emit, isAborted }) {
-  const { GoogleGenAI, Type } = await import('@google/genai');
+  const { GoogleGenAI, Type, ThinkingLevel } = await import('@google/genai');
   const ai = new GoogleGenAI({
     apiKey: process.env.GEMINI_API_KEY,
     httpOptions: {
@@ -255,7 +291,8 @@ async function runGeminiAssistantStream({ userId, message, images = [], history,
   const systemInstruction = buildSystemInstruction(bundle);
   const functionDeclarations = toGeminiFunctionDeclarations(Type);
 
-  const contents = buildGeminiContents(history, message, images);
+  let contents = buildGeminiContents(history, message, images);
+  let activeModels = [PRIMARY_GEMINI_MODEL, FALLBACK_GEMINI_MODEL];
 
   const actions = [];
   let mutated = false;
@@ -266,42 +303,83 @@ async function runGeminiAssistantStream({ userId, message, images = [], history,
   for (let round = 0; round < 10; round++) {
     if (isAborted()) return null;
 
-    const stream = await ai.models.generateContentStream({
-      model: 'gemini-4-hydrogen',
-      contents,
-      config: {
-        systemInstruction,
-        tools: [{ functionDeclarations }],
+    let roundEmittedVisibleOrCalls = false;
+
+    const roundOutcome = await executeWithModelFallback({
+      models: activeModels,
+      maxAttemptsPerModel: 2,
+      baseDelayMs: 700,
+      isAborted,
+      canRetryAfterError: () => !roundEmittedVisibleOrCalls,
+      onStatus: label => emit('status', { phase: 'thinking', label }),
+      runAttempt: async ({ model, isFallback }) => {
+        if (isFallback) {
+          activeModels = [model];
+          contents = sanitizeContentsForModelSwitch(contents);
+        }
+
+        const stream = await withTimeout(
+          ai.models.generateContentStream({
+            model,
+            contents,
+            config: buildGeminiConfig({ model, systemInstruction, functionDeclarations, ThinkingLevel }),
+          }),
+          GEMINI_STREAM_OPEN_TIMEOUT_MS,
+          'Il modello AI sta impiegando troppo tempo a rispondere.'
+        );
+
+        let roundText = '';
+        let collectedModelParts = [];
+        const calls = [];
+        let emittedThinking = false;
+
+        const iterator = stream[Symbol.asyncIterator]();
+        try {
+          while (true) {
+            if (isAborted()) return null;
+            const step = await withTimeout(
+              iterator.next(),
+              GEMINI_STREAM_CHUNK_TIMEOUT_MS,
+              'Il modello AI ha smesso di rispondere. Riprova tra qualche secondo.'
+            );
+            if (step.done) break;
+            if (isAborted()) return null;
+
+            const chunk = step.value;
+            const extracted = extractGeminiChunk(chunk);
+            if (extracted.parts.length > 0) {
+              collectedModelParts = mergeStreamedModelParts(collectedModelParts, extracted.parts);
+            }
+            if (extracted.thinkingText) {
+              if (!emittedThinking) {
+                emittedThinking = true;
+                emit('status', { phase: 'thinking', label: 'Ragionamento in corso...' });
+              }
+              emit('thinking', { delta: extracted.thinkingText });
+            }
+            if (extracted.visibleText) {
+              roundEmittedVisibleOrCalls = true;
+              roundText += extracted.visibleText;
+              fullReply += extracted.visibleText;
+              emit('delta', { delta: extracted.visibleText });
+            }
+            if (extracted.functionCalls.length > 0) {
+              roundEmittedVisibleOrCalls = true;
+              calls.push(...extracted.functionCalls);
+            }
+          }
+        } finally {
+          if (typeof iterator.return === 'function') {
+            iterator.return().catch(() => {});
+          }
+        }
+
+        return { roundText, collectedModelParts, calls };
       },
     });
 
-    let roundText = '';
-    let collectedModelParts = [];
-    const calls = [];
-    let emittedThinking = false;
-
-    for await (const chunk of stream) {
-      if (isAborted()) return null;
-      const extracted = extractGeminiChunk(chunk);
-      if (extracted.parts.length > 0) {
-        collectedModelParts = mergeStreamedModelParts(collectedModelParts, extracted.parts);
-      }
-      if (extracted.thinkingText) {
-        if (!emittedThinking) {
-          emittedThinking = true;
-          emit('status', { phase: 'thinking', label: 'Ragionamento in corso...' });
-        }
-        emit('thinking', { delta: extracted.thinkingText });
-      }
-      if (extracted.visibleText) {
-        roundText += extracted.visibleText;
-        fullReply += extracted.visibleText;
-        emit('delta', { delta: extracted.visibleText });
-      }
-      if (extracted.functionCalls.length > 0) {
-        calls.push(...extracted.functionCalls);
-      }
-    }
+    if (!roundOutcome || isAborted()) return null;
+    const { roundText, collectedModelParts, calls } = roundOutcome;
 
     if (calls.length === 0) {
       const finalReply = fullReply.trim() || roundText.trim() || (actions.length ? actions.join(' · ') : 'Fatto.');
@@ -580,20 +658,8 @@ async function runLocalLlmAssistantStream({ userId, message, images = [], histor
 }
 
 function formatAiError(err) {
-  let rawMsg = String(err?.message || 'Errore nella comunicazione con il modello AI');
-  try {
-    const parsed = JSON.parse(rawMsg);
-    if (parsed?.error?.message) {
-      rawMsg = parsed.error.message;
-    }
-  } catch {
-    // keep rawMsg as-is when not JSON
-  }
-  const status = err?.status === 429 ? 429 : 502;
-  const friendly = /API key not valid|API_KEY_INVALID/i.test(rawMsg)
-    ? 'Chiave API Gemini non valida o mancante sul server. Verifica GEMINI_API_KEY o imposta LOCAL_LLM_URL.'
-    : rawMsg;
-  return { status, friendly };
+  const info = classifyAiError(err);
+  return { status: info.httpStatus, friendly: info.friendlyMessage };
 }
 
 const aiMinuteLimit = rateLimit({
@@ -710,6 +776,16 @@ router.post('/chat/stream', aiMinuteLimit, aiHourlyLimit, async (req, res) => {
     res.write(formatSseEvent(event, data));
   };
 
+  // Keep proxies and mobile cellular links alive while the model thinks
+  const heartbeat = setInterval(() => {
+    if (isAborted()) return;
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      aborted = true;
+    }
+  }, 4000);
+
   try {
     const bundle = await fetchTimetableBundle(req.user.id, { runCleanupInBackground: false });
     const out = hasLocal
@@ -745,6 +821,8 @@ router.post('/chat/stream', aiMinuteLimit, aiHourlyLimit, async (req, res) => {
     const { friendly } = formatAiError(err);
     emit('error', { error: friendly });
     if (!res.writableEnded) res.end();
+  } finally {
+    clearInterval(heartbeat);
   }
 });
 
@@ -922,6 +1000,7 @@ function parseStoredMessages(raw) {
       role: m?.role === 'user' ? 'user' : 'assistant',
       text: String(m?.text || '').slice(0, 8000),
       ...(m?.thinkingText ? { thinkingText: String(m.thinkingText).slice(0, 3000) } : {}),
+      ...(m?.isError ? { isError: true } : {}),
       ...(Number.isInteger(Number(m?.imageCount)) && Number(m.imageCount) > 0
         ? { imageCount: Math.min(3, Number(m.imageCount)) }
         : {}),

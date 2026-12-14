@@ -511,7 +511,7 @@ export default function AssistantModal({
     }
   };
 
-  const sendMessage = async (textOverride = null) => {
+  const sendMessage = async (textOverride = null, { retryMsgId = null } = {}) => {
     stopVoiceInput();
     const rawText = String(textOverride !== null ? textOverride : input).trim();
     const attachedImages = textOverride === null ? pendingImages : [];
@@ -526,16 +526,29 @@ export default function AssistantModal({
       writeActiveChatId(username, targetChatId);
     }
 
-    const baseMessages = messagesRef.current.filter(m => !m.streaming);
+    let baseMessages = messagesRef.current.filter(m => !m.streaming);
+    let reuseUserMsg = null;
+    if (retryMsgId) {
+      const errIdx = baseMessages.findIndex(m => m.id === retryMsgId);
+      if (errIdx >= 0) {
+        if (errIdx > 0 && baseMessages[errIdx - 1]?.role === 'user' && baseMessages[errIdx - 1]?.text === rawText) {
+          reuseUserMsg = baseMessages[errIdx - 1];
+          baseMessages = baseMessages.slice(0, errIdx - 1);
+        } else {
+          baseMessages = baseMessages.filter(m => m.id !== retryMsgId);
+        }
+      }
+    }
+
     const historyForApi = baseMessages
-      .filter(m => (m.role === 'user' || m.role === 'assistant') && m.text)
+      .filter(m => (m.role === 'user' || m.role === 'assistant') && m.text && !m.isError)
       .slice(-10)
       .map(m => ({ role: m.role, text: m.text }));
 
     const now = Date.now();
-    const userMsgId = `${now}-u`;
+    const userMsgId = reuseUserMsg?.id || `${now}-u`;
     const assistantMsgId = `${now}-a`;
-    const userMsg = {
+    const userMsg = reuseUserMsg || {
       id: userMsgId,
       role: 'user',
       text: rawText,
@@ -682,68 +695,82 @@ export default function AssistantModal({
         },
       });
       if (!settledDone) {
-        const fallbackCompleted = [
+        const fallbackMsg = accText || accActions.length > 0
+          ? {
+              id: assistantMsgId,
+              role: 'assistant',
+              text: accText || accActions.join(' · '),
+              ...(accThinking ? { thinkingText: accThinking } : {}),
+              actions: accActions,
+              streaming: false,
+            }
+          : {
+              id: assistantMsgId,
+              role: 'assistant',
+              isError: true,
+              retryText: rawText,
+              text: 'Connessione interrotta prima di ricevere una risposta. Riprova.',
+              streaming: false,
+            };
+        const fallbackCompleted = [...baseMessages, userMsg, fallbackMsg];
+        setMessages(fallbackCompleted);
+        persistConversation(targetChatId, fallbackCompleted, { syncServer: true });
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        const abortedText = accText ? `${accText}\n\n(Generazione interrotta)` : 'Generazione interrotta.';
+        const completed = [
           ...baseMessages,
           userMsg,
-          ...(accText || accActions.length > 0
-            ? [{
+          {
+            id: assistantMsgId,
+            role: 'assistant',
+            text: abortedText,
+            ...(accThinking ? { thinkingText: accThinking } : {}),
+            actions: accActions,
+            ...(!accText && accActions.length === 0 ? { isError: true, retryText: rawText } : {}),
+            streaming: false,
+          },
+        ];
+        setMessages(completed);
+        persistConversation(targetChatId, completed, { syncServer: true });
+      } else {
+        const errText = err?.message || 'Impossibile contattare l’assistente AI.';
+        const completed = [
+          ...baseMessages,
+          userMsg,
+          accText || accActions.length > 0
+            ? {
                 id: assistantMsgId,
                 role: 'assistant',
                 text: accText || accActions.join(' · '),
                 ...(accThinking ? { thinkingText: accThinking } : {}),
                 actions: accActions,
                 streaming: false,
-              }]
-            : []),
+              }
+            : {
+                id: assistantMsgId,
+                role: 'assistant',
+                isError: true,
+                retryText: rawText,
+                text: errText,
+                streaming: false,
+              },
         ];
-        setMessages(fallbackCompleted);
-        persistConversation(targetChatId, fallbackCompleted, { syncServer: true });
-        if (!accText && accActions.length === 0) {
-          setError('Connessione interrotta prima di ricevere una risposta dal server. Riprova.');
+        setMessages(completed);
+        persistConversation(targetChatId, completed, { syncServer: true });
+        if (accText || accActions.length > 0) {
+          setError(errText);
         }
-      }
-    } catch (err) {
-      if (err?.name === 'AbortError') {
-        const abortedText = accText ? `${accText}\n\n(Generazione interrotta)` : '';
-        const completed = [
-          ...baseMessages,
-          userMsg,
-          ...(abortedText || accActions.length > 0
-            ? [{
-                id: assistantMsgId,
-                role: 'assistant',
-                text: abortedText,
-                ...(accThinking ? { thinkingText: accThinking } : {}),
-                actions: accActions,
-                streaming: false,
-              }]
-            : []),
-        ];
-        setMessages(completed);
-        persistConversation(targetChatId, completed, { syncServer: true });
-      } else {
-        const completed = [
-          ...baseMessages,
-          userMsg,
-          ...(accText || accActions.length > 0
-            ? [{
-                id: assistantMsgId,
-                role: 'assistant',
-                text: accText,
-                ...(accThinking ? { thinkingText: accThinking } : {}),
-                actions: accActions,
-                streaming: false,
-              }]
-            : []),
-        ];
-        setMessages(completed);
-        persistConversation(targetChatId, completed, { syncServer: true });
-        setError(err?.message || 'Impossibile contattare l’assistente AI.');
+        if (modeRef.current === 'minimized') {
+          setUnreadReply(true);
+        }
       }
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = null;
       }
+      setMessages(prev => prev.map(m => (m.streaming ? { ...m, streaming: false } : m)));
       setBusy(false);
       if (modeRef.current !== 'minimized' && !menuOpen) {
         setTimeout(() => inputRef.current?.focus(), 20);
@@ -964,11 +991,13 @@ export default function AssistantModal({
           >
             <div
               className={`${
-                compact ? 'max-w-[92%] px-3 py-2 text-[13px]' : 'max-w-[88%] sm:max-w-[80%] px-4 py-2.5 text-sm'
+              compact ? 'max-w-[92%] px-3 py-2 text-[13px]' : 'max-w-[88%] sm:max-w-[80%] px-4 py-2.5 text-sm'
               } min-w-0 rounded-2xl leading-relaxed break-words ${
                 m.role === 'user'
                   ? 'bg-primary text-on-primary rounded-br-md whitespace-pre-wrap'
-                  : 'bg-surface-container-lowest text-on-surface border border-outline-variant/70 rounded-bl-md'
+                  : m.isError
+                    ? 'bg-error-container/70 text-on-error-container border border-error/30 rounded-bl-md'
+                    : 'bg-surface-container-lowest text-on-surface border border-outline-variant/70 rounded-bl-md'
               }`}
             >
               {m.role === 'user' ? (
@@ -1004,6 +1033,11 @@ export default function AssistantModal({
                     </div>
                   )}
                 </div>
+              ) : m.isError ? (
+                <div className="flex items-start gap-2" data-testid="assistant-msg-error">
+                  <span className="icon text-[17px] shrink-0 mt-0.5">error</span>
+                  <span className="min-w-0 break-words">{m.text}</span>
+                </div>
               ) : (
                 <MarkdownMessage
                   text={m.text}
@@ -1034,7 +1068,19 @@ export default function AssistantModal({
                 )}
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {m.text?.trim() && (
+                  {m.isError && m.retryText && !busy && (
+                    <button
+                      type="button"
+                      onClick={() => sendMessage(m.retryText, { retryMsgId: m.id })}
+                      data-testid="assistant-retry-btn"
+                      className="btn-tonal px-2.5 py-1 min-h-[30px] text-[11px] font-semibold rounded-lg inline-flex items-center gap-1"
+                    >
+                      <span className="icon text-[14px]">refresh</span>
+                      <span>Riprova</span>
+                    </button>
+                  )}
+
+                  {!m.isError && m.text?.trim() && (
                     <button
                       type="button"
                       onClick={() => handleCopyMessage(m)}

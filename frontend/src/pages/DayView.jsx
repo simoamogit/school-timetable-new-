@@ -460,7 +460,7 @@ export default function DayView({
 
                     {/* Right Lesson Card */}
                     <div
-                      className={`rounded-2xl px-4 py-3.5 min-h-[64px] flex flex-col justify-center gap-1.5 relative overflow-hidden transition-transform group-active:scale-[0.99] ${
+                      className={`min-w-0 rounded-2xl px-4 py-3.5 min-h-[64px] flex flex-col justify-center gap-1.5 relative overflow-hidden transition-transform group-active:scale-[0.99] ${
                         isCurrent ? 'ring-2 ring-primary' : ''
                       }`}
                       style={{
@@ -610,7 +610,7 @@ export default function DayView({
                                   e.stopPropagation();
                                   onExpand ? onExpand(name, hour, iso) : onOpenCell(name, hour);
                                 }}
-                                className={`cursor-zoom-in text-xs leading-snug rounded-lg px-2.5 py-2 flex items-center gap-2 ${
+                                className={`cursor-zoom-in text-xs leading-snug rounded-lg px-2.5 py-2 flex items-start gap-2 min-w-0 overflow-hidden ${
                                   task && n.done ? 'opacity-60' : ''
                                 }`}
                                 style={{
@@ -629,7 +629,7 @@ export default function DayView({
                                   </button>
                                 )}
                                 {task && <span className={`kind-tag ${kind}`}>{TASK_KINDS[kind].short}</span>}
-                                <span className={`flex-1 ${task && n.done ? 'line-through' : ''}`}>
+                                <span className={`flex-1 min-w-0 break-words ${task && n.done ? 'line-through' : ''}`}>
                                   {diffSubj ? `${noteSubj}: ` : ''}{n.content}
                                 </span>
                               </div>
