@@ -29,7 +29,10 @@ test('classifyAiError does not retry invalid API key errors', () => {
   assert.match(info.friendlyMessage, /Chiave API Gemini/);
 });
 
-test('executeWithModelFallback retries transient high demand and falls back to flash-lite', async () => {
+test('executeWithModelFallback retries transient high demand and falls back from fast primary to fallback model', async () => {
+  assert.equal(PRIMARY_GEMINI_MODEL, 'gemini-3.5-flash-lite');
+  assert.equal(FALLBACK_GEMINI_MODEL, 'gemini-helium');
+
   const seen = [];
   const statuses = [];
   const highDemandErr = Object.assign(
@@ -57,6 +60,7 @@ test('executeWithModelFallback retries transient high demand and falls back to f
     `${FALLBACK_GEMINI_MODEL}:0`,
   ]);
   assert.equal(statuses.length, 2);
+  assert.match(statuses[1], /riserva/i);
 });
 
 test('executeWithModelFallback stops immediately when canRetryAfterError returns false', async () => {

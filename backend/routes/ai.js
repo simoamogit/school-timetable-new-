@@ -184,15 +184,15 @@ function buildGeminiConfig({ model, systemInstruction, functionDeclarations, Thi
     systemInstruction,
     tools: [{ functionDeclarations }],
   };
-  if (model === PRIMARY_GEMINI_MODEL && ThinkingLevel?.MEDIUM) {
-    config.thinkingConfig = { thinkingLevel: ThinkingLevel.MEDIUM };
+  if (model === 'gemini-helium' && ThinkingLevel?.MINIMAL) {
+    config.thinkingConfig = { thinkingLevel: ThinkingLevel.MINIMAL };
   }
   return config;
 }
 
-const GEMINI_STREAM_OPEN_TIMEOUT_MS = 25_000;
-const GEMINI_STREAM_CHUNK_TIMEOUT_MS = 35_000;
-const GEMINI_NON_STREAM_TIMEOUT_MS = 45_000;
+const GEMINI_STREAM_OPEN_TIMEOUT_MS = 18_000;
+const GEMINI_STREAM_CHUNK_TIMEOUT_MS = 25_000;
+const GEMINI_NON_STREAM_TIMEOUT_MS = 30_000;
 
 async function runGeminiAssistant({ userId, message, images = [], history, bundle }) {
   const { GoogleGenAI, Type, ThinkingLevel } = await import('@google/genai');
@@ -353,7 +353,7 @@ async function runGeminiAssistantStream({ userId, message, images = [], history,
             if (extracted.thinkingText) {
               if (!emittedThinking) {
                 emittedThinking = true;
-                emit('status', { phase: 'thinking', label: 'Ragionamento in corso...' });
+                emit('status', { phase: 'thinking', label: 'Elaborazione in corso...' });
               }
               emit('thinking', { delta: extracted.thinkingText });
             }

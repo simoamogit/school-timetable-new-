@@ -1,5 +1,5 @@
-const PRIMARY_GEMINI_MODEL = 'gemini-4-hydrogen';
-const FALLBACK_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const PRIMARY_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_GEMINI_MODEL = 'gemini-helium';
 
 function extractRawErrorDetails(err) {
   let rawMsg = String(err?.message || err || 'Errore nella comunicazione con il modello AI');
@@ -196,7 +196,7 @@ async function executeWithModelFallback({
         }
 
         if (hasFallbackModel) {
-          onStatus('Modello occupato, passo al modello veloce...');
+          onStatus('Modello occupato, passo al modello di riserva...');
           await sleepFn(Math.min(350, baseDelayMs));
           break;
         }
