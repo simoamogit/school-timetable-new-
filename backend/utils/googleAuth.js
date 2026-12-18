@@ -12,7 +12,7 @@ function getOAuthClient(clientId) {
 }
 
 function hasClassicPassword(passwordHash) {
-  return typeof passwordHash === 'string' && /^\$2[aby]\$/.test(passwordHash);
+  return typeof passwordHash === 'string' && (/^\$2[aby]\$/.test(passwordHash) || /^pbkdf2\$/.test(passwordHash));
 }
 
 function makeHttpError(status, message) {

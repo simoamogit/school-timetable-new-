@@ -1,4 +1,11 @@
 const { Pool } = require('pg');
+let AsyncLocalStorage = null;
+try {
+  ({ AsyncLocalStorage } = require('async_hooks'));
+} catch {
+  AsyncLocalStorage = null;
+}
+const requestPoolStore = AsyncLocalStorage ? new AsyncLocalStorage() : null;
 
 // ============================================================================
 // In-memory mock fallback when DATABASE_URL is not configured or unreachable
@@ -100,6 +107,13 @@ function createMockDb() {
         }
       });
       return { rows: updated };
+    }
+    if (upper.startsWith('UPDATE USERS SET PASSWORD = $1 WHERE ID = $2') || upper.startsWith('UPDATE USERS SET PASSWORD=$1 WHERE ID=$2')) {
+      const [password, id] = params;
+      tables.users.forEach(u => {
+        if (u.id == id) u.password = password;
+      });
+      return { rows: [] };
     }
 
     // --- USER_SETTINGS ---
@@ -724,9 +738,28 @@ if (dbUrl) {
   console.warn('⚠️  DATABASE_URL non impostata — database in memoria attivo (i dati si azzerano al riavvio).');
 }
 
+function getActivePool() {
+  return requestPoolStore?.getStore() || null;
+}
+
+function runWithRequestPool(requestPool, fn) {
+  if (!requestPoolStore) {
+    return fn();
+  }
+  return requestPoolStore.run(requestPool, fn);
+}
+
 const pool = {
-  query: (...args) => (usingMock || !realPool ? mockDb.query(...args) : realPool.query(...args)),
-  connect: (...args) => (usingMock || !realPool ? mockDb.connect(...args) : realPool.connect(...args)),
+  query: (...args) => {
+    const scoped = getActivePool();
+    if (scoped) return scoped.query(...args);
+    return usingMock || !realPool ? mockDb.query(...args) : realPool.query(...args);
+  },
+  connect: (...args) => {
+    const scoped = getActivePool();
+    if (scoped) return scoped.connect(...args);
+    return usingMock || !realPool ? mockDb.connect(...args) : realPool.connect(...args);
+  },
 };
 
 async function initDB() {
@@ -846,4 +879,4 @@ async function initDB() {
   }
 }
 
-module.exports = { pool, initDB };
+module.exports = { pool, initDB, createMockDb, runWithRequestPool };

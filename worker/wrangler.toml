@@ -1,0 +1,32 @@
+name = "school-timetable-api"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Keep the Worker close to Supabase / European users to minimize DB latency.
+[placement]
+mode = "smart"
+
+# Imposta queste variabili direttamente dalla dashboard Cloudflare
+# (Settings -> Variables and Secrets) così non vengono sovrascritte dai push GitHub:
+# - ALLOWED_ORIGINS   (es. https://tuo-sito.netlify.app — senza / finale)
+# - GOOGLE_CLIENT_ID  (solo se usi "Continua con Google")
+#
+# Segreti (tipo "Secret" nella dashboard Cloudflare):
+# - JWT_SECRET       (usa lo STESSO valore di Render per non sloggare nessuno)
+# - GEMINI_API_KEY   (la tua chiave Gemini per l'Assistente AI)
+# - DATABASE_URL     (solo se non colleghi Hyperdrive)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# CONSIGLIATO: Cloudflare Hyperdrive (incluso gratis fino a 100k query/giorno)
+# 1. Esegui: npx wrangler hyperdrive create school-db --connection-string="postgresql://postgres.xxx:PASSWORD@aws-0-eu-central-1.pooler.supabase.com:6543/postgres"
+# 2. Decommenta le 3 righe qui sotto e incolla l'id restituito da Wrangler.
+# ─────────────────────────────────────────────────────────────────────────────
+# [[hyperdrive]]
+# binding = "HYPERDRIVE"
+# id = "INCOLLA_QUI_IL_TUO_HYPERDRIVE_ID"
+
+# Segreti da impostare con `npx wrangler secret put <NOME>`:
+# - JWT_SECRET       (consigliato usare lo STESSO valore di Render così nessuno viene sloggato)
+# - GEMINI_API_KEY   (la tua chiave Gemini per l'Assistente AI)
+# - DATABASE_URL     (solo se non usi Hyperdrive; con Hyperdrive non serve)
