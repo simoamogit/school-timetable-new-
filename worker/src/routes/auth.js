@@ -85,7 +85,9 @@ function mapAuthError(c, e) {
   if (e?.code === '42P01') {
     return c.json({ error: 'Tabella database mancante su Supabase.' }, 503);
   }
-  return c.json({ error: `Errore del server${e?.code ? ` (${e.code})` : ''}` }, 500);
+  const rawMsg = String(e?.message || '').replace(/postgres(?:ql)?:\/\/\S+/gi, '[DB_URL]');
+  const safeDetail = [e?.code, e?.name, rawMsg.slice(0, 140)].filter(Boolean).join(': ');
+  return c.json({ error: `Errore del server (${safeDetail || 'sconosciuto'})` }, 500);
 }
 
 authRouter.post('/register', authRegisterLimit, async (c) => {

@@ -2,6 +2,7 @@ name = "school-timetable-api"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
 compatibility_flags = ["nodejs_compat"]
+keep_vars = true
 
 # Keep the Worker close to Supabase / European users to minimize DB latency.
 [placement]
