@@ -1,10 +1,12 @@
 // frontend/src/App.jsx
 import { useState, useEffect, useRef } from 'react';
+import { AnimatePresence } from 'framer-motion';
 import AuthPage from './pages/AuthPage.jsx';
 import SetupPage from './pages/SetupPage.jsx';
 import TimetablePage from './pages/TimetablePage.jsx';
 import LandingPage from './pages/LandingPage.jsx';
 import LoadingIndicator from './components/LoadingIndicator.jsx';
+import { PageView } from './components/motion.jsx';
 import api, { prewarmBackend } from './api/index.js';
 import {
   readTimetableCache,
@@ -134,28 +136,42 @@ export default function App() {
     api.post('/timetable/settings/theme', { theme: t }).catch(() => {});
   };
 
-  if (page === 'loading') return <LoadingScreen slow={slowLoad} />;
-  if (page === 'landing') return <LandingPage onGetStarted={() => setPage('auth')} />;
-  if (page === 'auth') return <AuthPage onLogin={handleLogin} onBack={() => setPage('landing')} />;
-  if (page === 'setup') {
-    return (
-      <SetupPage
-        onComplete={() => {
-          setInitialTimetable({ data: null, fresh: false });
-          setPage('timetable');
-        }}
-      />
-    );
-  }
   return (
-    <TimetablePage
-      user={user}
-      initialData={initialTimetable.data}
-      initialDataFresh={initialTimetable.fresh}
-      onLogout={handleLogout}
-      theme={theme}
-      onThemeChange={handleThemeChange}
-      isOnline={isOnline}
-    />
+    <AnimatePresence mode="wait" initial={false}>
+      {page === 'loading' ? (
+        <PageView key="loading">
+          <LoadingScreen slow={slowLoad} />
+        </PageView>
+      ) : page === 'landing' ? (
+        <PageView key="landing">
+          <LandingPage onGetStarted={() => setPage('auth')} />
+        </PageView>
+      ) : page === 'auth' ? (
+        <PageView key="auth">
+          <AuthPage onLogin={handleLogin} onBack={() => setPage('landing')} />
+        </PageView>
+      ) : page === 'setup' ? (
+        <PageView key="setup">
+          <SetupPage
+            onComplete={() => {
+              setInitialTimetable({ data: null, fresh: false });
+              setPage('timetable');
+            }}
+          />
+        </PageView>
+      ) : (
+        <PageView key="timetable">
+          <TimetablePage
+            user={user}
+            initialData={initialTimetable.data}
+            initialDataFresh={initialTimetable.fresh}
+            onLogout={handleLogout}
+            theme={theme}
+            onThemeChange={handleThemeChange}
+            isOnline={isOnline}
+          />
+        </PageView>
+      )}
+    </AnimatePresence>
   );
 }

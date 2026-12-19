@@ -1,4 +1,6 @@
 import { createContext, useCallback, useContext, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { EASE_OUT, SPRING_SNAPPY } from './motion.jsx';
 
 const SnackbarContext = createContext(null);
 
@@ -7,13 +9,12 @@ export function SnackbarProvider({ children }) {
   const idRef = useRef(0);
 
   const dismiss = useCallback((id) => {
-    setItems(prev => prev.map(it => it.id === id ? { ...it, leaving: true } : it));
-    setTimeout(() => setItems(prev => prev.filter(it => it.id !== id)), 200);
+    setItems(prev => prev.filter(it => it.id !== id));
   }, []);
 
   const showSnackbar = useCallback((message, opts = {}) => {
     const id = ++idRef.current;
-    const item = { id, message, actionLabel: opts.actionLabel, onAction: opts.onAction, leaving: false };
+    const item = { id, message, actionLabel: opts.actionLabel, onAction: opts.onAction };
     setItems(prev => [...prev, item]);
     const duration = opts.duration || 4000;
     setTimeout(() => dismiss(id), duration);
@@ -23,24 +24,33 @@ export function SnackbarProvider({ children }) {
     <SnackbarContext.Provider value={showSnackbar}>
       {children}
       <div className="snackbar-host">
-        {items.map(it => (
-          <div key={it.id} className={`snackbar${it.leaving ? ' leaving' : ''}`}>
-            <span>{it.message}</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-              {it.actionLabel && (
-                <button className="snackbar-action" onClick={() => { it.onAction?.(); dismiss(it.id); }}>
-                  {it.actionLabel}
+        <AnimatePresence initial={false}>
+          {items.map(it => (
+            <motion.div
+              key={it.id}
+              layout
+              initial={{ opacity: 0, y: 18, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1, transition: SPRING_SNAPPY }}
+              exit={{ opacity: 0, y: 10, scale: 0.96, transition: { duration: 0.16, ease: EASE_OUT } }}
+              className="snackbar"
+            >
+              <span>{it.message}</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                {it.actionLabel && (
+                  <button className="snackbar-action" onClick={() => { it.onAction?.(); dismiss(it.id); }}>
+                    {it.actionLabel}
+                  </button>
+                )}
+                {/* "x" per nascondere manualmente — utile soprattutto su mobile,
+                    dove aspettare i 4s del timeout può risultare scomodo se la
+                    snackbar copre qualcosa che si vuole toccare subito. */}
+                <button className="snackbar-close" onClick={() => dismiss(it.id)} aria-label="Chiudi">
+                  <span className="icon" style={{ fontSize: 16 }}>close</span>
                 </button>
-              )}
-              {/* "x" per nascondere manualmente — utile soprattutto su mobile,
-                  dove aspettare i 4s del timeout può risultare scomodo se la
-                  snackbar copre qualcosa che si vuole toccare subito. */}
-              <button className="snackbar-close" onClick={() => dismiss(it.id)} aria-label="Chiudi">
-                <span className="icon" style={{ fontSize: 16 }}>close</span>
-              </button>
-            </div>
-          </div>
-        ))}
+              </div>
+            </motion.div>
+          ))}
+        </AnimatePresence>
       </div>
     </SnackbarContext.Provider>
   );

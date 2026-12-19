@@ -1,4 +1,6 @@
 import { createContext, useCallback, useContext, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { DIALOG_VARIANTS, OVERLAY_VARIANTS } from './motion.jsx';
 
 const ConfirmContext = createContext(null);
 
@@ -27,27 +29,44 @@ export function ConfirmProvider({ children }) {
   return (
     <ConfirmContext.Provider value={confirm}>
       {children}
-      {dialog && (
-        <div className="dialog-overlay" onClick={() => close(false)}>
-          <div className="dialog" onClick={e => e.stopPropagation()}>
-            <div className="dialog-icon">
-              <span className="icon" style={{ fontSize: 24 }}>{dialog.danger ? 'warning' : 'help'}</span>
-            </div>
-            <div className="dialog-title">{dialog.title}</div>
-            <div className="dialog-body">{dialog.message}</div>
-            <div className="dialog-actions">
-              <button className="btn-ghost" style={{ border: 'none', color: 'var(--primary)' }} onClick={() => close(false)}>
-                {dialog.cancelLabel}
-              </button>
-              <button
-                className={dialog.danger ? 'btn-danger' : 'btn-tonal'}
-                onClick={() => close(true)}>
-                {dialog.confirmLabel}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <AnimatePresence>
+        {dialog && (
+          <motion.div
+            key="confirm-overlay"
+            className="dialog-overlay"
+            variants={OVERLAY_VARIANTS}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            onClick={() => close(false)}
+          >
+            <motion.div
+              className="dialog"
+              variants={DIALOG_VARIANTS}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+              onClick={e => e.stopPropagation()}
+            >
+              <div className="dialog-icon">
+                <span className="icon" style={{ fontSize: 24 }}>{dialog.danger ? 'warning' : 'help'}</span>
+              </div>
+              <div className="dialog-title">{dialog.title}</div>
+              <div className="dialog-body">{dialog.message}</div>
+              <div className="dialog-actions">
+                <button className="btn-ghost" style={{ border: 'none', color: 'var(--primary)' }} onClick={() => close(false)}>
+                  {dialog.cancelLabel}
+                </button>
+                <button
+                  className={dialog.danger ? 'btn-danger' : 'btn-tonal'}
+                  onClick={() => close(true)}>
+                  {dialog.confirmLabel}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </ConfirmContext.Provider>
   );
 }

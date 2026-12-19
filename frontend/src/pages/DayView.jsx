@@ -1,8 +1,10 @@
 import { Fragment, useState, useEffect, useMemo } from 'react';
+import { motion } from 'framer-motion';
 import { getContrastText } from '../constants/colors.js';
 import { addDays, dayName, toIso, TASK_KINDS, isTask } from '../utils/dates.js';
 import BackpackCard from '../components/BackpackCard.jsx';
 import BackpackDiffCard from '../components/BackpackDiffCard.jsx';
+import { CheckPop, EASE_OUT, SlidingPill } from '../components/motion.jsx';
 import {
   buildPackingListForDay,
   buildBackpackDiff,
@@ -181,11 +183,13 @@ export default function DayView({
 
       {(liveStatus.kind === 'in_lesson' || liveStatus.kind === 'in_break') && (
         <div className="mt-3 h-1.5 rounded-full bg-black/15 dark:bg-white/15 overflow-hidden">
-          <div
-            className={`h-full rounded-full transition-all duration-300 ${
+          <motion.div
+            className={`h-full rounded-full origin-left ${
               liveStatus.kind === 'in_lesson' ? 'bg-primary' : 'bg-tertiary'
             }`}
-            style={{ width: `${Math.round((liveStatus.progress || 0) * 100)}%` }}
+            initial={false}
+            animate={{ scaleX: Math.max(0, Math.min(1, liveStatus.progress || 0)) }}
+            transition={{ duration: 0.45, ease: EASE_OUT }}
           />
         </div>
       )}
@@ -340,28 +344,27 @@ export default function DayView({
         <div className="flex items-center gap-2 flex-wrap">
           {onSwitchMode && (
             <div className="flex items-center p-1 rounded-full bg-surface-container-highest">
-              <button
-                type="button"
-                onClick={() => onSwitchMode('today')}
-                className={`px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
-                  isToday
-                    ? 'bg-surface-container-lowest text-primary shadow-xs'
-                    : 'text-on-surface-variant hover:text-on-surface'
-                }`}
-              >
-                Oggi
-              </button>
-              <button
-                type="button"
-                onClick={() => onSwitchMode('tomorrow')}
-                className={`px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
-                  !isToday
-                    ? 'bg-surface-container-lowest text-primary shadow-xs'
-                    : 'text-on-surface-variant hover:text-on-surface'
-                }`}
-              >
-                Domani
-              </button>
+              {[
+                { id: 'today', label: 'Oggi', active: isToday },
+                { id: 'tomorrow', label: 'Domani', active: !isToday },
+              ].map(opt => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onSwitchMode(opt.id)}
+                  className={`relative px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
+                    opt.active ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  {opt.active && (
+                    <SlidingPill
+                      layoutId="dayview-mode-pill"
+                      className="absolute inset-0 rounded-full bg-surface-container-lowest shadow-xs"
+                    />
+                  )}
+                  <span className="relative z-10">{opt.label}</span>
+                </button>
+              ))}
             </div>
           )}
         </div>
@@ -439,7 +442,10 @@ export default function DayView({
 
               return (
                 <Fragment key={hour}>
-                  <div
+                  <motion.div
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.24, delay: Math.min(idx * 0.032, 0.2), ease: EASE_OUT }}
                     onClick={() => onOpenCell(name, hour, isEmpty ? 'edit' : 'notes')}
                     className={`grid grid-cols-[44px_1fr] lg:grid-cols-[56px_1fr] gap-2.5 lg:gap-3.5 cursor-pointer group ${
                       activeVacation ? 'opacity-60' : ''
@@ -625,7 +631,11 @@ export default function DayView({
                                     title={n.done ? 'Segna come da fare' : 'Segna come fatto'}
                                     onClick={e => { e.stopPropagation(); onToggleTask?.(n.id, !n.done); }}
                                   >
-                                    {n.done && <span className="icon text-[14px]">check</span>}
+                                    {n.done && (
+                                      <CheckPop checked={n.done} className="inline-flex">
+                                        <span className="icon text-[14px]">check</span>
+                                      </CheckPop>
+                                    )}
                                   </button>
                                 )}
                                 {task && <span className={`kind-tag ${kind}`}>{TASK_KINDS[kind].short}</span>}
@@ -638,7 +648,7 @@ export default function DayView({
                         </div>
                       )}
                     </div>
-                  </div>
+                  </motion.div>
 
                   {breakGapMin >= 5 && (
                     <div

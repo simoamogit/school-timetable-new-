@@ -1,7 +1,9 @@
 import { useState, useMemo, useEffect } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import BackpackCard from '../components/BackpackCard.jsx';
 import BackpackDiffCard from '../components/BackpackDiffCard.jsx';
 import { addDays, autoDayView, dayName, toIso } from '../utils/dates.js';
+import { EASE_OUT, SlidingPill } from '../components/motion.jsx';
 import {
   buildPackingListForDay,
   buildBackpackDiff,
@@ -190,49 +192,35 @@ export default function BackpackPage({
           aria-label="Modalità preparazione zaino"
           className="flex flex-wrap items-center p-1 rounded-full bg-surface-container-highest gap-0.5"
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={dayMode === 'today'}
-            onClick={() => setDayMode('today')}
-            data-testid="backpack-tab-today"
-            className={`px-3.5 sm:px-4 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
-              dayMode === 'today'
-                ? 'bg-surface-container-lowest text-primary shadow-xs'
-                : 'text-on-surface-variant hover:text-on-surface'
-            }`}
-          >
-            Oggi
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={dayMode === 'tomorrow'}
-            onClick={() => setDayMode('tomorrow')}
-            data-testid="backpack-tab-tomorrow"
-            className={`px-3.5 sm:px-4 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
-              dayMode === 'tomorrow'
-                ? 'bg-surface-container-lowest text-primary shadow-xs'
-                : 'text-on-surface-variant hover:text-on-surface'
-            }`}
-          >
-            Domani
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={dayMode === 'diff'}
-            onClick={() => setDayMode('diff')}
-            data-testid="backpack-tab-diff"
-            className={`px-3.5 sm:px-4 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
-              dayMode === 'diff'
-                ? 'bg-surface-container-lowest text-primary shadow-xs'
-                : 'text-on-surface-variant hover:text-on-surface'
-            }`}
-          >
-            <span className="icon text-[15px]">swap_horiz</span>
-            <span>Cosa cambio</span>
-          </button>
+          {[
+            { id: 'today', label: 'Oggi', testId: 'backpack-tab-today' },
+            { id: 'tomorrow', label: 'Domani', testId: 'backpack-tab-tomorrow' },
+            { id: 'diff', label: 'Cosa cambio', icon: 'swap_horiz', testId: 'backpack-tab-diff' },
+          ].map(opt => {
+            const active = dayMode === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setDayMode(opt.id)}
+                data-testid={opt.testId}
+                className={`relative px-3.5 sm:px-4 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                  active ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                {active && (
+                  <SlidingPill
+                    layoutId="backpack-mode-pill"
+                    className="absolute inset-0 rounded-full bg-surface-container-lowest shadow-xs"
+                  />
+                )}
+                {opt.icon && <span className="relative z-10 icon text-[15px]">{opt.icon}</span>}
+                <span className="relative z-10">{opt.label}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -240,56 +228,66 @@ export default function BackpackPage({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
         {/* Left on Desktop / Second on Mobile: Checklist + Grouped Materials */}
         <div className="order-2 lg:order-1 lg:col-span-7 space-y-6">
-          {dayMode === 'diff' ? (
-            <BackpackDiffCard
-              diff={diff}
-              onTogglePack={onTogglePack}
-              selectedSubject={diffSubjectFilter}
-              onSelectSubject={setDiffSubjectFilter}
-            />
-          ) : packing.vacation ? (
-            <div className="card-surface p-5 flex items-center gap-3.5">
-              <span className="text-3xl">🏖️</span>
-              <div>
-                <div className="font-display font-bold text-base text-on-surface">{packing.vacation.name}</div>
-                <div className="text-xs text-on-surface-variant mt-0.5">
-                  {dayMode === 'today' ? 'Oggi' : 'Domani'} sei in vacanza: non devi preparare la cartella.
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={dayMode}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.18, ease: EASE_OUT }}
+            >
+              {dayMode === 'diff' ? (
+                <BackpackDiffCard
+                  diff={diff}
+                  onTogglePack={onTogglePack}
+                  selectedSubject={diffSubjectFilter}
+                  onSelectSubject={setDiffSubjectFilter}
+                />
+              ) : packing.vacation ? (
+                <div className="card-surface p-5 flex items-center gap-3.5">
+                  <span className="text-3xl">🏖️</span>
+                  <div>
+                    <div className="font-display font-bold text-base text-on-surface">{packing.vacation.name}</div>
+                    <div className="text-xs text-on-surface-variant mt-0.5">
+                      {dayMode === 'today' ? 'Oggi' : 'Domani'} sei in vacanza: non devi preparare la cartella.
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </div>
-          ) : !packing.isSchoolDay ? (
-            <div className="card-surface p-5 flex items-center gap-3.5">
-              <span className="text-3xl">🎉</span>
-              <div>
-                <div className="font-display font-bold text-base text-on-surface">
-                  {dayMode === 'today' ? 'Oggi non si va a scuola' : 'Domani non si va a scuola'}
+              ) : !packing.isSchoolDay ? (
+                <div className="card-surface p-5 flex items-center gap-3.5">
+                  <span className="text-3xl">🎉</span>
+                  <div>
+                    <div className="font-display font-bold text-base text-on-surface">
+                      {dayMode === 'today' ? 'Oggi non si va a scuola' : 'Domani non si va a scuola'}
+                    </div>
+                    <div className="text-xs text-on-surface-variant mt-0.5">
+                      {targetDayName} non è tra i giorni scolastici.
+                    </div>
+                  </div>
                 </div>
-                <div className="text-xs text-on-surface-variant mt-0.5">
-                  {targetDayName} non è tra i giorni scolastici.
+              ) : packing.total === 0 ? (
+                <div className="card-surface p-5">
+                  <div className="flex items-center gap-2.5 mb-1.5">
+                    <span className="icon text-[22px] text-primary">backpack</span>
+                    <span className="font-display font-bold text-base text-on-surface">
+                      Nessun materiale previsto per {dayMode === 'today' ? 'oggi' : 'domani'} ({targetDayName})
+                    </span>
+                  </div>
+                  <p className="text-sm text-on-surface-variant leading-relaxed">
+                    Aggiungi gli oggetti da ricordare per le tue materie dal pannello di inserimento.
+                  </p>
                 </div>
-              </div>
-            </div>
-          ) : packing.total === 0 ? (
-            <div className="card-surface p-5">
-              <div className="flex items-center gap-2.5 mb-1.5">
-                <span className="icon text-[22px] text-primary">backpack</span>
-                <span className="font-display font-bold text-base text-on-surface">
-                  Nessun materiale previsto per {dayMode === 'today' ? 'oggi' : 'domani'} ({targetDayName})
-                </span>
-              </div>
-              <p className="text-sm text-on-surface-variant leading-relaxed">
-                Aggiungi gli oggetti da ricordare per le tue materie dal pannello di inserimento.
-              </p>
-            </div>
-          ) : (
-            <BackpackCard
-              title={`ZAINO PER ${dayMode === 'today' ? 'OGGI' : 'DOMANI'} · ${targetDayName.toUpperCase()}`}
-              dateIso={targetIso}
-              packing={packing}
-              onTogglePack={onTogglePack}
-              onResetPack={resetPackForDate}
-            />
-          )}
+              ) : (
+                <BackpackCard
+                  title={`ZAINO PER ${dayMode === 'today' ? 'OGGI' : 'DOMANI'} · ${targetDayName.toUpperCase()}`}
+                  dateIso={targetIso}
+                  packing={packing}
+                  onTogglePack={onTogglePack}
+                  onResetPack={resetPackForDate}
+                />
+              )}
+            </motion.div>
+          </AnimatePresence>
 
           {/* Configured materials grouped by subject */}
           <div>

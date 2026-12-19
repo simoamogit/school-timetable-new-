@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'framer-motion';
+import { DIALOG_VARIANTS, EASE_OUT, OVERLAY_VARIANTS } from './motion.jsx';
 
 const MONTHS = ['gennaio','febbraio','marzo','aprile','maggio','giugno','luglio','agosto','settembre','ottobre','novembre','dicembre'];
 const DOW = ['D','L','M','M','G','V','S'];
@@ -16,6 +18,7 @@ function Calendar({ selected, min, allowClear, onPick, onClose }) {
   const initial = selected ? fromIso(selected) : new Date();
   const [viewYear, setViewYear] = useState(initial.getFullYear());
   const [viewMonth, setViewMonth] = useState(initial.getMonth());
+  const [monthDir, setMonthDir] = useState(1);
   const [pending, setPending] = useState(selected ? fromIso(selected) : null);
 
   const today = new Date();
@@ -28,6 +31,7 @@ function Calendar({ selected, min, allowClear, onPick, onClose }) {
   for (let d = 1; d <= daysInMonth; d++) cells.push(d);
 
   const changeMonth = delta => {
+    setMonthDir(delta);
     let m = viewMonth + delta, y = viewYear;
     if (m < 0) { m = 11; y--; } else if (m > 11) { m = 0; y++; }
     setViewMonth(m); setViewYear(y);
@@ -37,9 +41,23 @@ function Calendar({ selected, min, allowClear, onPick, onClose }) {
     ? pending.toLocaleDateString('it-IT', { weekday: 'short', day: '2-digit', month: 'short' })
     : 'Seleziona data';
 
-  return createPortal(
-    <div className="dialog-overlay" onClick={onClose}>
-      <div className="datepicker-popover" onClick={e => e.stopPropagation()}>
+  return (
+    <motion.div
+      className="dialog-overlay"
+      variants={OVERLAY_VARIANTS}
+      initial="hidden"
+      animate="visible"
+      exit="exit"
+      onClick={onClose}
+    >
+      <motion.div
+        className="datepicker-popover"
+        variants={DIALOG_VARIANTS}
+        initial="hidden"
+        animate="visible"
+        exit="exit"
+        onClick={e => e.stopPropagation()}
+      >
         <div className="datepicker-header">
           <div className="label-sm">Seleziona data</div>
           <div className="headline">
@@ -62,25 +80,35 @@ function Calendar({ selected, min, allowClear, onPick, onClose }) {
           </div>
         </div>
 
-        <div className="datepicker-grid">
-          {DOW.map((d, i) => <div key={i} className="datepicker-dow">{d}</div>)}
-          {cells.map((day, i) => {
-            if (!day) return <div key={i} className="datepicker-day empty" />;
-            const d = new Date(viewYear, viewMonth, day);
-            const isToday = d.toDateString() === today.toDateString();
-            const isSelected = pending && d.toDateString() === pending.toDateString();
-            const disabled = minDate && d < minDate && d.toDateString() !== minDate.toDateString();
-            return (
-              <button key={i}
-                className={`datepicker-day${isToday ? ' today' : ''}${isSelected ? ' selected' : ''}`}
-                disabled={disabled}
-                style={disabled ? { opacity: 0.3, cursor: 'not-allowed' } : undefined}
-                onClick={() => setPending(d)}>
-                {day}
-              </button>
-            );
-          })}
-        </div>
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={`${viewYear}-${viewMonth}`}
+            initial={{ opacity: 0, x: monthDir * 14 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: -monthDir * 14 }}
+            transition={{ duration: 0.16, ease: EASE_OUT }}
+            className="datepicker-grid"
+          >
+            {DOW.map((d, i) => <div key={i} className="datepicker-dow">{d}</div>)}
+            {cells.map((day, i) => {
+              if (!day) return <div key={i} className="datepicker-day empty" />;
+              const d = new Date(viewYear, viewMonth, day);
+              const isToday = d.toDateString() === today.toDateString();
+              const isSelected = pending && d.toDateString() === pending.toDateString();
+              const disabled = minDate && d < minDate && d.toDateString() !== minDate.toDateString();
+              return (
+                <motion.button key={i}
+                  whileTap={disabled ? undefined : { scale: 0.9 }}
+                  className={`datepicker-day${isToday ? ' today' : ''}${isSelected ? ' selected' : ''}`}
+                  disabled={disabled}
+                  style={disabled ? { opacity: 0.3, cursor: 'not-allowed' } : undefined}
+                  onClick={() => setPending(d)}>
+                  {day}
+                </motion.button>
+              );
+            })}
+          </motion.div>
+        </AnimatePresence>
 
         <div className="datepicker-actions" style={{ justifyContent: allowClear ? 'space-between' : 'flex-end' }}>
           {allowClear && (
@@ -95,9 +123,8 @@ function Calendar({ selected, min, allowClear, onPick, onClose }) {
               onClick={() => { if (pending) onPick(toIso(pending)); onClose(); }}>OK</button>
           </div>
         </div>
-      </div>
-    </div>,
-    document.body
+      </motion.div>
+    </motion.div>
   );
 }
 
@@ -115,8 +142,20 @@ export default function DatePicker({ value, onChange, min, allowClear = false, p
         <span style={{ color: value ? 'var(--text)' : 'var(--text3)' }}>{display}</span>
         <span className="icon" style={{ fontSize: 20, color: 'var(--text2)' }}>calendar_month</span>
       </button>
-      {open && (
-        <Calendar selected={value} min={min} allowClear={allowClear} onPick={onChange} onClose={() => setOpen(false)} />
+      {createPortal(
+        <AnimatePresence>
+          {open && (
+            <Calendar
+              key="datepicker-cal"
+              selected={value}
+              min={min}
+              allowClear={allowClear}
+              onPick={onChange}
+              onClose={() => setOpen(false)}
+            />
+          )}
+        </AnimatePresence>,
+        document.body
       )}
     </>
   );

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import api, { API_BASE_URL } from '../api/index.js';
 import { clearTimetableCache } from '../utils/cache.js';
 import { streamAssistantChat } from '../utils/sseStream.js';
 import MarkdownMessage from './MarkdownMessage.jsx';
+import { EASE_OUT, ModalOverlay, ModalPanel, SPRING_SNAPPY, SPRING_SOFT } from './motion.jsx';
 import {
   MAX_AI_IMAGES,
   formatTranscriptAppend,
@@ -838,14 +840,18 @@ export default function AssistantModal({
     setMode('pip');
   };
 
-  const renderHistoryDrawer = (compact = false) => {
-    if (!menuOpen) return null;
-
-    return (
-      <div
-        data-testid="assistant-history-drawer"
-        className="absolute inset-0 z-20 bg-surface-container-lowest flex flex-col overflow-hidden"
-      >
+  const renderHistoryDrawer = (compact = false) => (
+    <AnimatePresence>
+      {menuOpen && (
+        <motion.div
+          key="assistant-history"
+          data-testid="assistant-history-drawer"
+          initial={{ opacity: 0, x: -16 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={{ opacity: 0, x: -14 }}
+          transition={{ duration: 0.2, ease: EASE_OUT }}
+          className="absolute inset-0 z-20 bg-surface-container-lowest flex flex-col overflow-hidden"
+        >
         <div
           className={`flex items-center justify-between gap-2 ${
             compact ? 'px-3 py-2.5' : 'px-4 sm:px-5 py-3'
@@ -940,9 +946,10 @@ export default function AssistantModal({
             })
           )}
         </div>
-      </div>
-    );
-  };
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
 
   const renderMessagesBody = (compact = false) => (
     <div
@@ -984,8 +991,11 @@ export default function AssistantModal({
         </div>
       ) : (
         messages.map(m => (
-          <div
+          <motion.div
             key={m.id}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.2, ease: EASE_OUT }}
             data-testid={m.streaming ? 'assistant-streaming-msg' : `assistant-msg-${m.role}`}
             className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
           >
@@ -1121,7 +1131,7 @@ export default function AssistantModal({
                 </div>
               </div>
             )}
-          </div>
+          </motion.div>
         ))
       )}
 
@@ -1281,7 +1291,12 @@ export default function AssistantModal({
           : 'Assistente AI';
 
     return (
-      <div
+      <motion.div
+        key="assistant-minimized"
+        initial={{ opacity: 0, y: 18, scale: 0.92 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: 14, scale: 0.92 }}
+        transition={SPRING_SNAPPY}
         data-testid="assistant-minimized"
         className="fixed z-50 bottom-[76px] left-4 lg:bottom-6 lg:left-6 max-w-[calc(100vw-88px)] rounded-2xl bg-surface-container-lowest border border-outline-variant shadow-xl p-1.5 flex items-center gap-1"
       >
@@ -1325,7 +1340,7 @@ export default function AssistantModal({
         >
           <span className="icon text-[18px]">close</span>
         </button>
-      </div>
+      </motion.div>
     );
   }
 
@@ -1333,6 +1348,7 @@ export default function AssistantModal({
   if (mode === 'pip') {
     return (
       <div
+        key="assistant-pip"
         data-testid="assistant-pip"
         role="dialog"
         aria-label="Assistente Scolastico Picture-in-Picture"
@@ -1341,10 +1357,15 @@ export default function AssistantModal({
           height: pipRect.height,
           transform: `translate3d(${pipPos.x}px, ${pipPos.y}px, 0)`,
         }}
-        className={`fixed top-0 left-0 z-50 bg-surface-container-lowest border border-outline-variant rounded-2xl shadow-2xl flex flex-col overflow-hidden ${
-          dragging ? 'select-none' : ''
-        }`}
+        className={`fixed top-0 left-0 z-50 ${dragging ? 'select-none' : ''}`}
       >
+        <motion.div
+          initial={{ opacity: 0, scale: 0.94 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={{ opacity: 0, scale: 0.94 }}
+          transition={SPRING_SOFT}
+          className="w-full h-full bg-surface-container-lowest border border-outline-variant rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+        >
         <div
           data-testid="assistant-pip-drag-handle"
           onPointerDown={handlePipDragStart}
@@ -1411,16 +1432,16 @@ export default function AssistantModal({
           {renderComposer(true)}
           {renderHistoryDrawer(true)}
         </div>
+        </motion.div>
       </div>
     );
   }
 
   // ── Mode: Full Modal ────────────────────────────────────────────────────────
   return (
-    <div
+    <ModalOverlay
       className="overlay items-end sm:items-center justify-center p-0 sm:p-4"
-      onClick={e => {
-        if (e.target !== e.currentTarget) return;
+      onBackdropClick={() => {
         if (busy) {
           setMode('minimized');
         } else {
@@ -1428,10 +1449,10 @@ export default function AssistantModal({
         }
       }}
     >
-      <div
-        data-testid="assistant-modal"
+      <ModalPanel
+        testId="assistant-modal"
         role="dialog"
-        aria-label="Assistente Scolastico AI"
+        ariaLabel="Assistente Scolastico AI"
         className="w-full sm:max-w-2xl h-[86dvh] sm:h-[78dvh] max-h-[720px] bg-surface-container-lowest border border-outline-variant rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden"
       >
         {/* Header */}
@@ -1513,7 +1534,7 @@ export default function AssistantModal({
           {renderComposer(false)}
           {renderHistoryDrawer(false)}
         </div>
-      </div>
-    </div>
+      </ModalPanel>
+    </ModalOverlay>
   );
 }

@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import api, { prewarmBackend } from '../api/index.js';
 import TextField from '../components/TextField.jsx';
 import GoogleSignInButton from '../components/GoogleSignInButton.jsx';
 import { resolveGoogleClientId } from '../utils/googleGsi.js';
+import { EASE_OUT, SPRING_SOFT, SlidingPill } from '../components/motion.jsx';
 
 export default function AuthPage({ onLogin, onBack }) {
   const [mode, setMode] = useState('login');
@@ -74,7 +76,12 @@ export default function AuthPage({ onLogin, onBack }) {
 
   return (
     <div className="min-h-screen bg-surface text-on-surface flex items-center justify-center p-4 sm:p-6">
-      <div className="w-full max-w-md rounded-3xl bg-surface-container-lowest border border-outline-variant p-6 sm:p-8 shadow-sm">
+      <motion.div
+        initial={{ opacity: 0, y: 18, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={SPRING_SOFT}
+        className="w-full max-w-md rounded-3xl bg-surface-container-lowest border border-outline-variant p-6 sm:p-8 shadow-sm"
+      >
         <div className="flex items-start justify-between gap-3 mb-6">
           <div>
             <div className="w-11 h-11 rounded-xl bg-primary text-on-primary flex items-center justify-center mb-4">
@@ -83,46 +90,64 @@ export default function AuthPage({ onLogin, onBack }) {
             <div className="font-mono text-[11px] font-bold tracking-[0.12em] text-primary mb-1">
               ORARIO SCOLASTICO
             </div>
-            <h1 className="font-display font-bold text-2xl sm:text-[28px] leading-tight text-on-surface">
-              {mode === 'login' ? 'Accedi al tuo orario' : 'Crea il tuo account'}
-            </h1>
-            <p className="text-sm text-on-surface-variant mt-1">
-              {mode === 'login' ? 'Bentornato, riprendi da dove avevi lasciato.' : 'Bastano trenta secondi per iniziare.'}
-            </p>
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={mode}
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.16, ease: EASE_OUT }}
+              >
+                <h1 className="font-display font-bold text-2xl sm:text-[28px] leading-tight text-on-surface">
+                  {mode === 'login' ? 'Accedi al tuo orario' : 'Crea il tuo account'}
+                </h1>
+                <p className="text-sm text-on-surface-variant mt-1">
+                  {mode === 'login' ? 'Bentornato, riprendi da dove avevi lasciato.' : 'Bastano trenta secondi per iniziare.'}
+                </p>
+              </motion.div>
+            </AnimatePresence>
           </div>
         </div>
 
         {/* Segmented Control Accedi / Registrati */}
         <div className="grid grid-cols-2 gap-1 p-1 rounded-full bg-surface-container mb-5">
-          <button
-            type="button"
-            onClick={() => { setMode('login'); setError(''); }}
-            className={`min-h-[40px] rounded-full text-sm font-semibold transition-all whitespace-nowrap ${
-              mode === 'login'
-                ? 'bg-surface-container-lowest text-primary shadow-xs'
-                : 'text-on-surface-variant hover:text-on-surface'
-            }`}
-          >
-            Accedi
-          </button>
-          <button
-            type="button"
-            onClick={() => { setMode('register'); setError(''); }}
-            className={`min-h-[40px] rounded-full text-sm font-semibold transition-all whitespace-nowrap ${
-              mode === 'register'
-                ? 'bg-surface-container-lowest text-primary shadow-xs'
-                : 'text-on-surface-variant hover:text-on-surface'
-            }`}
-          >
-            Registrati
-          </button>
+          {[
+            { id: 'login', label: 'Accedi' },
+            { id: 'register', label: 'Registrati' },
+          ].map(opt => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => { setMode(opt.id); setError(''); }}
+              className={`relative min-h-[40px] rounded-full text-sm font-semibold transition-colors whitespace-nowrap ${
+                mode === opt.id ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              {mode === opt.id && (
+                <SlidingPill
+                  layoutId="auth-mode-pill"
+                  className="absolute inset-0 rounded-full bg-surface-container-lowest shadow-xs"
+                />
+              )}
+              <span className="relative z-10">{opt.label}</span>
+            </button>
+          ))}
         </div>
 
-        {error && (
-          <div className="rounded-xl bg-error-container text-on-error-container px-3.5 py-3 mb-4 text-sm leading-snug">
-            {error}
-          </div>
-        )}
+        <AnimatePresence initial={false}>
+          {error && (
+            <motion.div
+              key="auth-error"
+              initial={{ opacity: 0, y: -6, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -4, scale: 0.98 }}
+              transition={{ duration: 0.18, ease: EASE_OUT }}
+              className="rounded-xl bg-error-container text-on-error-container px-3.5 py-3 mb-4 text-sm leading-snug"
+            >
+              {error}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <GoogleSignInButton
           label={mode === 'login' ? 'Accedi con Google' : 'Registrati con Google'}
@@ -141,15 +166,28 @@ export default function AuthPage({ onLogin, onBack }) {
         </div>
 
         <form onSubmit={submit} className="flex flex-col gap-4">
-          {mode === 'register' && (
-            <TextField
-              label="Username"
-              placeholder="username"
-              value={form.username}
-              onChange={update('username')}
-              autoComplete="username"
-            />
-          )}
+          <AnimatePresence initial={false}>
+            {mode === 'register' && (
+              <motion.div
+                key="username-field"
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.2, ease: EASE_OUT }}
+                style={{ overflow: 'hidden' }}
+              >
+                <div className="pt-2">
+                  <TextField
+                    label="Username"
+                    placeholder="username"
+                    value={form.username}
+                    onChange={update('username')}
+                    autoComplete="username"
+                  />
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           <TextField
             label="Email"
@@ -196,7 +234,7 @@ export default function AuthPage({ onLogin, onBack }) {
             </button>
           </div>
         )}
-      </div>
+      </motion.div>
     </div>
   );
 }

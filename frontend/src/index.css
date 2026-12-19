@@ -705,15 +705,6 @@
     min-width: 260px; max-width: 480px; width: 100%;
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     font-size: 14px;
-    animation: snackbar-in var(--motion-spatial-fast) both;
-  }
-  .snackbar.leaving { animation: snackbar-out var(--motion-effects-fast) both; }
-  @keyframes snackbar-in {
-    from { opacity: 0; transform: translateY(14px) scale(0.96); }
-    to { opacity: 1; transform: translateY(0) scale(1); }
-  }
-  @keyframes snackbar-out {
-    from { opacity: 1; } to { opacity: 0; }
   }
   .snackbar-action {
     background: none; border: none; color: var(--inverse-primary);
@@ -733,9 +724,7 @@
     background: rgba(16, 12, 21, 0.48);
     backdrop-filter: blur(4px);
     z-index: 200; display: flex; align-items: center; justify-content: center; padding: 20px;
-    animation: dialog-scrim-in var(--motion-effects-default) both;
   }
-  @keyframes dialog-scrim-in { from { opacity: 0; } to { opacity: 1; } }
   .dialog {
     background: var(--surface-container-lowest);
     border: 1px solid var(--outline-variant);
@@ -743,11 +732,6 @@
     box-shadow: var(--elevation-3);
     padding: 24px;
     width: 100%; max-width: 340px;
-    animation: dialog-in var(--motion-spatial-fast) both;
-  }
-  @keyframes dialog-in {
-    from { opacity: 0; transform: scale(0.92); }
-    to { opacity: 1; transform: scale(1); }
   }
   .dialog-icon { color: var(--primary); margin-bottom: 12px; }
   .dialog-title { font-family: var(--display); font-size: 20px; font-weight: 700; color: var(--on-surface); margin-bottom: 8px; }
@@ -770,7 +754,6 @@
     box-shadow: var(--elevation-3);
     width: 100%; max-width: min(332px, calc(100vw - 32px));
     overflow: hidden;
-    animation: dialog-in var(--motion-spatial-fast) both;
   }
   .datepicker-header { padding: 18px 20px 12px; }
   .datepicker-header .label-sm { font-family: var(--mono); font-size: 11px; color: var(--on-surface-variant); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 6px; }
@@ -821,7 +804,7 @@
   }
   .fab:hover { opacity: 0.94; }
   .fab:active { transform: scale(0.94); }
-  .fab.open { border-radius: 50%; transform: rotate(135deg); }
+  .fab.open { border-radius: 50%; }
   .fab-menu {
     position: fixed; right: 16px; bottom: calc(140px + env(safe-area-inset-bottom, 0px)); z-index: 45;
     display: flex; flex-direction: column; gap: 10px; align-items: flex-end;
@@ -835,15 +818,10 @@
     border: 1px solid var(--outline-variant);
     border-radius: var(--r-full); padding: 8px 14px 8px 10px;
     box-shadow: var(--elevation-2); font-size: 13px; font-weight: 500;
-    animation: fab-item-in var(--motion-spatial-fast) both;
   }
   .fab-menu-item .icon-circle {
     width: 30px; height: 30px; border-radius: 50%; background: var(--secondary-container);
     color: var(--on-secondary-container); display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-  }
-  @keyframes fab-item-in {
-    from { opacity: 0; transform: translateY(8px) scale(0.92); }
-    to { opacity: 1; transform: translateY(0) scale(1); }
   }
   .fab-scrim { position: fixed; inset: 0; background: rgba(16, 12, 21, 0.25); z-index: 42; }
 

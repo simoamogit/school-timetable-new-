@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { fromIso, todayIso, TASK_KINDS, isTask } from '../utils/dates.js';
 import { getMaterialsForSlot, normalizeSubject } from '../utils/materials.js';
 import { getNoteSubject } from '../utils/tasks.js';
+import { CheckPop, ModalOverlay, ModalPanel } from './motion.jsx';
 
 function whenLabel(iso) {
   if (!iso) return null;
@@ -62,7 +63,11 @@ export default function DetailsModal({ day, hour, iso = null, weekRange = null, 
         <button className={`task-check${n.done ? ' on' : ''}`} onClick={() => onToggleTask?.(n.id, !n.done)}
           style={{ width: 28, height: 28, minWidth: 28, minHeight: 28, marginTop: 2 }}
           title={n.done ? 'Segna come da fare' : 'Segna come fatto'}>
-          {n.done && <span className="icon" style={{ fontSize: 20 }}>check</span>}
+          {n.done && (
+            <CheckPop checked={n.done} className="inline-flex">
+              <span className="icon" style={{ fontSize: 20 }}>check</span>
+            </CheckPop>
+          )}
         </button>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 }}>
@@ -103,9 +108,13 @@ export default function DetailsModal({ day, hour, iso = null, weekRange = null, 
   };
 
   return (
-    <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-label="Dettaglio ingrandito"
-        style={{ maxHeight: '92dvh', overflowY: 'auto', maxWidth: 600 }}>
+    <ModalOverlay onBackdropClick={onClose}>
+      <ModalPanel
+        className="modal"
+        role="dialog"
+        ariaLabel="Dettaglio ingrandito"
+        style={{ maxHeight: '92dvh', overflowY: 'auto', maxWidth: 600 }}
+      >
         <div className="flex justify-between items-start gap-3">
           <div>
             <div className="font-mono text-[11px] font-semibold text-on-surface-variant tracking-[0.1em] mb-1.5">
@@ -185,7 +194,7 @@ export default function DetailsModal({ day, hour, iso = null, weekRange = null, 
             <span className="icon" style={{ fontSize: 18 }}>edit</span> Modifica la cella
           </button>
         )}
-      </div>
-    </div>
+      </ModalPanel>
+    </ModalOverlay>
   );
 }

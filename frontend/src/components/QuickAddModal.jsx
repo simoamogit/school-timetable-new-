@@ -11,6 +11,7 @@ import {
 } from '../utils/tasks.js';
 import { useConfirm } from './ConfirmProvider.jsx';
 import { getContrastText } from '../constants/colors.js';
+import { ModalOverlay, ModalPanel } from './motion.jsx';
 
 function defaultDay(schoolDays) {
   const today = new Date();
@@ -330,11 +331,11 @@ export default function QuickAddModal({
   const isOverdueEdit = isEdit && date && date < todayStr && !initialTask?.done;
 
   return (
-    <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
-      <div
+    <ModalOverlay onBackdropClick={onClose}>
+      <ModalPanel
         className="modal"
         role="dialog"
-        aria-label={isEdit ? `Modifica ${meta.label.toLowerCase()}` : 'Aggiungi nota, compito o verifica'}
+        ariaLabel={isEdit ? `Modifica ${meta.label.toLowerCase()}` : 'Aggiungi nota, compito o verifica'}
         style={{ maxHeight: '90dvh', overflowY: 'auto', maxWidth: 520 }}
       >
         <div className="flex justify-between items-center mb-4">
@@ -586,7 +587,7 @@ export default function QuickAddModal({
             {busy ? 'Salvataggio...' : isEdit ? 'Salva modifiche' : `Aggiungi ${meta.label.toLowerCase()}`}
           </button>
         </div>
-      </div>
-    </div>
+      </ModalPanel>
+    </ModalOverlay>
   );
 }

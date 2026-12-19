@@ -1,4 +1,6 @@
+import { motion } from 'framer-motion';
 import { getContrastText } from '../constants/colors.js';
+import { CheckPop, EASE_OUT } from './motion.jsx';
 
 export default function BackpackCard({
   title,
@@ -89,11 +91,13 @@ export default function BackpackCard({
           allPacked ? 'bg-black/10 dark:bg-white/15' : 'bg-surface-container-highest'
         }`}
       >
-        <div
-          className={`h-full rounded-full transition-all duration-300 ${
+        <motion.div
+          className={`h-full rounded-full origin-left ${
             allPacked ? 'bg-success' : 'bg-primary'
           }`}
-          style={{ width: `${pct}%` }}
+          initial={false}
+          animate={{ scaleX: Math.max(0, Math.min(1, pct / 100)) }}
+          transition={{ duration: 0.32, ease: EASE_OUT }}
         />
       </div>
 
@@ -105,9 +109,10 @@ export default function BackpackCard({
             : `ore ${entry.hours.join(', ')}`;
 
           return (
-            <button
+            <motion.button
               key={entry.id}
               type="button"
+              whileTap={{ scale: 0.985 }}
               onClick={() => onTogglePack(entry.id, dateIso, !entry.packed)}
               aria-pressed={entry.packed}
               aria-label={`Segna "${entry.item}" per ${entry.subjectDisplay} come ${entry.packed ? 'da mettere' : 'nello zaino'}`}
@@ -126,7 +131,11 @@ export default function BackpackCard({
                       : 'border-outline text-transparent'
                   }`}
                 >
-                  {entry.packed && <span className="icon text-[14px]">check</span>}
+                  {entry.packed && (
+                    <CheckPop checked={entry.packed} className="inline-flex">
+                      <span className="icon text-[14px]">check</span>
+                    </CheckPop>
+                  )}
                 </span>
 
                 <span
@@ -150,7 +159,7 @@ export default function BackpackCard({
                   · {hoursLabel}
                 </span>
               </span>
-            </button>
+            </motion.button>
           );
         })}
       </div>

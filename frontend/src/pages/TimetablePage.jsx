@@ -1,4 +1,5 @@
 import { Fragment, useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import api from '../api/index.js';
 import DayView from './DayView.jsx';
 import CompitiPage from './CompitiPage.jsx';
@@ -66,6 +67,7 @@ import LoadingIndicator from '../components/LoadingIndicator.jsx';
 import TextField from '../components/TextField.jsx';
 import { useSnackbar } from '../components/SnackbarProvider.jsx';
 import { useConfirm } from '../components/ConfirmProvider.jsx';
+import { EASE_OUT, SPRING_SNAPPY, ModalOverlay, ModalPanel, SlidingPill } from '../components/motion.jsx';
 import { SUBJECT_COLORS, VACATION_COLORS, getContrastText } from '../constants/colors.js';
 
 // Su mobile/touch, autoFocus su un campo apre subito la tastiera virtuale
@@ -135,7 +137,10 @@ function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [
     >
       {/* Materia dell'ora: sempre quella "base" dell'orario, indipendente
           dalle supplenze — quelle vivono ora nel box sotto */}
-      <div style={{
+      <motion.div
+        whileTap={{ scale: 0.965 }}
+        transition={{ duration: 0.12, ease: EASE_OUT }}
+        style={{
         background: isFree ? 'var(--free-container)' : isEmpty ? 'var(--surface-container-low)' : slot.color,
         border: isEmpty ? '1px dashed var(--outline-variant)' : 'none',
         borderRadius: 'var(--r-md)', padding: '6px 4px', minHeight: 56,
@@ -203,7 +208,7 @@ function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [
             )}
           </>
         )}
-      </div>
+      </motion.div>
 
       {/* Box note/supplenze: SEMPRE visibile (mai a hover), una alla volta,
           ordinate per data più vicina. Le frecce funzionano solo se ce n'è
@@ -299,8 +304,8 @@ function VacationModal({ onClose, onSave, existing }) {
     : 0;
 
   return (
-    <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
-      <div className="modal">
+    <ModalOverlay onBackdropClick={onClose}>
+      <ModalPanel className="modal">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-200)' }}>
           <div>
             <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--text3)', letterSpacing: '0.1em', marginBottom: 4 }}>
@@ -367,8 +372,8 @@ function VacationModal({ onClose, onSave, existing }) {
             {existing ? 'Salva modifiche' : 'Aggiungi vacanza'}
           </button>
         </div>
-      </div>
-    </div>
+      </ModalPanel>
+    </ModalOverlay>
   );
 }
 
@@ -796,8 +801,8 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
   ];
 
   return (
-    <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
-      <div className="modal modal-flush">
+    <ModalOverlay onBackdropClick={onClose}>
+      <ModalPanel className="modal modal-flush">
         <div className="flex justify-between items-start px-5 pt-5">
           <div>
             <div className="font-mono text-[10.5px] font-semibold text-on-surface-variant tracking-[0.1em] mb-1">
@@ -1710,8 +1715,8 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
             ))}
           </div>
         </div>
-      </div>
-    </div>
+      </ModalPanel>
+    </ModalOverlay>
   );
 }
 
@@ -1982,8 +1987,8 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
   };
 
   return (
-    <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
-      <div className="modal modal-flush settings-modal" data-testid="settings-modal">
+    <ModalOverlay onBackdropClick={onClose}>
+      <ModalPanel className="modal modal-flush settings-modal" testId="settings-modal">
         <div className="flex justify-between items-center px-6 pt-3 sm:pt-5 pb-4 border-b border-outline-variant/60 shrink-0">
           <h2 className="font-display text-xl font-bold text-on-surface">Impostazioni</h2>
           <button onClick={onClose} className="btn-icon" aria-label="Chiudi impostazioni"><Icon name="close" /></button>
@@ -2520,17 +2525,20 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
                 });
               })()}
 
-              {editingVac && (
-                <VacationModal
-                  existing={editingVac === 'new' ? null : editingVac}
-                  onClose={() => setEditingVac(null)}
-                  onSave={async (data) => {
-                    if (editingVac === 'new') await onAddVacation(data);
-                    else await onEditVacation(editingVac.id, data);
-                    setEditingVac(null);
-                  }}
-                />
-              )}
+              <AnimatePresence>
+                {editingVac && (
+                  <VacationModal
+                    key={editingVac === 'new' ? 'vac-new' : `vac-${editingVac.id}`}
+                    existing={editingVac === 'new' ? null : editingVac}
+                    onClose={() => setEditingVac(null)}
+                    onSave={async (data) => {
+                      if (editingVac === 'new') await onAddVacation(data);
+                      else await onEditVacation(editingVac.id, data);
+                      setEditingVac(null);
+                    }}
+                  />
+                )}
+              </AnimatePresence>
             </div>
           )}
 
@@ -2575,8 +2583,8 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
             ))}
           </div>
         </div>
-      </div>
-    </div>
+      </ModalPanel>
+    </ModalOverlay>
   );
 }
 
@@ -3251,26 +3259,31 @@ export default function TimetablePage({
                   type="button"
                   onClick={item.onClick}
                   aria-pressed={item.active}
-                  className={`px-3.5 py-1.5 min-h-[38px] rounded-full text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                  className={`relative px-3.5 py-1.5 min-h-[38px] rounded-full text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                     item.active
-                      ? 'bg-secondary-container text-on-secondary-container font-semibold'
+                      ? 'text-on-secondary-container font-semibold'
                       : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
                   }`}
                 >
-                  <Icon name={item.icon} size={18} filled={item.active} />
-                  <span>{item.label}</span>
-                  {item.badge > 0 && (
-                    <span
-                      data-testid={`nav-badge-${item.id}`}
-                      className={`font-mono text-[10px] font-bold px-1.5 py-0.5 min-w-[18px] leading-none rounded-full text-center tabular-nums ${
-                        item.badgeTone === 'error'
-                          ? 'bg-error text-on-error'
-                          : 'bg-primary text-on-primary'
-                      }`}
-                    >
-                      {item.badge > 99 ? '99+' : item.badge}
-                    </span>
+                  {item.active && (
+                    <SlidingPill layoutId="desktop-nav-pill" className="absolute inset-0 rounded-full bg-secondary-container" />
                   )}
+                  <span className="relative z-10 inline-flex items-center gap-1.5">
+                    <Icon name={item.icon} size={18} filled={item.active} />
+                    <span>{item.label}</span>
+                    {item.badge > 0 && (
+                      <span
+                        data-testid={`nav-badge-${item.id}`}
+                        className={`font-mono text-[10px] font-bold px-1.5 py-0.5 min-w-[18px] leading-none rounded-full text-center tabular-nums ${
+                          item.badgeTone === 'error'
+                            ? 'bg-error text-on-error'
+                            : 'bg-primary text-on-primary'
+                        }`}
+                      >
+                        {item.badge > 99 ? '99+' : item.badge}
+                      </span>
+                    )}
+                  </span>
                 </button>
               ))}
             </nav>
@@ -3419,6 +3432,14 @@ export default function TimetablePage({
 
       {/* Main Content */}
       <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-5 pb-32 lg:pb-12">
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={view === 'today' || view === 'tomorrow' ? 'day' : view}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.19, ease: EASE_OUT }}
+          >
         {view === 'today' || view === 'tomorrow' ? (
           <DayView
             mode={view}
@@ -3632,19 +3653,22 @@ export default function TimetablePage({
                         key={day}
                         type="button"
                         onClick={() => setMobileWeekDay(day)}
-                        className={`min-h-[44px] px-3 py-1.5 rounded-2xl text-xs font-semibold flex flex-col items-center justify-center shrink-0 whitespace-nowrap transition-colors border ${
+                        className={`relative min-h-[44px] px-3 py-1.5 rounded-2xl text-xs font-semibold flex flex-col items-center justify-center shrink-0 whitespace-nowrap transition-colors border ${
                           active
-                            ? 'bg-primary text-on-primary border-primary'
+                            ? 'text-on-primary border-primary'
                             : isTodayCol
                               ? 'bg-primary-container text-on-primary-container border-primary/30'
                               : 'bg-surface-container-lowest text-on-surface-variant border-outline-variant'
                         }`}
                       >
-                        <span className="font-mono font-bold tracking-wider">
+                        {active && (
+                          <SlidingPill layoutId="mobile-week-day-pill" className="absolute inset-0 rounded-2xl bg-primary" />
+                        )}
+                        <span className="relative z-10 font-mono font-bold tracking-wider">
                           {day.slice(0, 3).toUpperCase()}{vac ? ' 🏖️' : ''}
                         </span>
                         {dayDate && (
-                          <span className="font-mono text-[9.5px] opacity-80 tabular-nums">
+                          <span className="relative z-10 font-mono text-[9.5px] opacity-80 tabular-nums">
                             {fromIso(dayDate).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' })}
                           </span>
                         )}
@@ -3654,8 +3678,16 @@ export default function TimetablePage({
                 </div>
               </div>
 
+              <AnimatePresence mode="wait" initial={false}>
               {activeMobileWeekDay && (
-                <div className="flex flex-col gap-2.5">
+                <motion.div
+                  key={activeMobileWeekDay}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.17, ease: EASE_OUT }}
+                  className="flex flex-col gap-2.5"
+                >
                   {(() => {
                     const vac = getVacationForDay(activeMobileWeekDay);
                     if (!vac) return null;
@@ -3810,8 +3842,9 @@ export default function TimetablePage({
                       </Fragment>
                     );
                   })}
-                </div>
+                </motion.div>
               )}
+              </AnimatePresence>
             </div>
 
             {/* DESKTOP WEEKLY VIEW (>= lg): Full Table Grid */}
@@ -3993,6 +4026,8 @@ export default function TimetablePage({
             </div>
           </div>
         )}
+          </motion.div>
+        </AnimatePresence>
       </main>
 
       {/* Mobile Fixed Bottom Navigation Bar (< lg, 64px) */}
@@ -4006,11 +4041,17 @@ export default function TimetablePage({
             type="button"
             onClick={item.onClick}
             aria-pressed={item.active}
-            className={`flex flex-col items-center justify-center gap-0.5 text-[10px] px-0.5 transition-colors whitespace-nowrap ${
+            className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] px-0.5 transition-colors whitespace-nowrap ${
               item.active ? 'text-primary font-semibold' : 'text-on-surface-variant font-medium'
             }`}
           >
-            <span className="relative inline-flex">
+            {item.active && (
+              <SlidingPill
+                layoutId="mobile-nav-pill"
+                className="absolute top-1.5 inset-x-3 h-7 rounded-full bg-secondary-container/75"
+              />
+            )}
+            <span className="relative z-10 inline-flex">
               <Icon name={item.icon} size={21} filled={item.active} />
               {item.badge > 0 && (
                 <span
@@ -4025,175 +4066,279 @@ export default function TimetablePage({
                 </span>
               )}
             </span>
-            <span>{item.label}</span>
+            <span className="relative z-10">{item.label}</span>
           </button>
         ))}
       </nav>
 
       {/* Quick Add FAB */}
-      {fabOpen && <div className="fab-scrim" onClick={() => setFabOpen(false)} />}
-      {fabOpen && (
-        <div className="fab-menu">
-          <div className="font-mono text-[10px] font-semibold text-on-surface-variant bg-surface-container-lowest border border-outline-variant rounded-full px-3 py-1 shadow-sm">
-            {maxHour} ORE {extraHours > 0 && `(+${extraHours} extra)`}
-          </div>
-          <button type="button" className="fab-menu-item" onClick={() => { setFabOpen(false); openAssistantModal(); }}>
-            <span className="icon-circle" style={{ background: 'var(--primary-container)', color: 'var(--on-primary-container)' }}>
-              <Icon name="smart_toy" size={18} />
-            </span>
-            Chiedi all&apos;Assistente AI
-          </button>
-          {['test', 'homework', 'note'].map(k => (
-            <button key={k} type="button" className="fab-menu-item" onClick={() => { setFabOpen(false); setQuickAdd(k); }}>
-              <span
-                className="icon-circle"
-                style={k === 'note' ? undefined : {
-                  background: `var(--${k}-container)`, color: `var(--on-${k}-container)` }}
-              >
-                <Icon name={TASK_KINDS[k].icon} size={18} />
+      <AnimatePresence>
+        {fabOpen && (
+          <motion.div
+            key="fab-scrim"
+            className="fab-scrim"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16, ease: EASE_OUT }}
+            onClick={() => setFabOpen(false)}
+          />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {fabOpen && (
+          <motion.div
+            key="fab-menu"
+            className="fab-menu"
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            variants={{
+              hidden: {},
+              visible: { transition: { staggerChildren: 0.03, staggerDirection: -1 } },
+              exit: { transition: { staggerChildren: 0.02 } },
+            }}
+          >
+            <motion.div
+              variants={{
+                hidden: { opacity: 0, y: 8, scale: 0.94 },
+                visible: { opacity: 1, y: 0, scale: 1, transition: SPRING_SNAPPY },
+                exit: { opacity: 0, y: 6, scale: 0.94, transition: { duration: 0.12 } },
+              }}
+              className="font-mono text-[10px] font-semibold text-on-surface-variant bg-surface-container-lowest border border-outline-variant rounded-full px-3 py-1 shadow-sm"
+            >
+              {maxHour} ORE {extraHours > 0 && `(+${extraHours} extra)`}
+            </motion.div>
+            <motion.button
+              type="button"
+              variants={{
+                hidden: { opacity: 0, y: 12, scale: 0.92 },
+                visible: { opacity: 1, y: 0, scale: 1, transition: SPRING_SNAPPY },
+                exit: { opacity: 0, y: 8, scale: 0.94, transition: { duration: 0.12 } },
+              }}
+              whileTap={{ scale: 0.96 }}
+              className="fab-menu-item"
+              onClick={() => { setFabOpen(false); openAssistantModal(); }}
+            >
+              <span className="icon-circle" style={{ background: 'var(--primary-container)', color: 'var(--on-primary-container)' }}>
+                <Icon name="smart_toy" size={18} />
               </span>
-              Aggiungi {TASK_KINDS[k].label.toLowerCase()}
-            </button>
-          ))}
-          <button type="button" className="fab-menu-item" onClick={() => { setFabOpen(false); chooseView('backpack'); }}>
-            <span className="icon-circle">
-              <Icon name="backpack" size={18} />
-            </span>
-            Prepara lo zaino
-          </button>
-          {maxHour < 10 && (
-            <button type="button" className="fab-menu-item" onClick={addExtraHour}>
-              <span className="icon-circle"><Icon name="add" size={18} /></span>
-              Aggiungi ora
-            </button>
-          )}
-          {extraHours > 0 && (
-            <button type="button" className="fab-menu-item" onClick={removeExtraHour}>
-              <span className="icon-circle"><Icon name="remove" size={18} /></span>
-              Rimuovi ora extra
-            </button>
-          )}
-        </div>
-      )}
-      <button
+              Chiedi all&apos;Assistente AI
+            </motion.button>
+            {['test', 'homework', 'note'].map(k => (
+              <motion.button
+                key={k}
+                type="button"
+                variants={{
+                  hidden: { opacity: 0, y: 12, scale: 0.92 },
+                  visible: { opacity: 1, y: 0, scale: 1, transition: SPRING_SNAPPY },
+                  exit: { opacity: 0, y: 8, scale: 0.94, transition: { duration: 0.12 } },
+                }}
+                whileTap={{ scale: 0.96 }}
+                className="fab-menu-item"
+                onClick={() => { setFabOpen(false); setQuickAdd(k); }}
+              >
+                <span
+                  className="icon-circle"
+                  style={k === 'note' ? undefined : {
+                    background: `var(--${k}-container)`, color: `var(--on-${k}-container)` }}
+                >
+                  <Icon name={TASK_KINDS[k].icon} size={18} />
+                </span>
+                Aggiungi {TASK_KINDS[k].label.toLowerCase()}
+              </motion.button>
+            ))}
+            <motion.button
+              type="button"
+              variants={{
+                hidden: { opacity: 0, y: 12, scale: 0.92 },
+                visible: { opacity: 1, y: 0, scale: 1, transition: SPRING_SNAPPY },
+                exit: { opacity: 0, y: 8, scale: 0.94, transition: { duration: 0.12 } },
+              }}
+              whileTap={{ scale: 0.96 }}
+              className="fab-menu-item"
+              onClick={() => { setFabOpen(false); chooseView('backpack'); }}
+            >
+              <span className="icon-circle">
+                <Icon name="backpack" size={18} />
+              </span>
+              Prepara lo zaino
+            </motion.button>
+            {maxHour < 10 && (
+              <motion.button
+                type="button"
+                variants={{
+                  hidden: { opacity: 0, y: 12, scale: 0.92 },
+                  visible: { opacity: 1, y: 0, scale: 1, transition: SPRING_SNAPPY },
+                  exit: { opacity: 0, y: 8, scale: 0.94, transition: { duration: 0.12 } },
+                }}
+                whileTap={{ scale: 0.96 }}
+                className="fab-menu-item"
+                onClick={addExtraHour}
+              >
+                <span className="icon-circle"><Icon name="add" size={18} /></span>
+                Aggiungi ora
+              </motion.button>
+            )}
+            {extraHours > 0 && (
+              <motion.button
+                type="button"
+                variants={{
+                  hidden: { opacity: 0, y: 12, scale: 0.92 },
+                  visible: { opacity: 1, y: 0, scale: 1, transition: SPRING_SNAPPY },
+                  exit: { opacity: 0, y: 8, scale: 0.94, transition: { duration: 0.12 } },
+                }}
+                whileTap={{ scale: 0.96 }}
+                className="fab-menu-item"
+                onClick={removeExtraHour}
+              >
+                <span className="icon-circle"><Icon name="remove" size={18} /></span>
+                Rimuovi ora extra
+              </motion.button>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <motion.button
         type="button"
+        whileTap={{ scale: 0.92 }}
         className={`fab${fabOpen ? ' open' : ''}`}
         onClick={() => setFabOpen(o => !o)}
         title="Aggiungi"
         aria-label="Aggiungi"
       >
-        <Icon name="add" size={26} />
-      </button>
+        <motion.span
+          animate={{ rotate: fabOpen ? 135 : 0 }}
+          transition={SPRING_SNAPPY}
+          className="inline-flex items-center justify-center"
+        >
+          <Icon name="add" size={26} />
+        </motion.span>
+      </motion.button>
 
-      {details && (
-        <DetailsModal
-          day={details.day} hour={details.hour} iso={details.iso} weekRange={details.weekRange || null}
-          slots={slots} notes={notes} substitutions={substitutions} materials={materials}
-          onClose={() => setDetails(null)}
-          onToggleTask={handleToggleTask}
-          onEditNote={n => { setDetails(null); setQuickEditTask(n); }}
-          onEdit={() => { const { day, hour } = details; setDetails(null); openCell(day, hour, 'notes'); }}
-        />
-      )}
+      <AnimatePresence>
+        {details && (
+          <DetailsModal
+            key={`details-${details.day}-${details.hour}-${details.iso || ''}`}
+            day={details.day} hour={details.hour} iso={details.iso} weekRange={details.weekRange || null}
+            slots={slots} notes={notes} substitutions={substitutions} materials={materials}
+            onClose={() => setDetails(null)}
+            onToggleTask={handleToggleTask}
+            onEditNote={n => { setDetails(null); setQuickEditTask(n); }}
+            onEdit={() => { const { day, hour } = details; setDetails(null); openCell(day, hour, 'notes'); }}
+          />
+        )}
+      </AnimatePresence>
 
-      {(quickAdd || quickEditTask) && (
-        <QuickAddModal
-          key={quickEditTask
-            ? `edit-${quickEditTask.id}`
-            : `add-${typeof quickAdd === 'string' ? quickAdd : quickAdd?.kind}-${typeof quickAdd === 'object' ? quickAdd?.subject || '' : ''}`}
-          initialKind={typeof quickAdd === 'string' ? quickAdd : (quickAdd?.kind || 'homework')}
-          initialSubject={typeof quickAdd === 'object' && quickAdd ? (quickAdd.subject || '') : ''}
-          initialTask={quickEditTask}
-          schoolDays={days}
-          hours={hours}
-          hiddenHours={hiddenHours}
-          slots={slots}
-          onClose={() => { setQuickAdd(null); setQuickEditTask(null); }}
-          onAdd={handleAddNote}
-          onEdit={handleEditNote}
-          onDelete={handleDeleteNote}
-        />
-      )}
+      <AnimatePresence>
+        {(quickAdd || quickEditTask) && (
+          <QuickAddModal
+            key={quickEditTask
+              ? `edit-${quickEditTask.id}`
+              : `add-${typeof quickAdd === 'string' ? quickAdd : quickAdd?.kind}-${typeof quickAdd === 'object' ? quickAdd?.subject || '' : ''}`}
+            initialKind={typeof quickAdd === 'string' ? quickAdd : (quickAdd?.kind || 'homework')}
+            initialSubject={typeof quickAdd === 'object' && quickAdd ? (quickAdd.subject || '') : ''}
+            initialTask={quickEditTask}
+            schoolDays={days}
+            hours={hours}
+            hiddenHours={hiddenHours}
+            slots={slots}
+            onClose={() => { setQuickAdd(null); setQuickEditTask(null); }}
+            onAdd={handleAddNote}
+            onEdit={handleEditNote}
+            onDelete={handleDeleteNote}
+          />
+        )}
+      </AnimatePresence>
 
-      {selectedCell && (
-        <CellModal
-          cell={selectedCell}
-          hours={hours}
-          schoolDays={days}
-          hiddenHours={hiddenHours}
-          slots={slots}
-          defaultDate={weekOffset > 0 ? weekDates[selectedCell.day] : todayIso()}
-          isLocked={isLocked}
-          notes={notes}
-          substitutions={substitutions}
-          materials={materials}
-          settings={settings}
-          vacations={vacations}
-          packedItems={packedItems}
-          extraHours={extraHours}
-          initialTab={modalInitialTab}
-          initialEditNoteId={modalInitialEditNoteId}
-          onClose={() => { setSelectedCell(null); setModalInitialTab(null); setModalInitialEditNoteId(null); }}
-          onSave={handleSave}
-          onDelete={handleDeleteSlot}
-          onAddNote={handleAddNote}
-          onEditNote={handleEditNote}
-          onDeleteNote={handleDeleteNote}
-          onToggleTask={handleToggleTask}
-          onAddSub={handleAddSub}
-          onEditSub={handleEditSub}
-          onDeleteSub={handleDeleteSub}
-          onAddMaterial={handleAddMaterial}
-          onUpdateMaterial={handleUpdateMaterial}
-          onDeleteMaterial={handleDeleteMaterial}
-          onTogglePack={handleTogglePack}
-        />
-      )}
+      <AnimatePresence>
+        {selectedCell && (
+          <CellModal
+            key={`cell-${selectedCell.day}-${selectedCell.hour}`}
+            cell={selectedCell}
+            hours={hours}
+            schoolDays={days}
+            hiddenHours={hiddenHours}
+            slots={slots}
+            defaultDate={weekOffset > 0 ? weekDates[selectedCell.day] : todayIso()}
+            isLocked={isLocked}
+            notes={notes}
+            substitutions={substitutions}
+            materials={materials}
+            settings={settings}
+            vacations={vacations}
+            packedItems={packedItems}
+            extraHours={extraHours}
+            initialTab={modalInitialTab}
+            initialEditNoteId={modalInitialEditNoteId}
+            onClose={() => { setSelectedCell(null); setModalInitialTab(null); setModalInitialEditNoteId(null); }}
+            onSave={handleSave}
+            onDelete={handleDeleteSlot}
+            onAddNote={handleAddNote}
+            onEditNote={handleEditNote}
+            onDeleteNote={handleDeleteNote}
+            onToggleTask={handleToggleTask}
+            onAddSub={handleAddSub}
+            onEditSub={handleEditSub}
+            onDeleteSub={handleDeleteSub}
+            onAddMaterial={handleAddMaterial}
+            onUpdateMaterial={handleUpdateMaterial}
+            onDeleteMaterial={handleDeleteMaterial}
+            onTogglePack={handleTogglePack}
+          />
+        )}
+      </AnimatePresence>
 
-      {showSettings && (
-        <SettingsPanel
-          onClose={() => setShowSettings(false)}
-          onReset={resetSetup}
-          onExport={handleExport}
-          onImport={handleImportFile}
-          isLocked={isLocked}
-          onToggleLock={toggleLock}
-          theme={theme}
-          onThemeChange={onThemeChange}
-          fileRef={fileInputRef}
-          hiddenHours={hiddenHours}
-          onRestoreHour={toggleHideHour}
-          avatarColor={avatarColor}
-          onAvatarColorChange={handleAvatarColorChange}
-          shareToken={shareToken}
-          onCreateShare={handleCreateShare}
-          onDeleteShare={handleDeleteShare}
-          onLogout={onLogout}
-          vacations={vacations}
-          onAddVacation={handleAddVacation}
-          onEditVacation={handleEditVacation}
-          onDeleteVacation={handleDeleteVacation}
-          initialTab={settingsTab}
-          bellSchedule={settings?.bellSchedule || []}
-          schoolDays={days}
-          maxHour={maxHour}
-          onSaveBellSchedule={handleSaveBellSchedule}
-        />
-      )}
+      <AnimatePresence>
+        {showSettings && (
+          <SettingsPanel
+            key="settings-panel"
+            onClose={() => setShowSettings(false)}
+            onReset={resetSetup}
+            onExport={handleExport}
+            onImport={handleImportFile}
+            isLocked={isLocked}
+            onToggleLock={toggleLock}
+            theme={theme}
+            onThemeChange={onThemeChange}
+            fileRef={fileInputRef}
+            hiddenHours={hiddenHours}
+            onRestoreHour={toggleHideHour}
+            avatarColor={avatarColor}
+            onAvatarColorChange={handleAvatarColorChange}
+            shareToken={shareToken}
+            onCreateShare={handleCreateShare}
+            onDeleteShare={handleDeleteShare}
+            onLogout={onLogout}
+            vacations={vacations}
+            onAddVacation={handleAddVacation}
+            onEditVacation={handleEditVacation}
+            onDeleteVacation={handleDeleteVacation}
+            initialTab={settingsTab}
+            bellSchedule={settings?.bellSchedule || []}
+            schoolDays={days}
+            maxHour={maxHour}
+            onSaveBellSchedule={handleSaveBellSchedule}
+          />
+        )}
+      </AnimatePresence>
 
-      {showAssistant && (
-        <AssistantModal
-          username={user?.username}
-          mode={assistantMode}
-          onModeChange={setAssistantMode}
-          onClose={() => {
-            setShowAssistant(false);
-            setAssistantMode('modal');
-          }}
-          onApplyBundle={handleAssistantMutated}
-          onUndoSnapshot={handleUndoAiSnapshot}
-        />
-      )}
+      <AnimatePresence>
+        {showAssistant && (
+          <AssistantModal
+            key="assistant-modal"
+            username={user?.username}
+            mode={assistantMode}
+            onModeChange={setAssistantMode}
+            onClose={() => {
+              setShowAssistant(false);
+              setAssistantMode('modal');
+            }}
+            onApplyBundle={handleAssistantMutated}
+            onUndoSnapshot={handleUndoAiSnapshot}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }

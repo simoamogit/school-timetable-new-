@@ -14,8 +14,10 @@ import {
   simulateNextGrade,
   summarizeAbsences,
 } from '../utils/grades.js';
+import { AnimatePresence, motion } from 'framer-motion';
 import DatePicker from '../components/DatePicker.jsx';
 import { useConfirm } from '../components/ConfirmProvider.jsx';
+import { EASE_OUT, ModalOverlay, ModalPanel, SlidingPill } from '../components/motion.jsx';
 
 const WEEK_ORDER = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
 
@@ -77,7 +79,12 @@ function KpiCard({ label, value, sub, icon, tone = 'primary' }) {
       ? 'text-success'
       : 'text-primary';
   return (
-    <div className="card-surface p-4 sm:p-5 flex flex-col justify-between gap-2">
+    <motion.div
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.24, ease: EASE_OUT }}
+      className="card-surface p-4 sm:p-5 flex flex-col justify-between gap-2"
+    >
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-on-surface-variant">{label}</span>
         <span className={`icon text-[18px] ${toneClass} opacity-85`}>{icon}</span>
@@ -90,7 +97,7 @@ function KpiCard({ label, value, sub, icon, tone = 'primary' }) {
           {sub}
         </div>
       )}
-    </div>
+    </motion.div>
   );
 }
 
@@ -170,8 +177,8 @@ function GradeModal({ initialGrade = null, initialSubject = '', defaultPeriod = 
   };
 
   return (
-    <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
-      <div className="modal modal-flush" data-testid="grade-modal">
+    <ModalOverlay onBackdropClick={onClose}>
+      <ModalPanel className="modal modal-flush" testId="grade-modal">
         <div className="flex justify-between items-start px-5 pt-5 pb-3 border-b border-outline-variant/60 shrink-0">
           <div>
             <div className="font-mono text-[10.5px] font-semibold text-on-surface-variant tracking-[0.1em] mb-1">
@@ -348,8 +355,8 @@ function GradeModal({ initialGrade = null, initialSubject = '', defaultPeriod = 
             </button>
           </div>
         </form>
-      </div>
-    </div>
+      </ModalPanel>
+    </ModalOverlay>
   );
 }
 
@@ -417,8 +424,8 @@ function AbsenceModal({ initialAbsence = null, defaultHours = 5, slots = [], onC
   };
 
   return (
-    <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
-      <div className="modal modal-flush" data-testid="absence-modal">
+    <ModalOverlay onBackdropClick={onClose}>
+      <ModalPanel className="modal modal-flush" testId="absence-modal">
         <div className="flex justify-between items-start px-5 pt-5 pb-3 border-b border-outline-variant/60 shrink-0">
           <div>
             <div className="font-mono text-[10.5px] font-semibold text-on-surface-variant tracking-[0.1em] mb-1">
@@ -570,8 +577,8 @@ function AbsenceModal({ initialAbsence = null, defaultHours = 5, slots = [], onC
             </button>
           </div>
         </form>
-      </div>
-    </div>
+      </ModalPanel>
+    </ModalOverlay>
   );
 }
 
@@ -705,31 +712,35 @@ export default function StatsPage({
               role="tab"
               aria-selected={section === 'overview'}
               onClick={() => setSection('overview')}
-              className={`px-3.5 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
+              className={`relative px-3.5 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
                 section === 'overview'
-                  ? 'bg-surface-container-lowest text-primary shadow-xs'
+                  ? 'text-primary'
                   : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
-              Orario e Compiti
+              {section === 'overview' && <SlidingPill layoutId="stats-section-pill" className="absolute inset-0 rounded-full bg-surface-container-lowest shadow-xs" />}
+              <span className="relative z-10">Orario e Compiti</span>
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={section === 'grades'}
               onClick={() => setSection('grades')}
-              className={`px-3.5 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-all whitespace-nowrap inline-flex items-center gap-1.5 ${
+              className={`relative px-3.5 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
                 section === 'grades'
-                  ? 'bg-surface-container-lowest text-primary shadow-xs'
+                  ? 'text-primary'
                   : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
-              <span>Voti &amp; Media</span>
-              {grades.length > 0 && (
-                <span className="font-mono text-[10px] opacity-80 tabular-nums">
-                  ({formatAverage(overallGradeStats.average)})
-                </span>
-              )}
+              {section === 'grades' && <SlidingPill layoutId="stats-section-pill" className="absolute inset-0 rounded-full bg-surface-container-lowest shadow-xs" />}
+              <span className="relative z-10 inline-flex items-center gap-1.5">
+                <span>Voti &amp; Media</span>
+                {grades.length > 0 && (
+                  <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                    ({formatAverage(overallGradeStats.average)})
+                  </span>
+                )}
+              </span>
             </button>
             <button
               type="button"
@@ -737,18 +748,21 @@ export default function StatsPage({
               aria-selected={section === 'absences'}
               onClick={() => setSection('absences')}
               data-testid="stats-tab-absences"
-              className={`px-3.5 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-all whitespace-nowrap inline-flex items-center gap-1.5 ${
+              className={`relative px-3.5 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
                 section === 'absences'
-                  ? 'bg-surface-container-lowest text-primary shadow-xs'
+                  ? 'text-primary'
                   : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
-              <span>Assenze &amp; Ritardi</span>
-              {absences.length > 0 && (
-                <span className="font-mono text-[10px] opacity-80 tabular-nums">
-                  ({absenceSummary.totalAbsenceDays})
-                </span>
-              )}
+              {section === 'absences' && <SlidingPill layoutId="stats-section-pill" className="absolute inset-0 rounded-full bg-surface-container-lowest shadow-xs" />}
+              <span className="relative z-10 inline-flex items-center gap-1.5">
+                <span>Assenze &amp; Ritardi</span>
+                {absences.length > 0 && (
+                  <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                    ({absenceSummary.totalAbsenceDays})
+                  </span>
+                )}
+              </span>
             </button>
           </div>
 
@@ -1305,9 +1319,13 @@ export default function StatsPage({
             </div>
 
             <div className="h-2.5 rounded-full bg-surface-container-highest overflow-hidden">
-              <div
-                className="h-full rounded-full transition-all duration-300"
+              <motion.div
+                className="h-full rounded-full"
+                initial={{ scaleX: 0 }}
+                animate={{ scaleX: 1 }}
+                transition={{ duration: 0.45, ease: EASE_OUT }}
                 style={{
+                  transformOrigin: 'left center',
                   width: `${Math.max(absenceSummary.totalAbsenceDays > 0 ? 4 : 0, absenceSummary.percentUsed)}%`,
                   background: absenceSummary.overLimit
                     ? 'var(--error)'
@@ -1477,9 +1495,13 @@ export default function StatsPage({
                             {s.name}
                           </div>
                           <div className="h-3 rounded-full bg-surface-container-highest overflow-hidden">
-                            <div
-                              className="h-full rounded-full transition-all duration-300"
+                            <motion.div
+                              className="h-full rounded-full"
+                              initial={{ scaleX: 0 }}
+                              animate={{ scaleX: 1 }}
+                              transition={{ duration: 0.42, delay: Math.min(idx * 0.04, 0.24), ease: EASE_OUT }}
                               style={{
+                                transformOrigin: 'left center',
                                 width: `${Math.max(8, (s.hours / maxSubj) * 100)}%`,
                                 background: barBg,
                               }}
@@ -1501,14 +1523,18 @@ export default function StatsPage({
                   ORE PER GIORNO DELLA SETTIMANA
                 </div>
                 <div className="flex items-end gap-2 sm:gap-3 h-32 pt-2">
-                  {schoolWeekDays.map(d => (
+                  {schoolWeekDays.map((d, dIdx) => (
                     <div key={d} className="flex-1 flex flex-col items-center justify-end h-full gap-1.5">
                       <span className="font-mono text-xs font-bold text-on-surface tabular-nums">
                         {st.perDay[d]}
                       </span>
-                      <div
-                        className="w-full max-w-[42px] rounded-t-lg bg-primary transition-all duration-300"
+                      <motion.div
+                        className="w-full max-w-[42px] rounded-t-lg bg-primary"
+                        initial={{ scaleY: 0 }}
+                        animate={{ scaleY: 1 }}
+                        transition={{ duration: 0.4, delay: Math.min(dIdx * 0.04, 0.24), ease: EASE_OUT }}
                         style={{
+                          transformOrigin: 'bottom center',
                           height: `${Math.max(6, (st.perDay[d] / maxDay) * 84)}px`,
                           opacity: st.perDay[d] ? 1 : 0.25,
                         }}
@@ -1633,40 +1659,46 @@ export default function StatsPage({
         </>
       )}
 
-      {gradeModal && (
-        <GradeModal
-          initialGrade={gradeModal.mode === 'edit' ? gradeModal.grade : null}
-          initialSubject={gradeModal.mode === 'add' ? gradeModal.subject : ''}
-          defaultPeriod={gradePeriod || 1}
-          slots={slots}
-          onClose={() => setGradeModal(null)}
-          onSave={async (payload) => {
-            if (gradeModal.mode === 'edit') {
-              await onEditGrade(gradeModal.grade.id, payload);
-            } else {
-              await onAddGrade(payload);
-            }
-          }}
-          onDelete={onDeleteGrade}
-        />
-      )}
+      <AnimatePresence>
+        {gradeModal && (
+          <GradeModal
+            key={gradeModal.mode === 'edit' ? `grade-edit-${gradeModal.grade?.id}` : 'grade-add'}
+            initialGrade={gradeModal.mode === 'edit' ? gradeModal.grade : null}
+            initialSubject={gradeModal.mode === 'add' ? gradeModal.subject : ''}
+            defaultPeriod={gradePeriod || 1}
+            slots={slots}
+            onClose={() => setGradeModal(null)}
+            onSave={async (payload) => {
+              if (gradeModal.mode === 'edit') {
+                await onEditGrade(gradeModal.grade.id, payload);
+              } else {
+                await onAddGrade(payload);
+              }
+            }}
+            onDelete={onDeleteGrade}
+          />
+        )}
+      </AnimatePresence>
 
-      {absenceModal && (
-        <AbsenceModal
-          initialAbsence={absenceModal.mode === 'edit' ? absenceModal.absence : null}
-          defaultHours={settings?.hoursPerDay || 5}
-          slots={slots}
-          onClose={() => setAbsenceModal(null)}
-          onSave={async (payload) => {
-            if (absenceModal.mode === 'edit') {
-              await onEditAbsence(absenceModal.absence.id, payload);
-            } else {
-              await onAddAbsence(payload);
-            }
-          }}
-          onDelete={onDeleteAbsence}
-        />
-      )}
+      <AnimatePresence>
+        {absenceModal && (
+          <AbsenceModal
+            key={absenceModal.mode === 'edit' ? `absence-edit-${absenceModal.absence?.id}` : 'absence-add'}
+            initialAbsence={absenceModal.mode === 'edit' ? absenceModal.absence : null}
+            defaultHours={settings?.hoursPerDay || 5}
+            slots={slots}
+            onClose={() => setAbsenceModal(null)}
+            onSave={async (payload) => {
+              if (absenceModal.mode === 'edit') {
+                await onEditAbsence(absenceModal.absence.id, payload);
+              } else {
+                await onAddAbsence(payload);
+              }
+            }}
+            onDelete={onDeleteAbsence}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }

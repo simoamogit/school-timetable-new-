@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { addDays, fromIso, toIso, todayIso, TASK_KINDS, isTask } from '../utils/dates.js';
 import { getWeekBounds } from '../utils/weeks.js';
 import { getUniqueSubjects, normalizeSubject } from '../utils/materials.js';
@@ -10,6 +11,7 @@ import {
   summarizeTasks,
 } from '../utils/tasks.js';
 import { useConfirm } from '../components/ConfirmProvider.jsx';
+import { CheckPop, EASE_OUT, SlidingPill } from '../components/motion.jsx';
 
 function formatTaskDate(iso) {
   if (!iso) return '';
@@ -167,12 +169,17 @@ export default function CompitiPage({
     ].filter(Boolean);
 
     return (
-      <div
+      <motion.div
         key={t.id}
+        layout
+        initial={{ opacity: 0, y: 10, scale: 0.985 }}
+        animate={{ opacity: t.done ? 0.65 : 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.14, ease: EASE_OUT } }}
+        transition={{ duration: 0.22, ease: EASE_OUT }}
         data-testid={`task-card-${t.id}`}
-        className={`rounded-2xl px-3.5 py-3 flex items-start gap-2 transition-opacity ${
-          t.done ? 'opacity-65' : ''
-        } ${isOverdue ? 'ring-1 ring-error/45' : ''}`}
+        className={`rounded-2xl px-3.5 py-3 flex items-start gap-2 ${
+          isOverdue ? 'ring-1 ring-error/45' : ''
+        }`}
         style={{
           background: `var(--${t.kind}-container)`,
           color: `var(--on-${t.kind}-container)`,
@@ -187,7 +194,11 @@ export default function CompitiPage({
           style={{ color: 'inherit' }}
         >
           <span className={`task-check${t.done ? ' on' : ''}`}>
-            {t.done && <span className="icon text-[14px]">check</span>}
+            {t.done && (
+              <CheckPop checked={t.done} className="inline-flex">
+                <span className="icon text-[14px]">check</span>
+              </CheckPop>
+            )}
           </span>
         </button>
 
@@ -254,7 +265,7 @@ export default function CompitiPage({
             </button>
           )}
         </div>
-      </div>
+      </motion.div>
     );
   };
 
@@ -292,43 +303,49 @@ export default function CompitiPage({
       </div>
 
       {/* Overdue Attention Callout */}
-      {statusTab === 'todo' && summary.overdueCount > 0 && (
-        <div
-          data-testid="overdue-callout"
-          className="rounded-2xl px-4 py-3 mb-5 bg-error-container text-on-error-container flex items-center gap-3"
-        >
-          <span className="icon text-[20px] shrink-0">warning</span>
-          <div className="text-xs sm:text-sm font-medium">
-            Hai <strong>{summary.overdueCount}</strong> {summary.overdueCount === 1 ? 'attività scaduta' : 'attività scadute'}: spuntala se completata oppure spostala alla prossima lezione.
-          </div>
-        </div>
-      )}
+      <AnimatePresence initial={false}>
+        {statusTab === 'todo' && summary.overdueCount > 0 && (
+          <motion.div
+            key="overdue-callout"
+            initial={{ opacity: 0, y: -8, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -6, scale: 0.98 }}
+            transition={{ duration: 0.2, ease: EASE_OUT }}
+            data-testid="overdue-callout"
+            className="rounded-2xl px-4 py-3 mb-5 bg-error-container text-on-error-container flex items-center gap-3"
+          >
+            <span className="icon text-[20px] shrink-0">warning</span>
+            <div className="text-xs sm:text-sm font-medium">
+              Hai <strong>{summary.overdueCount}</strong> {summary.overdueCount === 1 ? 'attività scaduta' : 'attività scadute'}: spuntala se completata oppure spostala alla prossima lezione.
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Filter & View Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
         <div className="inline-flex items-center p-1 rounded-full bg-surface-container-highest">
-          <button
-            type="button"
-            onClick={() => setStatusTab('todo')}
-            className={`px-3.5 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-all tabular-nums whitespace-nowrap ${
-              statusTab === 'todo'
-                ? 'bg-surface-container-lowest text-primary shadow-xs'
-                : 'text-on-surface-variant hover:text-on-surface'
-            }`}
-          >
-            Da fare ({summary.todoCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusTab('done')}
-            className={`px-3.5 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-all tabular-nums whitespace-nowrap ${
-              statusTab === 'done'
-                ? 'bg-surface-container-lowest text-primary shadow-xs'
-                : 'text-on-surface-variant hover:text-on-surface'
-            }`}
-          >
-            Completati ({summary.doneCount})
-          </button>
+          {[
+            { id: 'todo', label: `Da fare (${summary.todoCount})` },
+            { id: 'done', label: `Completati (${summary.doneCount})` },
+          ].map(opt => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setStatusTab(opt.id)}
+              className={`relative px-3.5 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-colors tabular-nums whitespace-nowrap ${
+                statusTab === opt.id ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              {statusTab === opt.id && (
+                <SlidingPill
+                  layoutId="compiti-status-pill"
+                  className="absolute inset-0 rounded-full bg-surface-container-lowest shadow-xs"
+                />
+              )}
+              <span className="relative z-10">{opt.label}</span>
+            </button>
+          ))}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -342,13 +359,17 @@ export default function CompitiPage({
                 key={f.id}
                 type="button"
                 onClick={() => setTypeFilter(f.id)}
-                className={`px-3 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
-                  typeFilter === f.id
-                    ? 'bg-surface-container-lowest text-primary shadow-xs'
-                    : 'text-on-surface-variant hover:text-on-surface'
+                className={`relative px-3 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
+                  typeFilter === f.id ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
                 }`}
               >
-                {f.label}
+                {typeFilter === f.id && (
+                  <SlidingPill
+                    layoutId="compiti-type-pill"
+                    className="absolute inset-0 rounded-full bg-surface-container-lowest shadow-xs"
+                  />
+                )}
+                <span className="relative z-10">{f.label}</span>
               </button>
             ))}
           </div>
@@ -417,7 +438,9 @@ export default function CompitiPage({
                     </h2>
                   </div>
                   <div className="space-y-2.5">
-                    {items.map(t => renderTaskCard(t, { isOverdue: sec.key === 'overdue' }))}
+                    <AnimatePresence initial={false}>
+                      {items.map(t => renderTaskCard(t, { isOverdue: sec.key === 'overdue' }))}
+                    </AnimatePresence>
                   </div>
                 </section>
               );
@@ -438,7 +461,9 @@ export default function CompitiPage({
         </div>
       ) : (
         <div className="space-y-2.5">
-          {doneTasks.map(t => renderTaskCard(t))}
+          <AnimatePresence initial={false}>
+            {doneTasks.map(t => renderTaskCard(t))}
+          </AnimatePresence>
         </div>
       )}
     </div>

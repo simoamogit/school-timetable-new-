@@ -1,5 +1,6 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import { MotionConfig } from 'framer-motion';
 import App from './App.jsx';
 import ShareView from './pages/ShareView.jsx';
 import PrivacyPage from './pages/PrivacyPage.jsx';
@@ -21,16 +22,18 @@ const isPrivacyRoute = /^\/privacy(?:-policy)?\/?$/i.test(pathname);
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    {shareMatch ? (
-      <ShareView token={shareMatch[1]} />
-    ) : isPrivacyRoute ? (
-      <PrivacyPage />
-    ) : (
-      <SnackbarProvider>
-        <ConfirmProvider>
-          <App />
-        </ConfirmProvider>
-      </SnackbarProvider>
-    )}
+    <MotionConfig reducedMotion="user">
+      {shareMatch ? (
+        <ShareView token={shareMatch[1]} />
+      ) : isPrivacyRoute ? (
+        <PrivacyPage />
+      ) : (
+        <SnackbarProvider>
+          <ConfirmProvider>
+            <App />
+          </ConfirmProvider>
+        </SnackbarProvider>
+      )}
+    </MotionConfig>
   </React.StrictMode>
 );

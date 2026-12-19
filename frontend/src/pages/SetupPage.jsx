@@ -1,6 +1,8 @@
 import { useState, useMemo } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import api from '../api/index.js';
 import { generateBellSchedule } from '../utils/bellSchedule.js';
+import { EASE_OUT, SPRING_SOFT } from '../components/motion.jsx';
 
 const ALL_DAYS = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato'];
 
@@ -49,7 +51,12 @@ export default function SetupPage({ onComplete }) {
 
   return (
     <div className="min-h-screen bg-surface text-on-surface flex items-center justify-center p-4 sm:p-6">
-      <div className="w-full max-w-2xl rounded-3xl bg-surface-container-lowest border border-outline-variant p-6 sm:p-8 shadow-sm">
+      <motion.div
+        initial={{ opacity: 0, y: 18, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={SPRING_SOFT}
+        className="w-full max-w-2xl rounded-3xl bg-surface-container-lowest border border-outline-variant p-6 sm:p-8 shadow-sm"
+      >
         <div className="mb-6">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary-container text-on-primary-container font-mono text-[11px] font-bold tracking-[0.1em] mb-3">
             PRIMO ACCESSO
@@ -75,9 +82,10 @@ export default function SetupPage({ onComplete }) {
             {ALL_DAYS.map(day => {
               const active = selectedDays.includes(day);
               return (
-                <button
+                <motion.button
                   key={day}
                   type="button"
+                  whileTap={{ scale: 0.95 }}
                   onClick={() => toggleDay(day)}
                   aria-pressed={active}
                   className={`min-h-[44px] px-3 py-2 rounded-xl border text-sm font-medium flex items-center justify-center gap-1.5 transition-colors ${
@@ -88,7 +96,7 @@ export default function SetupPage({ onComplete }) {
                 >
                   {active && <span className="icon text-[16px]">check</span>}
                   <span>{day.slice(0, 3)}</span>
-                </button>
+                </motion.button>
               );
             })}
           </div>
@@ -152,8 +160,17 @@ export default function SetupPage({ onComplete }) {
             </button>
           </div>
 
-          {customizeBell && (
-            <div className="mt-4 pt-4 border-t border-outline-variant/60 space-y-3">
+          <AnimatePresence initial={false}>
+            {customizeBell && (
+              <motion.div
+                key="bell-config"
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.24, ease: EASE_OUT }}
+                style={{ overflow: 'hidden' }}
+              >
+                <div className="mt-4 pt-4 border-t border-outline-variant/60 space-y-3">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
                   <label htmlFor="setup-first-start" className="label">Inizio 1ª ora</label>
@@ -210,8 +227,10 @@ export default function SetupPage({ onComplete }) {
                   </span>
                 ))}
               </div>
-            </div>
-          )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
         {/* Summary pill */}
@@ -230,7 +249,7 @@ export default function SetupPage({ onComplete }) {
         >
           {loading ? 'Salvataggio...' : 'Salva e vai all\'orario'}
         </button>
-      </div>
+      </motion.div>
     </div>
   );
 }
