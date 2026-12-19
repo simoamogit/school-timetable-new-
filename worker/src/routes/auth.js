@@ -57,8 +57,7 @@ authRouter.get('/me', authGuard, async (c) => {
       hasPassword: hasClassicPassword(user.password),
     });
   } catch (e) {
-    console.error(e);
-    return c.json({ error: 'Errore del server' }, 500);
+    return mapAuthError(c, e);
   }
 });
 
@@ -86,7 +85,25 @@ function mapAuthError(c, e) {
     return c.json({ error: 'Tabella database mancante su Supabase.' }, 503);
   }
   const rawMsg = String(e?.message || '').replace(/postgres(?:ql)?:\/\/\S+/gi, '[DB_URL]');
-  const safeDetail = [e?.code, e?.name, rawMsg.slice(0, 140)].filter(Boolean).join(': ');
+  if (
+    !c.env?.HYPERDRIVE?.connectionString
+    && /connection terminated unexpectedly|tls|certificate|self[- ]signed|handshake/i.test(rawMsg)
+  ) {
+    return c.json(
+      {
+        error:
+          'Connessione TLS diretta a Supabase interrotta da Cloudflare Workers. Collega Cloudflare Hyperdrive (binding HYPERDRIVE) nella dashboard Cloudflare e in worker/wrangler.toml.',
+      },
+      503
+    );
+  }
+  const dbMeta = [e?.dbSource, e?.dbStage].filter(Boolean).join('/');
+  const safeDetail = [
+    dbMeta ? `[${dbMeta}]` : '',
+    e?.code,
+    e?.name,
+    rawMsg.slice(0, 140),
+  ].filter(Boolean).join(' ');
   return c.json({ error: `Errore del server (${safeDetail || 'sconosciuto'})` }, 500);
 }
 
@@ -223,8 +240,7 @@ authRouter.post('/google', authGoogleLimit, async (c) => {
     if (e.code === '23505') {
       return c.json({ error: 'Account Google o email già associati, riprova tra poco.' }, 409);
     }
-    console.error(e);
-    return c.json({ error: 'Errore durante accesso con Google' }, 500);
+    return mapAuthError(c, e);
   }
 });
 
@@ -245,8 +261,7 @@ authRouter.post('/link-google', authGuard, authGoogleLimit, async (c) => {
     if (e.code === '23505') {
       return c.json({ error: 'Questo account Google è già collegato a un altro account.' }, 409);
     }
-    console.error(e);
-    return c.json({ error: 'Errore durante il collegamento Google' }, 500);
+    return mapAuthError(c, e);
   }
 });
 
@@ -258,8 +273,7 @@ authRouter.delete('/link-google', authGuard, async (c) => {
     return c.json(result);
   } catch (e) {
     if (e.status) return c.json({ error: e.message }, e.status);
-    console.error(e);
-    return c.json({ error: 'Errore durante lo scollegamento Google' }, 500);
+    return mapAuthError(c, e);
   }
 });
 

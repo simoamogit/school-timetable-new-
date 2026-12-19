@@ -35,6 +35,16 @@ export function createRequestDb(env) {
     }
   }
 
+  const dbSource = hyperdriveUrl ? 'hyperdrive' : (directUrl ? 'database_url' : 'none');
+
+  function annotateDbError(err, stage) {
+    if (err && typeof err === 'object') {
+      if (!err.dbSource) err.dbSource = dbSource;
+      if (!err.dbStage) err.dbStage = stage;
+    }
+    return err;
+  }
+
   let client = null;
   let connectPromise = null;
 
@@ -44,18 +54,25 @@ export function createRequestDb(env) {
         'Database non configurato sul Worker. Collega Hyperdrive oppure imposta DATABASE_URL.'
       );
       err.code = 'MISSING_DB_CONFIG';
-      throw err;
+      throw annotateDbError(err, 'config');
     }
     if (!connectPromise) {
-      client = new Client({
+      const clientConfig = {
         connectionString,
-        ssl: useSsl ? { rejectUnauthorized: false } : false,
         connectionTimeoutMillis: 8000,
+      };
+      // Cloudflare's Hyperdrive docs omit `ssl` so pg negotiates with the local Hyperdrive proxy directly.
+      if (!hyperdriveUrl) {
+        clientConfig.ssl = useSsl ? { rejectUnauthorized: false } : false;
+      }
+      client = new Client(clientConfig);
+      client.on('error', () => {
+        // Handled per-query/connect promise; avoid unhandled EventEmitter crashes on dropped sockets.
       });
       connectPromise = client.connect().catch(err => {
         client = null;
         connectPromise = null;
-        throw err;
+        throw annotateDbError(err, 'connect');
       });
     }
     await connectPromise;
@@ -65,12 +82,22 @@ export function createRequestDb(env) {
   return {
     async query(sql, params) {
       const c = await ensureClient();
-      return c.query(sql, params);
+      try {
+        return await c.query(sql, params);
+      } catch (err) {
+        throw annotateDbError(err, 'query');
+      }
     },
     async connect() {
       const c = await ensureClient();
       return {
-        query: (sql, params) => c.query(sql, params),
+        query: async (sql, params) => {
+          try {
+            return await c.query(sql, params);
+          } catch (err) {
+            throw annotateDbError(err, 'query');
+          }
+        },
         release: () => {},
       };
     },

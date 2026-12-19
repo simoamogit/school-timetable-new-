@@ -24,13 +24,16 @@ pg = "./node_modules/pg/lib/index.js"
 # - DATABASE_URL     (solo se non colleghi Hyperdrive)
 
 # ─────────────────────────────────────────────────────────────────────────────
-# CONSIGLIATO: Cloudflare Hyperdrive (incluso gratis fino a 100k query/giorno)
-# 1. Esegui: npx wrangler hyperdrive create school-db --connection-string="postgresql://postgres.xxx:PASSWORD@aws-0-eu-central-1.pooler.supabase.com:6543/postgres"
-# 2. Decommenta le 3 righe qui sotto e incolla l'id restituito da Wrangler.
+# OBBLIGATORIO con Supabase (incluso gratis fino a 100k query/giorno):
+# Cloudflare Hyperdrive gestisce il certificato SSL/CA di Supabase e il pooling.
+# 1. Dashboard Cloudflare -> Storage & databases -> Hyperdrive -> Create configuration
+# 2. Usa la stringa Supabase Direct connection oppure Session pooler (porta 5432).
+# 3. Decommenta le 3 righe qui sotto e incolla l'ID creato da Hyperdrive
+#    (l'ID non è un segreto; così non viene rimosso ai push GitHub).
 # ─────────────────────────────────────────────────────────────────────────────
-# [[hyperdrive]]
-# binding = "HYPERDRIVE"
-# id = "INCOLLA_QUI_IL_TUO_HYPERDRIVE_ID"
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "79c2adf26ba84e12928dd202af35ccb6"
 
 # Segreti da impostare con `npx wrangler secret put <NOME>`:
 # - JWT_SECRET       (consigliato usare lo STESSO valore di Render così nessuno viene sloggato)

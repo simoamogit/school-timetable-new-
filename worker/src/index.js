@@ -61,7 +61,13 @@ export function createWorkerApp() {
     }
   });
 
-  app.get('/api/health', (c) => c.json({ ok: true, runtime: 'cloudflare-workers' }));
+  app.get('/api/health', (c) => c.json({
+    ok: true,
+    runtime: 'cloudflare-workers',
+    db: c.env?.HYPERDRIVE?.connectionString
+      ? 'hyperdrive'
+      : (c.env?.DATABASE_URL ? 'database_url' : 'none'),
+  }));
   app.route('/api/auth', authRouter);
   app.route('/api/timetable', timetableRouter);
   app.route('/api/schedule', scheduleRouter);
