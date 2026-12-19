@@ -62,6 +62,32 @@ authRouter.get('/me', authGuard, async (c) => {
   }
 });
 
+function mapAuthError(c, e) {
+  console.error('Auth route error:', e?.code || e?.name || 'ERR', e?.message || e);
+  if (e?.code === 'MISSING_JWT_SECRET') {
+    return c.json(
+      { error: 'Configurazione Worker mancante: imposta JWT_SECRET in Settings → Variables and Secrets.' },
+      503
+    );
+  }
+  if (e?.code === 'MISSING_DB_CONFIG') {
+    return c.json(
+      { error: 'Configurazione Worker mancante: imposta HYPERDRIVE oppure DATABASE_URL in Settings → Variables and Secrets.' },
+      503
+    );
+  }
+  if (e?.code === '28P01') {
+    return c.json({ error: 'Connessione al database rifiutata: password di Supabase non valida.' }, 503);
+  }
+  if (e?.code === 'ENOTFOUND' || e?.code === 'ECONNREFUSED' || e?.code === 'ETIMEDOUT') {
+    return c.json({ error: `Impossibile raggiungere Supabase (${e.code}). Usa l'URI Transaction pooler porta 6543.` }, 503);
+  }
+  if (e?.code === '42P01') {
+    return c.json({ error: 'Tabella database mancante su Supabase.' }, 503);
+  }
+  return c.json({ error: `Errore del server${e?.code ? ` (${e.code})` : ''}` }, 500);
+}
+
 authRouter.post('/register', authRegisterLimit, async (c) => {
   const db = c.get('db');
   const body = await safeJson(c);
@@ -104,8 +130,7 @@ authRouter.post('/register', authRegisterLimit, async (c) => {
     if (e.code === '23505') {
       return c.json({ error: 'Username o email già esistenti' }, 400);
     }
-    console.error(e);
-    return c.json({ error: 'Errore del server' }, 500);
+    return mapAuthError(c, e);
   }
 });
 
@@ -159,8 +184,7 @@ authRouter.post('/login', authLoginLimit, async (c) => {
       timetableData: setupComplete ? timetableDataBundle : null,
     });
   } catch (e) {
-    console.error(e);
-    return c.json({ error: 'Errore del server' }, 500);
+    return mapAuthError(c, e);
   }
 });
 

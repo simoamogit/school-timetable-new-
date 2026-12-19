@@ -160,7 +160,9 @@ export function resolveJwtSecret(env) {
   const raw = String(env?.JWT_SECRET || '').trim();
   const weak = ['', 'cambia_questa_chiave', 'school_super_secret_2024'];
   if (weak.includes(raw)) {
-    throw new Error('JWT_SECRET non configurato sul Worker. Impostalo con: npx wrangler secret put JWT_SECRET');
+    const err = new Error('JWT_SECRET non configurato sul Worker. Impostalo tra i Secrets runtime.');
+    err.code = 'MISSING_JWT_SECRET';
+    throw err;
   }
   return raw;
 }

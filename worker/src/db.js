@@ -14,22 +14,37 @@ export function createRequestDb(env) {
 
   const hyperdriveUrl = env?.HYPERDRIVE?.connectionString;
   const directUrl = env?.DATABASE_URL;
-  const connectionString = hyperdriveUrl || directUrl || '';
-  const isLocal = /@(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(connectionString);
+  const rawConnectionString = hyperdriveUrl || directUrl || '';
+  const isLocal = /@(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(rawConnectionString);
   const useSsl = hyperdriveUrl
     ? false
     : env?.DATABASE_SSL
       ? env.DATABASE_SSL === 'true'
       : !isLocal;
 
+  let connectionString = rawConnectionString;
+  if (!hyperdriveUrl && rawConnectionString && useSsl) {
+    try {
+      const parsed = new URL(rawConnectionString);
+      if (parsed.searchParams.has('sslmode')) {
+        parsed.searchParams.delete('sslmode');
+        connectionString = parsed.toString();
+      }
+    } catch {
+      // keep raw string if URL parsing fails
+    }
+  }
+
   let client = null;
   let connectPromise = null;
 
   async function ensureClient() {
     if (!connectionString) {
-      throw new Error(
+      const err = new Error(
         'Database non configurato sul Worker. Collega Hyperdrive oppure imposta DATABASE_URL.'
       );
+      err.code = 'MISSING_DB_CONFIG';
+      throw err;
     }
     if (!connectPromise) {
       client = new Client({
