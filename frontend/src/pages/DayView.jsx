@@ -4,7 +4,7 @@ import { getContrastText } from '../constants/colors.js';
 import { addDays, dayName, toIso, TASK_KINDS, isTask } from '../utils/dates.js';
 import BackpackCard from '../components/BackpackCard.jsx';
 import BackpackDiffCard from '../components/BackpackDiffCard.jsx';
-import { CheckPop, DirectionalSlide, EASE_OUT, SlidingPill } from '../components/motion.jsx';
+import { CheckPop, DirectionalSlide, EASE_OUT, SlidingPill, SPRING_SNAPPY } from '../components/motion.jsx';
 import {
   buildPackingListForDay,
   buildBackpackDiff,
@@ -648,18 +648,18 @@ export default function DayView({
                                 }}
                               >
                                 {task && (
-                                  <button
+                                  <motion.button
                                     type="button"
+                                    whileTap={{ scale: 0.82 }}
+                                    transition={SPRING_SNAPPY}
                                     className={`task-check${n.done ? ' on' : ''}`}
                                     title={n.done ? 'Segna come da fare' : 'Segna come fatto'}
                                     onClick={e => { e.stopPropagation(); onToggleTask?.(n.id, !n.done); }}
                                   >
-                                    {n.done && (
-                                      <CheckPop checked={n.done} className="inline-flex">
-                                        <span className="icon text-[14px]">check</span>
-                                      </CheckPop>
-                                    )}
-                                  </button>
+                                    <CheckPop checked={n.done} className="inline-flex">
+                                      {n.done && <span className="icon text-[14px]">check</span>}
+                                    </CheckPop>
+                                  </motion.button>
                                 )}
                                 {task && <span className={`kind-tag ${kind}`}>{TASK_KINDS[kind].short}</span>}
                                 <span className={`flex-1 min-w-0 break-words ${task && n.done ? 'line-through' : ''}`}>

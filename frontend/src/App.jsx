@@ -28,8 +28,8 @@ function LoadingScreen({ slow }) {
         </div>
         {slow && (
           <div className="text-xs text-on-surface-variant text-center max-w-[240px] leading-relaxed">
-            Il server si sta svegliando.<br />
-            <span className="text-primary font-medium">Attendi qualche secondo...</span>
+            Caricamento dell&apos;orario in corso.<br />
+            <span className="text-primary font-medium">Attendi un istante...</span>
           </div>
         )}
       </div>

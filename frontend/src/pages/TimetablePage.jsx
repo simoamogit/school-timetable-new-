@@ -3,11 +3,12 @@ import { AnimatePresence, motion } from 'framer-motion';
 import api from '../api/index.js';
 import DayView from './DayView.jsx';
 import CompitiPage from './CompitiPage.jsx';
-import StatsPage from './StatsPage.jsx';
+import StatsPage, { GradeModal } from './StatsPage.jsx';
 import BackpackPage from './BackpackPage.jsx';
 import QuickAddModal from '../components/QuickAddModal.jsx';
 import DetailsModal from '../components/DetailsModal.jsx';
 import AssistantModal from '../components/AssistantModal.jsx';
+import QuickSearchModal from '../components/QuickSearchModal.jsx';
 import GoogleSignInButton from '../components/GoogleSignInButton.jsx';
 import { resolveGoogleClientId } from '../utils/googleGsi.js';
 import { addDays, fromIso, todayIso, toIso, autoDayView, isSmallScreen, TASK_KINDS, isTask } from '../utils/dates.js';
@@ -61,6 +62,7 @@ import {
   hasCustomBellSchedule,
   getWeeklyBreakRow,
   parseTimeToMinutes,
+  getLiveBellStatus,
 } from '../utils/bellSchedule.js';
 import DatePicker from '../components/DatePicker.jsx';
 import LoadingIndicator from '../components/LoadingIndicator.jsx';
@@ -83,7 +85,7 @@ function Icon({ name, size = 20, filled = false, style }) {
 
 // ─── TimetableCell ────────────────────────────────────────────────────────────
 function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [], bellTimeLabel = null, isLocked, isDragOver, isDragging,
-  vacation, onExpand, onClick, onDragStart, onDragOver, onDragLeave, onDrop }) {
+  isCurrentHour = false, vacation, onExpand, onClick, onDragStart, onDragOver, onDragLeave, onDrop }) {
   const isEmpty = !slot?.subject && slot?.slot_type !== 'free';
   const isFree = slot?.slot_type === 'free';
 
@@ -91,7 +93,6 @@ function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [
   // vicina alla più lontana. Le note senza data (nessuna scadenza) finiscono
   // in fondo, dopo tutte quelle datate.
   const items = useMemo(() => {
-    // Compiti/verifiche già fatti non occupano più spazio nella cella.
     const noteItems = cellNotes.filter(n => !(isTask(n) && n.done))
       .map(n => ({ kind: isTask(n) ? 'task' : 'note', date: n.note_date, data: n }));
     const subItems = cellSubs.map(s => ({ kind: 'sub', date: s.sub_date, data: s }));
@@ -108,6 +109,7 @@ function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [
   const idx = items.length ? pagerIndex % items.length : 0;
   const current = items[idx];
   const taskKind = current?.kind === 'task' ? current.data.kind : null;
+  const fgColor = isFree ? 'var(--on-free-container)' : isEmpty ? 'var(--on-surface-variant)' : getContrastText(slot.color);
 
   const changePage = (e, delta) => {
     e.stopPropagation();
@@ -123,86 +125,76 @@ function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [
       onDragLeave={onDragLeave}
       onDrop={e => { e.preventDefault(); onDrop(); }}
       onClick={onClick}
+      data-current-hour={isCurrentHour ? 'true' : undefined}
       className={[
+        'timetable-cell-wrap flex flex-col gap-1 cursor-pointer select-none relative rounded-2xl',
+        vacation ? 'opacity-60' : 'opacity-100',
         isDragOver ? 'cell-drag-over' : '',
-        isDragging ? 'cell-dragging' : ''
+        isDragging ? 'cell-dragging' : '',
       ].join(' ')}
-      style={{
-        display: 'flex', flexDirection: 'column', gap: 3, cursor: 'pointer',
-        userSelect: 'none', opacity: vacation ? 0.6 : 1,
-        transition: `opacity var(--motion-effects-fast)`, position: 'relative',
-      }}
-      onMouseEnter={e => { e.currentTarget.style.opacity = '0.85'; }}
-      onMouseLeave={e => { e.currentTarget.style.opacity = vacation ? '0.6' : '1'; }}
     >
-      {/* Materia dell'ora: sempre quella "base" dell'orario, indipendente
-          dalle supplenze — quelle vivono ora nel box sotto */}
+      {/* Materia dell'ora: card pulita e leggibile, allineata a Oggi/Compiti/Statistiche */}
       <motion.div
-        whileTap={{ scale: 0.965 }}
+        whileTap={{ scale: 0.97 }}
         transition={{ duration: 0.12, ease: EASE_OUT }}
+        className={[
+          'timetable-cell-card rounded-2xl px-2.5 py-2.5 min-h-[76px] flex flex-col items-center justify-center text-center relative overflow-hidden',
+          isEmpty ? 'is-empty border border-dashed border-outline-variant bg-surface-container-low' : '',
+          isCurrentHour ? 'ring-2 ring-primary ring-offset-1 ring-offset-[var(--surface)] shadow-md' : '',
+        ].join(' ')}
         style={{
-        background: isFree ? 'var(--free-container)' : isEmpty ? 'var(--surface-container-low)' : slot.color,
-        border: isEmpty ? '1px dashed var(--outline-variant)' : 'none',
-        borderRadius: 'var(--r-md)', padding: '6px 4px', minHeight: 56,
-        display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-      }}>
+          background: isFree ? 'var(--free-container)' : isEmpty ? undefined : slot.color,
+          color: fgColor,
+        }}
+      >
+        {isCurrentHour && (
+          <span
+            className="absolute top-1.5 right-1.5 font-mono text-[9.5px] font-bold tracking-[0.06em] px-1.5 py-0.5 rounded-md leading-none"
+            style={{
+              background: isEmpty ? 'var(--primary)' : 'rgba(0,0,0,0.22)',
+              color: isEmpty ? 'var(--on-primary)' : fgColor,
+            }}
+          >
+            ORA
+          </span>
+        )}
+
         {isFree ? (
           <>
-            <span style={{
-              fontSize: 9, color: 'var(--on-free-container)', fontFamily: 'var(--mono)',
-              fontWeight: 700, letterSpacing: '0.05em'
-            }}>LIBERA</span>
+            <span className="font-mono text-[11px] font-bold tracking-[0.06em] leading-tight">
+              LIBERA
+            </span>
             {bellTimeLabel && (
-              <span style={{ fontSize: 8.5, color: 'var(--on-free-container)', fontFamily: 'var(--mono)', opacity: 0.8, marginTop: 2 }}>
+              <span className="font-mono text-[10.5px] opacity-85 mt-1 tabular-nums">
                 {bellTimeLabel}
               </span>
             )}
           </>
         ) : isEmpty ? (
           <>
-            <Icon name={isLocked ? 'lock' : 'add'} size={16} style={{ color: 'var(--outline)' }} />
+            <Icon name={isLocked ? 'lock' : 'add'} size={18} style={{ color: 'var(--outline)' }} />
             {bellTimeLabel && (
-              <span style={{ fontSize: 8.5, color: 'var(--text3)', fontFamily: 'var(--mono)', marginTop: 2 }}>
+              <span className="font-mono text-[10.5px] text-on-surface-variant mt-1 tabular-nums">
                 {bellTimeLabel}
               </span>
             )}
           </>
         ) : (
           <>
-            <span style={{
-              fontSize: 11, fontWeight: 600, color: getContrastText(slot.color), lineHeight: 1.2, textAlign: 'center',
-              maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', padding: '0 4px',
-            }}>
+            <span className="text-[13px] font-bold leading-snug max-w-full break-words px-0.5">
               {slot.subject}
             </span>
-            {slot?.room && (
-              <span style={{
-                fontSize: 8.5, fontFamily: 'var(--mono)', fontWeight: 600,
-                color: getContrastText(slot.color), opacity: 0.85, marginTop: 1,
-                maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', padding: '0 4px',
-              }}>
-                {slot.room}
-              </span>
-            )}
-            {bellTimeLabel && (
-              <span style={{
-                fontSize: 8.5, color: getContrastText(slot.color), fontFamily: 'var(--mono)',
-                opacity: 0.85, marginTop: 2,
-              }}>
-                {bellTimeLabel}
+            {(slot?.room || bellTimeLabel) && (
+              <span className="font-mono text-[10.5px] font-medium opacity-90 mt-0.5 max-w-full truncate px-0.5 tabular-nums">
+                {[slot?.room, bellTimeLabel].filter(Boolean).join(' · ')}
               </span>
             )}
             {cellMaterials.length > 0 && (
               <span
                 title={`Materiale: ${cellMaterials.map(m => m.item).join(', ')}`}
-                style={{
-                  display: 'inline-flex', alignItems: 'center', gap: 2, marginTop: 3,
-                  padding: '1px 6px', borderRadius: 'var(--r-full)',
-                  background: 'rgba(0,0,0,0.12)', color: getContrastText(slot.color),
-                  fontSize: 9, fontWeight: 700, fontFamily: 'var(--mono)',
-                }}
+                className="inline-flex items-center gap-1 mt-1.5 px-2 py-0.5 rounded-full bg-black/15 font-mono text-[10.5px] font-bold leading-none tabular-nums"
               >
-                <Icon name="backpack" size={10} />
+                <Icon name="backpack" size={12} />
                 {cellMaterials.length}
               </span>
             )}
@@ -210,76 +202,82 @@ function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [
         )}
       </motion.div>
 
-      {/* Box note/supplenze: SEMPRE visibile (mai a hover), una alla volta,
-          ordinate per data più vicina. Le frecce funzionano solo se ce n'è
-          più di una. */}
+      {/* Box note/supplenze: testo nitido >= 10.5px con transizione pager fluida */}
       {items.length > 0 && (
-        <div style={{
-          display: 'flex', alignItems: 'stretch', gap: 0,
-          background: current.kind === 'sub' ? 'var(--warning-container)' : taskKind ? `var(--${taskKind}-container)` : 'var(--surface-container-high)',
-          color: current.kind === 'sub' ? 'var(--on-warning-container)' : taskKind ? `var(--on-${taskKind}-container)` : 'var(--text2)',
-          borderRadius: 'var(--r-sm)', minHeight: 26,
-        }}>
-          <button
-            onClick={e => changePage(e, -1)}
-            style={{
-              minWidth: 22, padding: 0, background: 'none', border: 'none', flexShrink: 0,
-              color: 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center',
-              opacity: items.length > 1 ? 0.85 : 0, pointerEvents: items.length > 1 ? 'auto' : 'none',
-            }}
-          >
-            <Icon name="chevron_left" size={13} />
-          </button>
-
-          <span title="Tocca per ingrandire" onClick={e => { e.stopPropagation(); onExpand?.(); }} style={{
-            flex: 1, fontSize: 9, textAlign: 'center', overflow: 'hidden', minWidth: 0, cursor: onExpand ? 'zoom-in' : 'inherit',
-            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 3,
-          }}>
-            <span style={{
-              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-              fontWeight: current.kind === 'sub' || taskKind ? 700 : 500,
-            }}>
-              {(() => {
-                if (current.kind === 'sub') return current.data.substitute;
-                const prefix = taskKind ? `${TASK_KINDS[taskKind].label}: ` : '';
-                const nSubj = current.data.subject;
-                const showSubj = nSubj && normalizeSubject(nSubj) !== normalizeSubject(slot?.subject);
-                return `${prefix}${showSubj ? `${nSubj} · ` : ''}${current.data.content}`;
-              })()}
-            </span>
-            {current.date && (
-              <span style={{ fontSize: 7, opacity: 0.75, fontFamily: 'var(--mono)', flexShrink: 0 }}>
-                {fromIso(current.date).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' })}
-              </span>
-            )}
-          </span>
+        <div
+          className="flex items-stretch rounded-xl min-h-[30px] overflow-hidden transition-transform duration-150"
+          style={{
+            background: current.kind === 'sub' ? 'var(--warning-container)' : taskKind ? `var(--${taskKind}-container)` : 'var(--surface-container-high)',
+            color: current.kind === 'sub' ? 'var(--on-warning-container)' : taskKind ? `var(--on-${taskKind}-container)` : 'var(--on-surface-variant)',
+          }}
+        >
+          {items.length > 1 && (
+            <button
+              type="button"
+              onClick={e => changePage(e, -1)}
+              aria-label="Nota precedente"
+              className="w-6 shrink-0 flex items-center justify-center opacity-75 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/5 transition-opacity"
+            >
+              <Icon name="chevron_left" size={14} />
+            </button>
+          )}
 
           <button
-            onClick={e => changePage(e, 1)}
-            style={{
-              minWidth: 22, padding: 0, background: 'none', border: 'none', flexShrink: 0,
-              color: 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center',
-              opacity: items.length > 1 ? 0.85 : 0, pointerEvents: items.length > 1 ? 'auto' : 'none',
-            }}
+            type="button"
+            title="Tocca per ingrandire"
+            onClick={e => { e.stopPropagation(); onExpand?.(); }}
+            className={`flex-1 min-w-0 py-1 ${items.length > 1 ? 'px-0.5' : 'px-2.5'} flex items-center justify-center gap-1.5 text-center overflow-hidden ${onExpand ? 'cursor-zoom-in' : 'cursor-pointer'}`}
           >
-            <Icon name="chevron_right" size={13} />
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.span
+                key={`${current.kind}-${current.data.id || idx}`}
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.14, ease: EASE_OUT }}
+                className="flex items-center justify-center gap-1.5 min-w-0 max-w-full"
+              >
+                <span className={`text-[11px] leading-tight truncate ${current.kind === 'sub' || taskKind ? 'font-bold' : 'font-medium'}`}>
+                  {(() => {
+                    if (current.kind === 'sub') return current.data.substitute;
+                    const prefix = taskKind ? `${TASK_KINDS[taskKind].short}: ` : '';
+                    const nSubj = current.data.subject;
+                    const showSubj = nSubj && normalizeSubject(nSubj) !== normalizeSubject(slot?.subject);
+                    return `${prefix}${showSubj ? `${nSubj} · ` : ''}${current.data.content}`;
+                  })()}
+                </span>
+                {current.date && (
+                  <span className="font-mono text-[10px] font-semibold opacity-80 shrink-0 tabular-nums">
+                    {fromIso(current.date).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' })}
+                  </span>
+                )}
+              </motion.span>
+            </AnimatePresence>
           </button>
+
+          {items.length > 1 && (
+            <button
+              type="button"
+              onClick={e => changePage(e, 1)}
+              aria-label="Nota successiva"
+              className="w-6 shrink-0 flex items-center justify-center opacity-75 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/5 transition-opacity"
+            >
+              <Icon name="chevron_right" size={14} />
+            </button>
+          )}
         </div>
       )}
 
       {vacation && (
-        <div style={{
-          position: 'absolute', top: 0, left: 0, right: 0, height: 56,
-          background: `color-mix(in srgb, ${vacation.color} 6%, transparent)`,
-          borderRadius: 'var(--r-md)', pointerEvents: 'none',
-          display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
-          paddingBottom: 3,
-        }}>
-          <span style={{
-            fontSize: 7, fontFamily: 'var(--mono)', color: vacation.color,
-            fontWeight: 700, letterSpacing: '0.04em', opacity: 0.9
-          }}>
-            {vacation.name.slice(0, 8).toUpperCase()}
+        <div
+          className="absolute inset-x-0 top-0 h-[76px] rounded-2xl pointer-events-none flex items-end justify-center pb-1.5"
+          style={{ background: `color-mix(in srgb, ${vacation.color} 10%, transparent)` }}
+        >
+          <span
+            className="font-mono text-[10px] font-bold tracking-[0.04em] px-1.5 rounded"
+            style={{ color: vacation.color, background: 'color-mix(in srgb, var(--surface-container-lowest) 70%, transparent)' }}
+          >
+            {vacation.name.slice(0, 12)}
           </span>
         </div>
       )}
@@ -2757,6 +2755,23 @@ export default function TimetablePage({
     setAssistantMode('modal');
     setShowAssistant(true);
   }, []);
+  const [showQuickSearch, setShowQuickSearch] = useState(false);
+  const [showQuickGrade, setShowQuickGrade] = useState(false);
+  const [nowTick, setNowTick] = useState(() => new Date());
+  useEffect(() => {
+    const t = setInterval(() => setNowTick(new Date()), 30000);
+    return () => clearInterval(t);
+  }, []);
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowQuickSearch(prev => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
   const [weekOffset, setWeekOffset] = useState(0);
   const [weekDir, setWeekDir] = useState(1);
   const shiftWeek = useCallback((delta) => {
@@ -3315,9 +3330,6 @@ export default function TimetablePage({
     ? mobileWeekDay
     : (days.includes(todayDayLabel) ? todayDayLabel : days[0]);
 
-  const addExtraHour = () => { const v = extraHours + 1; setExtraHours(v); localStorage.setItem('extra_hours', v); setFabOpen(false); };
-  const removeExtraHour = () => { const v = extraHours - 1; setExtraHours(v); localStorage.setItem('extra_hours', v); setFabOpen(false); };
-
   const openFirstEmptyOrQuickAdd = () => {
     if (isLocked) {
       setQuickAdd('homework');
@@ -3378,6 +3390,17 @@ export default function TimetablePage({
 
   const bellCfg = settings?.bellSchedule;
   const hasCustomBell = hasCustomBellSchedule(bellCfg);
+  const liveWeekStatus = getLiveBellStatus({
+    bellSchedule: bellCfg || [],
+    day: todayDayLabel,
+    hours,
+    now: nowTick,
+    isSchoolDay: days.includes(todayDayLabel),
+    isVacation: Boolean(vacations.find(v => todayStr >= v.start_date && todayStr <= v.end_date)),
+  });
+  const currentLiveHour = weekOffset === 0 && liveWeekStatus?.kind === 'in_lesson'
+    ? liveWeekStatus.currentHour
+    : null;
 
   return (
     <div className="min-h-screen bg-surface text-on-surface flex flex-col">
@@ -3440,6 +3463,21 @@ export default function TimetablePage({
 
             <button
               type="button"
+              onClick={() => setShowQuickSearch(true)}
+              title="Ricerca rapida (Ctrl+K)"
+              aria-label="Ricerca rapida"
+              data-testid="open-quick-search-desktop"
+              className="inline-flex items-center gap-2 px-3 py-1.5 min-h-[36px] rounded-full bg-surface-container hover:bg-surface-container-high border border-outline-variant/70 text-xs font-medium text-on-surface-variant hover:text-on-surface transition-colors whitespace-nowrap"
+            >
+              <Icon name="search" size={16} />
+              <span>Cerca</span>
+              <kbd className="font-mono text-[10px] font-semibold opacity-75 px-1.5 py-0.5 rounded bg-surface-container-lowest border border-outline-variant/60 leading-none">
+                Ctrl K
+              </kbd>
+            </button>
+
+            <button
+              type="button"
               onClick={openAssistantModal}
               title="Assistente Scolastico AI"
               data-testid="open-assistant-desktop"
@@ -3481,22 +3519,18 @@ export default function TimetablePage({
             <button
               type="button"
               onClick={() => { setSettingsTab('general'); setShowSettings(true); }}
-              title="Impostazioni"
-              aria-label="Impostazioni"
-              className="btn-icon w-9 h-9 min-w-[36px] min-h-[36px]"
-            >
-              <Icon name="settings" size={20} />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => { setSettingsTab('general'); setShowSettings(true); }}
               title="Profilo e impostazioni"
-              aria-label="Profilo e impostazioni"
-              className="w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold shrink-0 border border-outline-variant/60 transition-transform active:scale-95"
+              aria-label="Impostazioni"
+              className="group relative w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold shrink-0 border border-outline-variant/60 transition-transform hover:scale-105 active:scale-95 ring-0 hover:ring-2 hover:ring-primary/40"
               style={{ background: avatarColor, color: getContrastText(avatarColor) }}
             >
               {(user?.username || '?')[0].toUpperCase()}
+              <span
+                aria-hidden="true"
+                className="w-3.5 h-3.5 rounded-full bg-surface-container-lowest border border-outline-variant flex items-center justify-center absolute -bottom-0.5 -right-0.5 text-on-surface-variant group-hover:text-primary transition-colors"
+              >
+                <Icon name="settings" size={10} />
+              </span>
             </button>
           </div>
         </div>
@@ -3519,6 +3553,17 @@ export default function TimetablePage({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowQuickSearch(true)}
+            title="Ricerca rapida"
+            aria-label="Ricerca rapida"
+            data-testid="open-quick-search-mobile"
+            className="btn-icon w-10 h-10 min-w-[40px] min-h-[40px]"
+          >
+            <Icon name="search" size={20} />
+          </button>
+
           <button
             type="button"
             onClick={openAssistantModal}
@@ -3553,21 +3598,18 @@ export default function TimetablePage({
           <button
             type="button"
             onClick={() => { setSettingsTab('general'); setShowSettings(true); }}
-            title="Impostazioni"
+            title="Profilo e impostazioni"
             aria-label="Impostazioni"
-            className="btn-icon w-10 h-10 min-w-[40px] min-h-[40px]"
-          >
-            <Icon name="settings" size={20} />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => { setSettingsTab('general'); setShowSettings(true); }}
-            aria-label="Profilo"
-            className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0 border border-outline-variant/60 ml-0.5"
+            className="relative w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0 border border-outline-variant/60 ml-0.5 active:scale-95 transition-transform"
             style={{ background: avatarColor, color: getContrastText(avatarColor) }}
           >
             {(user?.username || '?')[0].toUpperCase()}
+            <span
+              aria-hidden="true"
+              className="w-3 h-3 rounded-full bg-surface-container-lowest border border-outline-variant flex items-center justify-center absolute -bottom-0.5 -right-0.5 text-on-surface-variant"
+            >
+              <Icon name="settings" size={8} />
+            </span>
           </button>
         </div>
       </header>
@@ -3903,6 +3945,7 @@ export default function TimetablePage({
                       : isEmpty ? 'var(--on-surface-variant)'
                       : getContrastText(slot.color);
 
+                    const isNowMobile = weekOffset === 0 && activeMobileWeekDay === todayDayLabel && currentLiveHour === hour;
                     return (
                       <Fragment key={`${activeMobileWeekDay}-${hour}`}>
                         <div
@@ -3910,14 +3953,14 @@ export default function TimetablePage({
                           className="grid grid-cols-[44px_1fr] gap-2.5 cursor-pointer"
                         >
                           <div className="flex flex-col items-center pt-3 font-mono tabular-nums">
-                            <span className="text-base font-bold text-on-surface-variant leading-none">{hour}</span>
+                            <span className={`text-base font-bold leading-none ${isNowMobile ? 'text-primary' : 'text-on-surface-variant'}`}>{hour}</span>
                             {hasCustomBell && (
-                              <span className="text-[10px] text-on-surface-variant/80 mt-1">{entry.start}</span>
+                              <span className={`text-[10px] mt-1 ${isNowMobile ? 'text-primary font-semibold' : 'text-on-surface-variant/80'}`}>{entry.start}</span>
                             )}
                           </div>
 
                           <div
-                            className="min-w-0 overflow-hidden rounded-2xl px-4 py-3.5 min-h-[64px] flex flex-col justify-center gap-1.5 relative"
+                            className={`min-w-0 overflow-hidden rounded-2xl px-4 py-3.5 min-h-[64px] flex flex-col justify-center gap-1.5 relative ${isNowMobile ? 'ring-2 ring-primary ring-offset-2 ring-offset-[var(--surface)]' : ''}`}
                             style={{
                               background: cardBg,
                               color: cardFg,
@@ -4079,22 +4122,28 @@ export default function TimetablePage({
                   const bellEntry = hasCustomBell ? getBellEntryForHour(bellCfg, hour) : null;
                   const nextHour = hours[hIdx + 1];
                   const breakRow = hasCustomBell && nextHour ? getWeeklyBreakRow(bellCfg, days, hour, nextHour) : null;
+                  const isLiveRow = currentLiveHour === hour;
                   return (
                     <Fragment key={hour}>
                       <div
-                        className="rounded-xl bg-surface-container-low border border-outline-variant/70 flex flex-col items-center justify-center gap-0.5 px-1.5 py-2 relative min-h-[84px] group"
+                        data-live-hour={isLiveRow ? 'true' : undefined}
+                        className={`rounded-2xl flex flex-col items-center justify-center gap-0.5 px-1.5 py-2 relative min-h-[76px] group border transition-colors ${
+                          isLiveRow
+                            ? 'bg-primary-container text-on-primary-container border-primary/50 shadow-sm'
+                            : 'bg-surface-container-low border-outline-variant/70'
+                        }`}
                       >
-                        <span className="font-mono text-sm font-bold text-on-surface tabular-nums leading-none">
+                        <span className={`font-mono text-sm font-bold tabular-nums leading-none ${isLiveRow ? 'text-on-primary-container' : 'text-on-surface'}`}>
                           {hour}ª
                         </span>
                         {bellEntry && (
-                          <span className="font-mono text-[10px] text-on-surface-variant tabular-nums mt-0.5">
+                          <span className={`font-mono text-[10.5px] tabular-nums mt-0.5 ${isLiveRow ? 'text-on-primary-container font-semibold' : 'text-on-surface-variant'}`}>
                             {bellEntry.start}–{bellEntry.end}
                           </span>
                         )}
                         <button
                           type="button"
-                          className="hhb absolute top-1 right-1 w-5 h-5 rounded-full bg-surface-container-highest text-on-surface-variant flex items-center justify-center opacity-35 group-hover:opacity-100 transition-opacity"
+                          className="hhb absolute top-1 right-1 w-5 h-5 rounded-full bg-surface-container-highest text-on-surface-variant flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
                           onClick={() => toggleHideHour(hour)}
                           title={`Nascondi ora ${hour}`}
                           aria-label={`Nascondi ora ${hour}`}
@@ -4121,6 +4170,8 @@ export default function TimetablePage({
                           ? `${dayEntry.start}–${dayEntry.end}`
                           : null;
 
+                        const isCurrentCell = weekOffset === 0 && day === todayDayLabel && currentLiveHour === hour;
+
                         return (
                           <TimetableCell
                             key={`${day}-${hour}`}
@@ -4134,6 +4185,7 @@ export default function TimetablePage({
                             isLocked={isLocked}
                             isDragOver={isOver}
                             isDragging={isDragging}
+                            isCurrentHour={isCurrentCell}
                             vacation={getVacationForDay(day)}
                             onExpand={() => setDetails({
                               day,
@@ -4273,16 +4325,6 @@ export default function TimetablePage({
               exit: { transition: { staggerChildren: 0.02 } },
             }}
           >
-            <motion.div
-              variants={{
-                hidden: { opacity: 0, y: 8, scale: 0.94 },
-                visible: { opacity: 1, y: 0, scale: 1, transition: SPRING_SNAPPY },
-                exit: { opacity: 0, y: 6, scale: 0.94, transition: { duration: 0.12 } },
-              }}
-              className="font-mono text-[10px] font-semibold text-on-surface-variant bg-surface-container-lowest border border-outline-variant rounded-full px-3 py-1 shadow-sm"
-            >
-              {maxHour} ORE {extraHours > 0 && `(+${extraHours} extra)`}
-            </motion.div>
             <motion.button
               type="button"
               variants={{
@@ -4297,7 +4339,23 @@ export default function TimetablePage({
               <span className="icon-circle" style={{ background: 'var(--primary-container)', color: 'var(--on-primary-container)' }}>
                 <Icon name="smart_toy" size={18} />
               </span>
-              Chiedi all&apos;Assistente AI
+              Assistente AI
+            </motion.button>
+            <motion.button
+              type="button"
+              variants={{
+                hidden: { opacity: 0, y: 12, scale: 0.92 },
+                visible: { opacity: 1, y: 0, scale: 1, transition: SPRING_SNAPPY },
+                exit: { opacity: 0, y: 8, scale: 0.94, transition: { duration: 0.12 } },
+              }}
+              whileTap={{ scale: 0.96 }}
+              className="fab-menu-item"
+              onClick={() => { setFabOpen(false); setShowQuickGrade(true); }}
+            >
+              <span className="icon-circle" style={{ background: 'var(--success-container)', color: 'var(--on-success-container)' }}>
+                <Icon name="school" size={18} />
+              </span>
+              Nuovo voto
             </motion.button>
             {['test', 'homework', 'note'].map(k => (
               <motion.button
@@ -4319,57 +4377,9 @@ export default function TimetablePage({
                 >
                   <Icon name={TASK_KINDS[k].icon} size={18} />
                 </span>
-                Aggiungi {TASK_KINDS[k].label.toLowerCase()}
+                {TASK_KINDS[k].label}
               </motion.button>
             ))}
-            <motion.button
-              type="button"
-              variants={{
-                hidden: { opacity: 0, y: 12, scale: 0.92 },
-                visible: { opacity: 1, y: 0, scale: 1, transition: SPRING_SNAPPY },
-                exit: { opacity: 0, y: 8, scale: 0.94, transition: { duration: 0.12 } },
-              }}
-              whileTap={{ scale: 0.96 }}
-              className="fab-menu-item"
-              onClick={() => { setFabOpen(false); chooseView('backpack'); }}
-            >
-              <span className="icon-circle">
-                <Icon name="backpack" size={18} />
-              </span>
-              Prepara lo zaino
-            </motion.button>
-            {maxHour < 10 && (
-              <motion.button
-                type="button"
-                variants={{
-                  hidden: { opacity: 0, y: 12, scale: 0.92 },
-                  visible: { opacity: 1, y: 0, scale: 1, transition: SPRING_SNAPPY },
-                  exit: { opacity: 0, y: 8, scale: 0.94, transition: { duration: 0.12 } },
-                }}
-                whileTap={{ scale: 0.96 }}
-                className="fab-menu-item"
-                onClick={addExtraHour}
-              >
-                <span className="icon-circle"><Icon name="add" size={18} /></span>
-                Aggiungi ora
-              </motion.button>
-            )}
-            {extraHours > 0 && (
-              <motion.button
-                type="button"
-                variants={{
-                  hidden: { opacity: 0, y: 12, scale: 0.92 },
-                  visible: { opacity: 1, y: 0, scale: 1, transition: SPRING_SNAPPY },
-                  exit: { opacity: 0, y: 8, scale: 0.94, transition: { duration: 0.12 } },
-                }}
-                whileTap={{ scale: 0.96 }}
-                className="fab-menu-item"
-                onClick={removeExtraHour}
-              >
-                <span className="icon-circle"><Icon name="remove" size={18} /></span>
-                Rimuovi ora extra
-              </motion.button>
-            )}
           </motion.div>
         )}
       </AnimatePresence>
@@ -4510,6 +4520,57 @@ export default function TimetablePage({
             }}
             onApplyBundle={handleAssistantMutated}
             onUndoSnapshot={handleUndoAiSnapshot}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {showQuickGrade && (
+          <GradeModal
+            key="quick-grade-modal"
+            slots={slots}
+            onClose={() => setShowQuickGrade(false)}
+            onSave={async (data) => {
+              await handleAddGrade(data);
+              setShowQuickGrade(false);
+            }}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {showQuickSearch && (
+          <QuickSearchModal
+            key="quick-search-modal"
+            slots={slots}
+            notes={notes}
+            grades={grades}
+            onClose={() => setShowQuickSearch(false)}
+            onSelectNote={(n) => {
+              if (n.day && n.hour) {
+                if (n.note_date) {
+                  setWeekOffset(getWeekOffsetForIso(n.note_date));
+                }
+                openCell(n.day, n.hour, 'notes', n.id);
+              } else {
+                chooseView('tasks');
+              }
+            }}
+            onSelectSubject={(subjectName) => {
+              const match = slots.find(s => normalizeSubject(s.subject) === normalizeSubject(subjectName));
+              if (match) {
+                chooseView('week');
+                openCell(match.day, match.hour, 'edit');
+              } else {
+                chooseView('week');
+              }
+            }}
+            onQuickAction={(action) => {
+              if (action === 'ai') openAssistantModal();
+              else if (action === 'grade') setShowQuickGrade(true);
+              else setQuickAdd(action);
+            }}
+            onNavigate={(targetView) => chooseView(targetView)}
           />
         )}
       </AnimatePresence>

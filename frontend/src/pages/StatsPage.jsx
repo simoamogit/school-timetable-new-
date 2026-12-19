@@ -108,7 +108,7 @@ function averageTone(avg) {
   return 'error';
 }
 
-function GradeModal({ initialGrade = null, initialSubject = '', defaultPeriod = 1, slots = [], onClose, onSave, onDelete }) {
+export function GradeModal({ initialGrade = null, initialSubject = '', defaultPeriod = 1, slots = [], onClose, onSave, onDelete }) {
   const confirmDialog = useConfirm();
   const isEdit = Boolean(initialGrade?.id);
   const subjects = useMemo(() => getUniqueSubjects(slots), [slots]);
@@ -978,9 +978,10 @@ export default function StatsPage({
                   initial={{ opacity: 0, y: 12, scale: 0.97 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.96, y: -8 }}
+                  whileHover={{ y: -2 }}
                   transition={SPRING_SNAPPY}
                   data-testid={`subject-grade-card-${subj.subject}`}
-                  className="card-surface p-5 flex flex-col gap-4"
+                  className="card-surface p-5 flex flex-col gap-4 transition-shadow duration-200 hover:shadow-lg hover:border-outline"
                 >
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -1191,8 +1192,10 @@ export default function StatsPage({
                             initial={{ opacity: 0, y: 12, scale: 0.94 }}
                             animate={{ opacity: 1, y: 0, scale: 1 }}
                             exit={{ opacity: 0, scale: 0.92, y: -6 }}
+                            whileHover={{ x: 2 }}
+                            whileTap={{ scale: 0.985 }}
                             transition={SPRING_SNAPPY}
-                            className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-surface-container-lowest border border-outline-variant/60"
+                            className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-surface-container-lowest border border-outline-variant/60 hover:border-primary/40 transition-colors"
                           >
                             <div className="flex items-center gap-3 min-w-0">
                               <span className={`font-mono text-sm font-bold min-w-[42px] h-9 px-2 rounded-lg flex items-center justify-center tabular-nums shrink-0 ${badgeClass}`}>
@@ -1677,18 +1680,18 @@ export default function StatsPage({
                           color: `var(--on-${n.kind}-container)`,
                         }}
                       >
-                        <button
+                        <motion.button
                           type="button"
+                          whileTap={{ scale: 0.82 }}
+                          transition={SPRING_SNAPPY}
                           className={`task-check${n.done ? ' on' : ''}`}
                           onClick={() => onToggleTask(n.id, !n.done)}
                           title={n.done ? 'Segna come da fare' : 'Segna come fatto'}
                         >
-                          {n.done && (
-                            <CheckPop checked={n.done} className="inline-flex">
-                              <span className="icon text-[14px]">check</span>
-                            </CheckPop>
-                          )}
-                        </button>
+                          <CheckPop checked={n.done} className="inline-flex">
+                            {n.done && <span className="icon text-[14px]">check</span>}
+                          </CheckPop>
+                        </motion.button>
 
                         <div className="flex-1 min-w-0">
                           <div className={`text-sm font-medium break-words ${n.done ? 'line-through' : ''}`}>

@@ -11,7 +11,7 @@ import {
   summarizeTasks,
 } from '../utils/tasks.js';
 import { useConfirm } from '../components/ConfirmProvider.jsx';
-import { CheckPop, EASE_OUT, SlidingPill } from '../components/motion.jsx';
+import { CheckPop, EASE_OUT, SlidingPill, SPRING_SNAPPY } from '../components/motion.jsx';
 
 function formatTaskDate(iso) {
   if (!iso) return '';
@@ -186,21 +186,21 @@ export default function CompitiPage({
         }}
       >
         {/* 44x44 accessible tap wrapper around task-check */}
-        <button
+        <motion.button
           type="button"
+          whileTap={{ scale: 0.84 }}
+          transition={SPRING_SNAPPY}
           onClick={() => onToggleTask(t.id, !t.done)}
           aria-label={t.done ? `Segna "${t.content}" come da fare` : `Segna "${t.content}" come completato`}
           className="w-10 h-10 -ml-1.5 -mt-1 flex items-center justify-center shrink-0 rounded-full hover:bg-black/5 dark:hover:bg-white/5"
           style={{ color: 'inherit' }}
         >
           <span className={`task-check${t.done ? ' on' : ''}`}>
-            {t.done && (
-              <CheckPop checked={t.done} className="inline-flex">
-                <span className="icon text-[14px]">check</span>
-              </CheckPop>
-            )}
+            <CheckPop checked={t.done} className="inline-flex">
+              {t.done && <span className="icon text-[14px]">check</span>}
+            </CheckPop>
           </span>
-        </button>
+        </motion.button>
 
         <div
           className="flex-1 min-w-0 pt-0.5 cursor-pointer"
