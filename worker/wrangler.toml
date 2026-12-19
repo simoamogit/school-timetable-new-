@@ -7,6 +7,11 @@ compatibility_flags = ["nodejs_compat"]
 [placement]
 mode = "smart"
 
+# Cloudflare Builds installa le dipendenze dentro worker/, quindi esbuild ha bisogno
+# di sapere dove trovare `pg` quando bundlea ../backend/db/database.js.
+[alias]
+pg = "./node_modules/pg/lib/index.js"
+
 # Imposta queste variabili direttamente dalla dashboard Cloudflare
 # (Settings -> Variables and Secrets) così non vengono sovrascritte dai push GitHub:
 # - ALLOWED_ORIGINS   (es. https://tuo-sito.netlify.app — senza / finale)
