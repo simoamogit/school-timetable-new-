@@ -26,12 +26,12 @@ export const SPRING_SOFT = {
 
 export const OVERLAY_VARIANTS = {
   hidden: { opacity: 0 },
-  visible: { opacity: 1, transition: { duration: 0.18, ease: EASE_OUT } },
-  exit: { opacity: 0, transition: { duration: 0.15, ease: EASE_OUT } },
+  visible: { opacity: 1, transition: { duration: 0.2, ease: EASE_OUT } },
+  exit: { opacity: 0, transition: { duration: 0.22, ease: EASE_IN_OUT } },
 };
 
 export const MODAL_PANEL_VARIANTS = {
-  hidden: { opacity: 0, y: 24, scale: 0.97 },
+  hidden: { opacity: 0, y: 26, scale: 0.96 },
   visible: {
     opacity: 1,
     y: 0,
@@ -40,14 +40,14 @@ export const MODAL_PANEL_VARIANTS = {
   },
   exit: {
     opacity: 0,
-    y: 16,
-    scale: 0.975,
-    transition: { duration: 0.15, ease: EASE_OUT },
+    y: 28,
+    scale: 0.95,
+    transition: { duration: 0.21, ease: [0.32, 0, 0.67, 0] },
   },
 };
 
 export const DIALOG_VARIANTS = {
-  hidden: { opacity: 0, scale: 0.93, y: 8 },
+  hidden: { opacity: 0, scale: 0.92, y: 10 },
   visible: {
     opacity: 1,
     scale: 1,
@@ -56,9 +56,9 @@ export const DIALOG_VARIANTS = {
   },
   exit: {
     opacity: 0,
-    scale: 0.95,
-    y: 6,
-    transition: { duration: 0.14, ease: EASE_OUT },
+    scale: 0.92,
+    y: 12,
+    transition: { duration: 0.19, ease: [0.32, 0, 0.67, 0] },
   },
 };
 
@@ -228,6 +228,57 @@ export function CheckPop({ checked, children, className = '' }) {
       transition={SPRING_SNAPPY}
     >
       {children}
+    </motion.span>
+  );
+}
+
+const DIRECTIONAL_VARIANTS = {
+  enter: (dir = 1) => ({
+    opacity: 0,
+    x: dir >= 0 ? 18 : -18,
+  }),
+  center: {
+    opacity: 1,
+    x: 0,
+    transition: { duration: 0.22, ease: EASE_OUT },
+  },
+  exit: (dir = 1) => ({
+    opacity: 0,
+    x: dir >= 0 ? -14 : 14,
+    transition: { duration: 0.14, ease: EASE_IN_OUT },
+  }),
+};
+
+export function DirectionalSlide({ slideKey, direction = 1, className, style, children }) {
+  return (
+    <AnimatePresence mode="wait" initial={false} custom={direction}>
+      <motion.div
+        key={slideKey}
+        custom={direction}
+        variants={DIRECTIONAL_VARIANTS}
+        initial="enter"
+        animate="center"
+        exit="exit"
+        className={className}
+        style={style}
+      >
+        {children}
+      </motion.div>
+    </AnimatePresence>
+  );
+}
+
+export function AnimatedValue({ value, className = '', style }) {
+  return (
+    <motion.span
+      key={String(value)}
+      className={`inline-block ${className}`}
+      style={style}
+      initial={{ opacity: 0.3, y: -6, scale: 0.92 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={SPRING_SNAPPY}
+    >
+      {value}
     </motion.span>
   );
 }

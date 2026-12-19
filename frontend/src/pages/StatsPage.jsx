@@ -17,7 +17,7 @@ import {
 import { AnimatePresence, motion } from 'framer-motion';
 import DatePicker from '../components/DatePicker.jsx';
 import { useConfirm } from '../components/ConfirmProvider.jsx';
-import { EASE_OUT, ModalOverlay, ModalPanel, SlidingPill } from '../components/motion.jsx';
+import { AnimatedValue, CheckPop, DirectionalSlide, EASE_OUT, ModalOverlay, ModalPanel, SPRING_SNAPPY, SlidingPill } from '../components/motion.jsx';
 
 const WEEK_ORDER = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
 
@@ -90,7 +90,7 @@ function KpiCard({ label, value, sub, icon, tone = 'primary' }) {
         <span className={`icon text-[18px] ${toneClass} opacity-85`}>{icon}</span>
       </div>
       <div className={`font-mono text-2xl sm:text-[28px] font-bold leading-none tabular-nums ${toneClass}`}>
-        {value}
+        <AnimatedValue value={value} />
       </div>
       {sub && (
         <div className="font-mono text-[11px] text-on-surface-variant tabular-nums">
@@ -604,9 +604,31 @@ export default function StatsPage({
   onUpdateMaxAbsences,
   onOpenAssistant,
 }) {
+  const SECTION_ORDER = ['overview', 'grades', 'absences'];
   const [section, setSection] = useState('overview'); // 'overview' | 'grades' | 'absences'
+  const [sectionDir, setSectionDir] = useState(1);
+  const switchSection = (next) => {
+    if (next === section) return;
+    setSectionDir(SECTION_ORDER.indexOf(next) > SECTION_ORDER.indexOf(section) ? 1 : -1);
+    setSection(next);
+  };
   const [period, setPeriod] = useState('week');
   const [offset, setOffset] = useState(0);
+  const [rangeDir, setRangeDir] = useState(1);
+  const switchPeriod = (nextPeriod) => {
+    if (nextPeriod === period) return;
+    setRangeDir(nextPeriod === 'month' ? 1 : -1);
+    setPeriod(nextPeriod);
+    setOffset(0);
+  };
+  const shiftOffset = (delta) => {
+    setRangeDir(delta >= 0 ? 1 : -1);
+    setOffset(o => o + delta);
+  };
+  const resetOffset = () => {
+    setRangeDir(offset > 0 ? -1 : 1);
+    setOffset(0);
+  };
   const [taskFilter, setTaskFilter] = useState('todo');
 
   const [gradePeriod, setGradePeriod] = useState(0); // 0 = Tutto, 1 = 1°, 2 = 2°
@@ -711,7 +733,7 @@ export default function StatsPage({
               type="button"
               role="tab"
               aria-selected={section === 'overview'}
-              onClick={() => setSection('overview')}
+              onClick={() => switchSection('overview')}
               className={`relative px-3.5 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
                 section === 'overview'
                   ? 'text-primary'
@@ -725,7 +747,7 @@ export default function StatsPage({
               type="button"
               role="tab"
               aria-selected={section === 'grades'}
-              onClick={() => setSection('grades')}
+              onClick={() => switchSection('grades')}
               className={`relative px-3.5 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
                 section === 'grades'
                   ? 'text-primary'
@@ -737,7 +759,7 @@ export default function StatsPage({
                 <span>Voti &amp; Media</span>
                 {grades.length > 0 && (
                   <span className="font-mono text-[10px] opacity-80 tabular-nums">
-                    ({formatAverage(overallGradeStats.average)})
+                    (<AnimatedValue value={formatAverage(overallGradeStats.average)} />)
                   </span>
                 )}
               </span>
@@ -746,7 +768,7 @@ export default function StatsPage({
               type="button"
               role="tab"
               aria-selected={section === 'absences'}
-              onClick={() => setSection('absences')}
+              onClick={() => switchSection('absences')}
               data-testid="stats-tab-absences"
               className={`relative px-3.5 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
                 section === 'absences'
@@ -769,34 +791,32 @@ export default function StatsPage({
           {section === 'overview' && (
             <>
               <div className="flex items-center p-1 rounded-full bg-surface-container-highest">
-                <button
-                  type="button"
-                  onClick={() => { setPeriod('week'); setOffset(0); }}
-                  className={`px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
-                    period === 'week'
-                      ? 'bg-surface-container-lowest text-primary shadow-xs'
-                      : 'text-on-surface-variant hover:text-on-surface'
-                  }`}
-                >
-                  Settimana
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setPeriod('month'); setOffset(0); }}
-                  className={`px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
-                    period === 'month'
-                      ? 'bg-surface-container-lowest text-primary shadow-xs'
-                      : 'text-on-surface-variant hover:text-on-surface'
-                  }`}
-                >
-                  Mese
-                </button>
+                {[
+                  { id: 'week', label: 'Settimana' },
+                  { id: 'month', label: 'Mese' },
+                ].map(p => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => switchPeriod(p.id)}
+                    className={`relative px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
+                      period === p.id
+                        ? 'text-primary'
+                        : 'text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    {period === p.id && (
+                      <SlidingPill layoutId="stats-period-pill" className="absolute inset-0 rounded-full bg-surface-container-lowest shadow-xs" />
+                    )}
+                    <span className="relative z-10">{p.label}</span>
+                  </button>
+                ))}
               </div>
 
               <div className="flex items-center gap-1 bg-surface-container-lowest border border-outline-variant rounded-full p-1">
                 <button
                   type="button"
-                  onClick={() => setOffset(o => o - 1)}
+                  onClick={() => shiftOffset(-1)}
                   title="Precedente"
                   aria-label="Periodo precedente"
                   className="btn-icon w-8 h-8 min-w-[32px] min-h-[32px]"
@@ -805,15 +825,17 @@ export default function StatsPage({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setOffset(0)}
+                  onClick={resetOffset}
                   disabled={offset === 0}
-                  className="font-mono text-xs font-semibold text-on-surface px-2 min-w-[126px] text-center tabular-nums disabled:cursor-default"
+                  className="font-mono text-xs font-semibold text-on-surface px-2 min-w-[126px] text-center tabular-nums disabled:cursor-default overflow-hidden"
                 >
-                  {range.label}
+                  <DirectionalSlide slideKey={`${period}-${offset}`} direction={rangeDir}>
+                    {range.label}
+                  </DirectionalSlide>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setOffset(o => o + 1)}
+                  onClick={() => shiftOffset(1)}
                   title="Successivo"
                   aria-label="Periodo successivo"
                   className="btn-icon w-8 h-8 min-w-[32px] min-h-[32px]"
@@ -826,6 +848,7 @@ export default function StatsPage({
         </div>
       </div>
 
+      <DirectionalSlide slideKey={`stats-section-${section}`} direction={sectionDir}>
       {section === 'grades' ? (
         <div className="space-y-6" data-testid="grades-section">
           {/* Action & Period Bar */}
@@ -840,13 +863,16 @@ export default function StatsPage({
                   key={p.id}
                   type="button"
                   onClick={() => setGradePeriod(p.id)}
-                  className={`px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
+                  className={`relative px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
                     gradePeriod === p.id
-                      ? 'bg-surface-container-lowest text-primary shadow-xs'
+                      ? 'text-primary'
                       : 'text-on-surface-variant hover:text-on-surface'
                   }`}
                 >
-                  {p.label}
+                  {gradePeriod === p.id && (
+                    <SlidingPill layoutId="stats-grade-period-pill" className="absolute inset-0 rounded-full bg-surface-container-lowest shadow-xs" />
+                  )}
+                  <span className="relative z-10">{p.label}</span>
                 </button>
               ))}
             </div>
@@ -929,6 +955,7 @@ export default function StatsPage({
 
           {/* Subject Grade Cards */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <AnimatePresence initial={false}>
             {subjectSummaries.map(subj => {
               const tone = averageTone(subj.average);
               const targetVal = targetBySubject[subj.subject] ?? 6;
@@ -945,8 +972,13 @@ export default function StatsPage({
                     : 'bg-surface-container-high text-on-surface-variant';
 
               return (
-                <div
+                <motion.div
                   key={subj.subject}
+                  layout
+                  initial={{ opacity: 0, y: 12, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.96, y: -8 }}
+                  transition={SPRING_SNAPPY}
                   data-testid={`subject-grade-card-${subj.subject}`}
                   className="card-surface p-5 flex flex-col gap-4"
                 >
@@ -968,12 +1000,16 @@ export default function StatsPage({
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      <div
+                      <motion.div
+                        key={`avg-${subj.subject}-${formatAverage(subj.average)}`}
                         data-testid={`subject-avg-${subj.subject}`}
-                        className={`font-mono text-lg font-bold px-3 py-1 rounded-xl tabular-nums ${avgColorClass}`}
+                        initial={{ scale: 1.18, opacity: 0.65 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        transition={SPRING_SNAPPY}
+                        className={`font-mono text-lg font-bold px-3 py-1 rounded-xl tabular-nums transition-colors ${avgColorClass}`}
                       >
-                        {formatAverage(subj.average)}
-                      </div>
+                        <AnimatedValue value={formatAverage(subj.average)} />
+                      </motion.div>
                       {onAddGrade && (
                         <button
                           type="button"
@@ -1139,6 +1175,7 @@ export default function StatsPage({
                   {/* Individual Grades List */}
                   {subj.grades.length > 0 && (
                     <div className="space-y-2">
+                      <AnimatePresence initial={false}>
                       {subj.grades.map(g => {
                         const kindMeta = GRADE_KINDS[g.kind] || GRADE_KINDS.scritto;
                         const gTone = averageTone(Number(g.value));
@@ -1148,8 +1185,13 @@ export default function StatsPage({
                             ? 'bg-warning-container text-on-warning-container'
                             : 'bg-error-container text-on-error-container';
                         return (
-                          <div
+                          <motion.div
                             key={g.id}
+                            layout
+                            initial={{ opacity: 0, y: 12, scale: 0.94 }}
+                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                            exit={{ opacity: 0, scale: 0.92, y: -6 }}
+                            transition={SPRING_SNAPPY}
                             className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-surface-container-lowest border border-outline-variant/60"
                           >
                             <div className="flex items-center gap-3 min-w-0">
@@ -1188,14 +1230,16 @@ export default function StatsPage({
                                 <span className="icon text-[18px]">edit</span>
                               </button>
                             )}
-                          </div>
+                          </motion.div>
                         );
                       })}
+                      </AnimatePresence>
                     </div>
                   )}
-                </div>
+                </motion.div>
               );
             })}
+            </AnimatePresence>
           </div>
         </div>
       ) : section === 'absences' ? (
@@ -1212,13 +1256,16 @@ export default function StatsPage({
                   key={tab.id}
                   type="button"
                   onClick={() => setAbsenceFilter(tab.id)}
-                  className={`px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
+                  className={`relative px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
                     absenceFilter === tab.id
-                      ? 'bg-surface-container-lowest text-primary shadow-xs'
+                      ? 'text-primary'
                       : 'text-on-surface-variant hover:text-on-surface'
                   }`}
                 >
-                  {tab.label}
+                  {absenceFilter === tab.id && (
+                    <SlidingPill layoutId="stats-absence-filter-pill" className="absolute inset-0 rounded-full bg-surface-container-lowest shadow-xs" />
+                  )}
+                  <span className="relative z-10">{tab.label}</span>
                 </button>
               ))}
             </div>
@@ -1362,11 +1409,17 @@ export default function StatsPage({
             </div>
           ) : (
             <div className="space-y-2.5">
+              <AnimatePresence initial={false}>
               {filteredAbsences.map(a => {
                 const kindMeta = ABSENCE_KINDS[a.kind] || ABSENCE_KINDS.absence;
                 return (
-                  <div
+                  <motion.div
                     key={a.id}
+                    layout
+                    initial={{ opacity: 0, y: 10, scale: 0.97 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.95, y: -6 }}
+                    transition={SPRING_SNAPPY}
                     data-testid={`absence-row-${a.id}`}
                     className="card-surface px-4 py-3.5 flex flex-wrap items-center justify-between gap-3"
                   >
@@ -1437,9 +1490,10 @@ export default function StatsPage({
                         </button>
                       )}
                     </div>
-                  </div>
+                  </motion.div>
                 );
               })}
+              </AnimatePresence>
             </div>
           )}
         </div>
@@ -1485,7 +1539,7 @@ export default function StatsPage({
                 {st.bySubject.length === 0 ? (
                   <div className="empty-state">Nessuna lezione nel periodo selezionato.</div>
                 ) : (
-                  <div className="space-y-3">
+                  <div key={`subj-bars-${period}-${offset}`} className="space-y-3">
                     {st.bySubject.map((s, idx) => {
                       const barColors = ['var(--primary)', 'var(--secondary)', 'var(--tertiary)', 'var(--accent)'];
                       const barBg = s.color || barColors[idx % barColors.length];
@@ -1496,19 +1550,18 @@ export default function StatsPage({
                           </div>
                           <div className="h-3 rounded-full bg-surface-container-highest overflow-hidden">
                             <motion.div
-                              className="h-full rounded-full"
+                              className="h-full rounded-full w-full"
                               initial={{ scaleX: 0 }}
-                              animate={{ scaleX: 1 }}
-                              transition={{ duration: 0.42, delay: Math.min(idx * 0.04, 0.24), ease: EASE_OUT }}
+                              animate={{ scaleX: Math.max(0.08, s.hours / maxSubj) }}
+                              transition={{ duration: 0.45, delay: Math.min(idx * 0.03, 0.2), ease: EASE_OUT }}
                               style={{
                                 transformOrigin: 'left center',
-                                width: `${Math.max(8, (s.hours / maxSubj) * 100)}%`,
                                 background: barBg,
                               }}
                             />
                           </div>
                           <div className="font-mono text-xs font-bold text-on-surface text-right tabular-nums">
-                            {s.hours}h
+                            <AnimatedValue value={`${s.hours}h`} />
                           </div>
                         </div>
                       );
@@ -1522,23 +1575,24 @@ export default function StatsPage({
                 <div className="font-mono text-[11px] font-bold tracking-[0.12em] text-on-surface-variant mb-4">
                   ORE PER GIORNO DELLA SETTIMANA
                 </div>
-                <div className="flex items-end gap-2 sm:gap-3 h-32 pt-2">
+                <div key={`day-bars-${period}-${offset}`} className="flex items-end gap-2 sm:gap-3 h-32 pt-2">
                   {schoolWeekDays.map((d, dIdx) => (
                     <div key={d} className="flex-1 flex flex-col items-center justify-end h-full gap-1.5">
                       <span className="font-mono text-xs font-bold text-on-surface tabular-nums">
-                        {st.perDay[d]}
+                        <AnimatedValue value={st.perDay[d]} />
                       </span>
-                      <motion.div
-                        className="w-full max-w-[42px] rounded-t-lg bg-primary"
-                        initial={{ scaleY: 0 }}
-                        animate={{ scaleY: 1 }}
-                        transition={{ duration: 0.4, delay: Math.min(dIdx * 0.04, 0.24), ease: EASE_OUT }}
-                        style={{
-                          transformOrigin: 'bottom center',
-                          height: `${Math.max(6, (st.perDay[d] / maxDay) * 84)}px`,
-                          opacity: st.perDay[d] ? 1 : 0.25,
-                        }}
-                      />
+                      <div className="w-full max-w-[42px] h-[84px] flex items-end">
+                        <motion.div
+                          className="w-full h-full rounded-t-lg bg-primary"
+                          initial={{ scaleY: 0, opacity: 0.25 }}
+                          animate={{
+                            scaleY: Math.max(0.07, st.perDay[d] / maxDay),
+                            opacity: st.perDay[d] ? 1 : 0.25,
+                          }}
+                          transition={{ duration: 0.42, delay: Math.min(dIdx * 0.03, 0.18), ease: EASE_OUT }}
+                          style={{ transformOrigin: 'bottom center' }}
+                        />
+                      </div>
                       <span className="font-mono text-[10px] font-semibold text-on-surface-variant">
                         {d.slice(0, 3).toUpperCase()}
                       </span>
@@ -1576,24 +1630,30 @@ export default function StatsPage({
                 <button
                   type="button"
                   onClick={() => setTaskFilter('todo')}
-                  className={`px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-all tabular-nums whitespace-nowrap ${
+                  className={`relative px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-colors tabular-nums whitespace-nowrap ${
                     taskFilter === 'todo'
-                      ? 'bg-surface-container-lowest text-primary shadow-xs'
+                      ? 'text-primary'
                       : 'text-on-surface-variant hover:text-on-surface'
                   }`}
                 >
-                  Da fare ({todo.length})
+                  {taskFilter === 'todo' && (
+                    <SlidingPill layoutId="stats-task-filter-pill" className="absolute inset-0 rounded-full bg-surface-container-lowest shadow-xs" />
+                  )}
+                  <span className="relative z-10">Da fare ({todo.length})</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setTaskFilter('done')}
-                  className={`px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-all tabular-nums whitespace-nowrap ${
+                  className={`relative px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-colors tabular-nums whitespace-nowrap ${
                     taskFilter === 'done'
-                      ? 'bg-surface-container-lowest text-primary shadow-xs'
+                      ? 'text-primary'
                       : 'text-on-surface-variant hover:text-on-surface'
                   }`}
                 >
-                  Fatti ({done.length})
+                  {taskFilter === 'done' && (
+                    <SlidingPill layoutId="stats-task-filter-pill" className="absolute inset-0 rounded-full bg-surface-container-lowest shadow-xs" />
+                  )}
+                  <span className="relative z-10">Fatti ({done.length})</span>
                 </button>
               </div>
 
@@ -1623,7 +1683,11 @@ export default function StatsPage({
                           onClick={() => onToggleTask(n.id, !n.done)}
                           title={n.done ? 'Segna come da fare' : 'Segna come fatto'}
                         >
-                          {n.done && <span className="icon text-[14px]">check</span>}
+                          {n.done && (
+                            <CheckPop checked={n.done} className="inline-flex">
+                              <span className="icon text-[14px]">check</span>
+                            </CheckPop>
+                          )}
                         </button>
 
                         <div className="flex-1 min-w-0">
@@ -1658,6 +1722,7 @@ export default function StatsPage({
           </div>
         </>
       )}
+      </DirectionalSlide>
 
       <AnimatePresence>
         {gradeModal && (

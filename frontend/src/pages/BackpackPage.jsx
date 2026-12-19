@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import BackpackCard from '../components/BackpackCard.jsx';
 import BackpackDiffCard from '../components/BackpackDiffCard.jsx';
 import { addDays, autoDayView, dayName, toIso } from '../utils/dates.js';
-import { EASE_OUT, SlidingPill } from '../components/motion.jsx';
+import { EASE_OUT, SPRING_SNAPPY, SlidingPill } from '../components/motion.jsx';
 import {
   buildPackingListForDay,
   buildBackpackDiff,
@@ -346,6 +346,7 @@ export default function BackpackPage({
               </div>
             ) : (
               <div className="space-y-3">
+                <AnimatePresence initial={false}>
                 {groupedMaterials.map(group => {
                   const subjDiff = getSubjectDiffSummary(diff, group.subject);
                   const subjDay = getSubjectDayStatus(diff?.subjects, group.subject);
@@ -372,7 +373,15 @@ export default function BackpackPage({
                         : 'text-on-surface-variant';
 
                   return (
-                  <div key={group.subject} className="card-surface p-4">
+                  <motion.div
+                    key={group.subject}
+                    layout
+                    initial={{ opacity: 0, y: 12, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.96, y: -8 }}
+                    transition={SPRING_SNAPPY}
+                    className="card-surface p-4"
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2.5">
@@ -425,10 +434,16 @@ export default function BackpackPage({
                     </div>
 
                     <div className="space-y-2">
+                      <AnimatePresence initial={false}>
                       {group.items.map(m => (
                         editingId === m.id ? (
-                          <form
-                            key={m.id}
+                          <motion.form
+                            key={`edit-${m.id}`}
+                            layout
+                            initial={{ opacity: 0, scale: 0.98 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={{ opacity: 0, scale: 0.97 }}
+                            transition={{ duration: 0.18, ease: EASE_OUT }}
                             onSubmit={saveEditMaterial}
                             data-testid={`edit-material-form-${m.id}`}
                             className="rounded-xl bg-surface-container-low border-2 border-primary p-3.5 space-y-3"
@@ -535,10 +550,15 @@ export default function BackpackPage({
                                 {editBusy ? 'Salvataggio...' : 'Salva'}
                               </button>
                             </div>
-                          </form>
+                          </motion.form>
                         ) : (
-                          <div
+                          <motion.div
                             key={m.id}
+                            layout
+                            initial={{ opacity: 0, y: 10, scale: 0.97 }}
+                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                            exit={{ opacity: 0, scale: 0.95, y: -6 }}
+                            transition={SPRING_SNAPPY}
                             className="flex items-center justify-between gap-3 bg-surface-container-low rounded-xl px-3.5 py-2.5 min-h-[48px]"
                           >
                             <div className="min-w-0">
@@ -567,13 +587,15 @@ export default function BackpackPage({
                                 <span className="icon text-[19px]">delete</span>
                               </button>
                             </div>
-                          </div>
+                          </motion.div>
                         )
                       ))}
+                      </AnimatePresence>
                     </div>
-                  </div>
+                  </motion.div>
                   );
                 })}
+                </AnimatePresence>
               </div>
             )}
           </div>

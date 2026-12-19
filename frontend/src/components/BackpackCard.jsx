@@ -1,6 +1,6 @@
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import { getContrastText } from '../constants/colors.js';
-import { CheckPop, EASE_OUT } from './motion.jsx';
+import { CheckPop, EASE_OUT, SPRING_SNAPPY } from './motion.jsx';
 
 export default function BackpackCard({
   title,
@@ -103,6 +103,7 @@ export default function BackpackCard({
 
       {/* Checklist items */}
       <div className="flex flex-col gap-2">
+        <AnimatePresence initial={false}>
         {items.map(entry => {
           const hoursLabel = entry.hours.length === 1
             ? `${entry.hours[0]}ª ora`
@@ -112,6 +113,11 @@ export default function BackpackCard({
             <motion.button
               key={entry.id}
               type="button"
+              layout
+              initial={{ opacity: 0, y: 10, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95, y: -6 }}
+              transition={SPRING_SNAPPY}
               whileTap={{ scale: 0.985 }}
               onClick={() => onTogglePack(entry.id, dateIso, !entry.packed)}
               aria-pressed={entry.packed}
@@ -162,6 +168,7 @@ export default function BackpackCard({
             </motion.button>
           );
         })}
+        </AnimatePresence>
       </div>
     </section>
   );

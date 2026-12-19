@@ -67,7 +67,7 @@ import LoadingIndicator from '../components/LoadingIndicator.jsx';
 import TextField from '../components/TextField.jsx';
 import { useSnackbar } from '../components/SnackbarProvider.jsx';
 import { useConfirm } from '../components/ConfirmProvider.jsx';
-import { EASE_OUT, SPRING_SNAPPY, ModalOverlay, ModalPanel, SlidingPill } from '../components/motion.jsx';
+import { CheckPop, DirectionalSlide, EASE_OUT, SPRING_SNAPPY, ModalOverlay, ModalPanel, SlidingPill } from '../components/motion.jsx';
 import { SUBJECT_COLORS, VACATION_COLORS, getContrastText } from '../constants/colors.js';
 
 // Su mobile/touch, autoFocus su un campo apre subito la tastiera virtuale
@@ -821,6 +821,14 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
             restringa invece di forzare la modal a crescere all'infinito).
             Con contenuti normali non compare nessuna barra di scorrimento. */}
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '16px 20px 0' }}>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={tab}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.17, ease: EASE_OUT }}
+            >
           {tab === 'edit' && (
             <div>
               <div style={{ display: 'flex', gap: 6, marginBottom: 'var(--space-200)' }}>
@@ -993,13 +1001,31 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
 
           {tab === 'notes' && (
             <div>
-              <div style={{ display: 'flex', gap: 6, marginBottom: 'var(--space-200)' }}>
-                {Object.entries(TASK_KINDS).map(([k, v]) => (
-                  <button key={k} onClick={() => handleSelectNoteKind(k)} className={noteKind === k ? 'btn-tonal' : 'btn-ghost'}
-                    style={{ flex: 1, padding: 9, fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-                    <Icon name={v.icon} size={16} /> {v.label}
-                  </button>
-                ))}
+              <div className="flex gap-1.5 p-1 rounded-full bg-surface-container-highest" style={{ marginBottom: 'var(--space-200)' }}>
+                {Object.entries(TASK_KINDS).map(([k, v]) => {
+                  const active = noteKind === k;
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => handleSelectNoteKind(k)}
+                      className={`relative flex-1 px-2.5 py-2 rounded-full text-[13px] font-semibold transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                        active ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
+                      }`}
+                    >
+                      {active && (
+                        <SlidingPill
+                          layoutId="cell-note-kind-pill"
+                          className="absolute inset-0 rounded-full bg-surface-container-lowest shadow-xs"
+                        />
+                      )}
+                      <span className="relative z-10 inline-flex items-center gap-1.5">
+                        <Icon name={v.icon} size={16} />
+                        <span>{v.label}</span>
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
               <div className="form-group">
                 <label className="label">{noteKind === 'note' ? 'Nuova nota' : `Nuov${noteKind === 'test' ? 'a' : 'o'} ${TASK_KINDS[noteKind].label.toLowerCase()}`}</label>
@@ -1082,8 +1108,17 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
 
               {(() => {
                 const renderCellNoteRow = (n) => (
-                  <div key={n.id} className="note-card" style={isTask(n) ? {
-                    background: `var(--${n.kind}-container)`, color: `var(--on-${n.kind}-container)`, opacity: n.done ? 0.65 : 1 } : undefined}>
+                  <motion.div
+                    key={n.id}
+                    layout
+                    initial={{ opacity: 0, y: 10, scale: 0.97 }}
+                    animate={{ opacity: n.done && isTask(n) ? 0.65 : 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.95, y: -6 }}
+                    transition={SPRING_SNAPPY}
+                    className="note-card"
+                    style={isTask(n) ? {
+                      background: `var(--${n.kind}-container)`, color: `var(--on-${n.kind}-container)` } : undefined}
+                  >
                     {editingNoteId === n.id ? (
                       <div style={{ width: '100%' }}>
                         <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
@@ -1162,7 +1197,11 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                           <button className={`task-check${n.done ? ' on' : ''}`} style={{ marginRight: 10 }}
                             title={n.done ? 'Segna come da fare' : 'Segna come fatto'}
                             onClick={() => onToggleTask(n.id, !n.done)}>
-                            {n.done && <span className="icon" style={{ fontSize: 14 }}>check</span>}
+                            {n.done && (
+                              <CheckPop checked={n.done} className="inline-flex">
+                                <span className="icon" style={{ fontSize: 14 }}>check</span>
+                              </CheckPop>
+                            )}
                           </button>
                         )}
                         <div style={{ flex: 1 }}>
@@ -1181,7 +1220,7 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                         </div>
                       </div>
                     )}
-                  </div>
+                  </motion.div>
                 );
 
                 if (cellNotes.length === 0) {
@@ -1192,7 +1231,9 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                     {activeCellNotes.length === 0 ? (
                       <div className="empty-state" style={{ marginBottom: 8 }}>Nessuna attività da fare.</div>
                     ) : (
-                      activeCellNotes.map(renderCellNoteRow)
+                      <AnimatePresence initial={false}>
+                        {activeCellNotes.map(renderCellNoteRow)}
+                      </AnimatePresence>
                     )}
                     {completedCellNotes.length > 0 && (
                       <div style={{ marginTop: 10 }}>
@@ -1205,11 +1246,20 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                           <span>Completati ({completedCellNotes.length})</span>
                           <Icon name={showCompletedNotes ? 'expand_less' : 'expand_more'} size={18} />
                         </button>
-                        {showCompletedNotes && (
-                          <div style={{ marginTop: 8 }}>
-                            {completedCellNotes.map(renderCellNoteRow)}
-                          </div>
-                        )}
+                        <AnimatePresence initial={false}>
+                          {showCompletedNotes && (
+                            <motion.div
+                              key="completed-notes"
+                              initial={{ opacity: 0, height: 0 }}
+                              animate={{ opacity: 1, height: 'auto' }}
+                              exit={{ opacity: 0, height: 0 }}
+                              transition={{ duration: 0.2, ease: EASE_OUT }}
+                              style={{ marginTop: 8, overflow: 'hidden' }}
+                            >
+                              {completedCellNotes.map(renderCellNoteRow)}
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
                       </div>
                     )}
                   </>
@@ -1252,8 +1302,18 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
 
               {cellSubs.length === 0
                 ? <div className="empty-state">Nessuna supplenza.</div>
-                : cellSubs.map(s => (
-                  <div key={s.id} className="note-card">
+                : (
+                  <AnimatePresence initial={false}>
+                  {cellSubs.map(s => (
+                  <motion.div
+                    key={s.id}
+                    layout
+                    initial={{ opacity: 0, y: 10, scale: 0.97 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.95, y: -6 }}
+                    transition={SPRING_SNAPPY}
+                    className="note-card"
+                  >
                     {editingSubId === s.id ? (
                       <div style={{ width: '100%' }}>
                         <div className="form-group">
@@ -1310,8 +1370,10 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                         </div>
                       </div>
                     )}
-                  </div>
-                ))
+                  </motion.div>
+                ))}
+                  </AnimatePresence>
+                )
               }
             </div>
           )}
@@ -1469,8 +1531,17 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                   {cellMaterials.length === 0 ? (
                     <div className="empty-state">Nessun materiale impostato per {cell.subject}.</div>
                   ) : (
-                    cellMaterials.map(m => (
-                      <div key={m.id} className="note-card">
+                    <AnimatePresence initial={false}>
+                    {cellMaterials.map(m => (
+                      <motion.div
+                        key={m.id}
+                        layout
+                        initial={{ opacity: 0, y: 10, scale: 0.97 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.95, y: -6 }}
+                        transition={SPRING_SNAPPY}
+                        className="note-card"
+                      >
                         {editingMatId === m.id ? (
                           <div style={{ width: '100%' }}>
                             <div className="form-group">
@@ -1578,8 +1649,9 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                             </div>
                           </div>
                         )}
-                      </div>
-                    ))
+                      </motion.div>
+                    ))}
+                    </AnimatePresence>
                   )}
 
                   {subjectDiff && (
@@ -1703,13 +1775,25 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
               )}
             </div>
           )}
+            </motion.div>
+          </AnimatePresence>
         </div>
 
         <div style={{ padding: '12px 20px calc(12px + env(safe-area-inset-bottom,0px))', borderTop: '1px solid var(--outline-variant)', flexShrink: 0 }}>
           <div className="bottom-nav" style={{ boxShadow: 'none', background: 'transparent' }}>
             {tabs.map(t => (
               <button key={t.id} className={`bottom-nav-item${tab === t.id ? ' active' : ''}`} onClick={() => setTab(t.id)}>
-                <span className="bottom-nav-pill"><Icon name={t.icon} size={20} /></span>
+                <span className="bottom-nav-pill relative" style={tab === t.id ? { background: 'transparent' } : undefined}>
+                  {tab === t.id && (
+                    <SlidingPill
+                      layoutId="cell-modal-nav-pill"
+                      className="absolute inset-0 rounded-full bg-primary-container"
+                    />
+                  )}
+                  <span className="relative z-10 inline-flex items-center justify-center">
+                    <Icon name={t.icon} size={20} />
+                  </span>
+                </span>
                 <span>{t.label}</span>
               </button>
             ))}
@@ -1935,9 +2019,13 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
 
   const shareUrl = shareToken ? `${window.location.origin}/share/${shareToken}` : null;
 
+  const [linkCopied, setLinkCopied] = useState(false);
+
   const copyShare = () => {
     navigator.clipboard.writeText(shareUrl);
     showSnackbar('Link copiato negli appunti');
+    setLinkCopied(true);
+    setTimeout(() => setLinkCopied(false), 1800);
   };
 
   const actionLabel = (action, details) => {
@@ -1995,6 +2083,14 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={tab}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.17, ease: EASE_OUT }}
+            >
           {tab === 'general' && (
             <div>
               <div style={{
@@ -2150,27 +2246,52 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
               <p style={{ fontSize: 13, color: 'var(--text2)', marginBottom: 'var(--space-200)', lineHeight: 1.6 }}>
                 Link sola lettura — chiunque ce l'abbia può vedere il tuo orario senza account.
               </p>
-              {!shareToken ? (
-                <button className="btn-primary" onClick={onCreateShare} style={{ width: '100%', padding: 12 }}>
-                  Genera link
-                </button>
-              ) : (
-                <div>
-                  <div style={{
-                    background: 'var(--surface-container-low)',
-                    borderRadius: 'var(--r-md)', padding: '10px 12px', marginBottom: 10,
-                    fontFamily: 'var(--mono)', fontSize: 11, wordBreak: 'break-all', color: 'var(--text2)'
-                  }}>
-                    {shareUrl}
-                  </div>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <button className="btn-primary" onClick={copyShare} style={{ flex: 2, padding: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-                      <Icon name="content_copy" size={16} /> Copia link
+              <AnimatePresence mode="wait" initial={false}>
+                {!shareToken ? (
+                  <motion.div
+                    key="share-empty"
+                    initial={{ opacity: 0, scale: 0.97 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.96 }}
+                    transition={{ duration: 0.16, ease: EASE_OUT }}
+                  >
+                    <button className="btn-primary" onClick={onCreateShare} style={{ width: '100%', padding: 12 }}>
+                      Genera link
                     </button>
-                    <button className="btn-danger" onClick={deleteShare} style={{ flex: 1, padding: 12 }}>Revoca</button>
-                  </div>
-                </div>
-              )}
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key="share-ready"
+                    initial={{ opacity: 0, y: 12, scale: 0.95 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.96 }}
+                    transition={SPRING_SNAPPY}
+                  >
+                    <div style={{
+                      background: 'var(--surface-container-low)',
+                      borderRadius: 'var(--r-md)', padding: '10px 12px', marginBottom: 10,
+                      fontFamily: 'var(--mono)', fontSize: 11, wordBreak: 'break-all', color: 'var(--text2)',
+                      border: '1px solid var(--primary)',
+                    }}>
+                      {shareUrl}
+                    </div>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <motion.button
+                        whileTap={{ scale: 0.97 }}
+                        className="btn-primary"
+                        onClick={copyShare}
+                        style={{ flex: 2, padding: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+                      >
+                        <CheckPop checked={linkCopied} className="inline-flex items-center gap-2">
+                          <Icon name={linkCopied ? 'check' : 'content_copy'} size={16} />
+                          <span>{linkCopied ? 'Copiato!' : 'Copia link'}</span>
+                        </CheckPop>
+                      </motion.button>
+                      <button className="btn-danger" onClick={deleteShare} style={{ flex: 1, padding: 12 }}>Revoca</button>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           )}
 
@@ -2570,6 +2691,8 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
               )}
             </div>
           )}
+            </motion.div>
+          </AnimatePresence>
         </div>
 
         <div className="px-4 pt-2.5 pb-[calc(10px+env(safe-area-inset-bottom,0px))] border-t border-outline-variant/60 shrink-0">
@@ -2577,7 +2700,17 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
             {settingsTabs.map(t => (
               <button key={t.id} className={`bottom-nav-item${tab === t.id ? ' active' : ''}`}
                 onClick={() => { setTab(t.id); if (t.id === 'changelog') loadChangelog(); }}>
-                <span className="bottom-nav-pill"><Icon name={t.icon} size={20} /></span>
+                <span className="bottom-nav-pill relative" style={tab === t.id ? { background: 'transparent' } : undefined}>
+                  {tab === t.id && (
+                    <SlidingPill
+                      layoutId="settings-modal-nav-pill"
+                      className="absolute inset-0 rounded-full bg-primary-container"
+                    />
+                  )}
+                  <span className="relative z-10 inline-flex items-center justify-center">
+                    <Icon name={t.icon} size={20} />
+                  </span>
+                </span>
                 <span>{t.label}</span>
               </button>
             ))}
@@ -2625,6 +2758,15 @@ export default function TimetablePage({
     setShowAssistant(true);
   }, []);
   const [weekOffset, setWeekOffset] = useState(0);
+  const [weekDir, setWeekDir] = useState(1);
+  const shiftWeek = useCallback((delta) => {
+    setWeekDir(delta >= 0 ? 1 : -1);
+    setWeekOffset(w => w + delta);
+  }, []);
+  const goToCurrentWeek = useCallback(() => {
+    setWeekDir(weekOffset > 0 ? -1 : 1);
+    setWeekOffset(0);
+  }, [weekOffset]);
   const weekBounds = useMemo(() => getWeekBounds(weekOffset), [weekOffset]);
   const weekDates = weekBounds.datesByDay;
   const getVacationForDay = useCallback((dayName) => {
@@ -3512,19 +3654,45 @@ export default function TimetablePage({
             onUpdateMaxAbsences={handleUpdateMaxAbsences}
             onOpenAssistant={openAssistantModal}
           />
-        ) : timetableHidden ? (
-          <div className="flex flex-col items-center justify-center min-h-[50vh] gap-4 p-6 text-center">
-            <div className="w-12 h-12 rounded-2xl bg-surface-container text-on-surface-variant flex items-center justify-center">
+        ) : (
+          <AnimatePresence mode="wait" initial={false}>
+          {timetableHidden ? (
+          <motion.div
+            key="timetable-hidden"
+            initial={{ opacity: 0, scale: 0.96, y: 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: -8 }}
+            transition={{ duration: 0.2, ease: EASE_OUT }}
+            className="flex flex-col items-center justify-center min-h-[50vh] gap-4 p-6 text-center"
+          >
+            <motion.div
+              initial={{ scale: 0.8 }}
+              animate={{ scale: 1 }}
+              transition={SPRING_SNAPPY}
+              className="w-12 h-12 rounded-2xl bg-surface-container text-on-surface-variant flex items-center justify-center"
+            >
               <Icon name="visibility_off" size={24} />
-            </div>
+            </motion.div>
             <div className="text-sm text-on-surface-variant">Orario nascosto per privacy</div>
-            <button type="button" className="btn-tonal px-5 py-2.5" onClick={toggleTimetableHidden}>
+            <motion.button
+              whileTap={{ scale: 0.96 }}
+              type="button"
+              className="btn-tonal px-5 py-2.5"
+              onClick={toggleTimetableHidden}
+            >
               <Icon name="visibility" size={18} />
               Mostra orario
-            </button>
-          </div>
+            </motion.button>
+          </motion.div>
         ) : (
-          <div className="w-full">
+          <motion.div
+            key="timetable-visible"
+            initial={{ opacity: 0, scale: 0.985, y: 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.97, y: -6 }}
+            transition={{ duration: 0.2, ease: EASE_OUT }}
+            className="w-full"
+          >
             {/* Weekly Header + Fixed Week Navigation + Compact Corner Actions */}
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 mb-5">
               <div className="flex items-center justify-between gap-3">
@@ -3564,32 +3732,34 @@ export default function TimetablePage({
                     <button
                       type="button"
                       className="btn-icon w-8 h-8 min-w-[32px] min-h-[32px] shrink-0"
-                      onClick={() => setWeekOffset(w => w - 1)}
+                      onClick={() => shiftWeek(-1)}
                       aria-label="Settimana precedente"
                       title="Settimana precedente"
                     >
                       <Icon name="chevron_left" size={18} />
                     </button>
-                    <div className="flex-1 min-w-0 px-1 text-center">
-                      <div
-                        data-testid="week-range"
-                        className="font-mono text-[11.5px] font-bold text-on-surface leading-tight truncate tabular-nums"
-                      >
-                        {formatWeekRange(weekDates, days)}
-                      </div>
-                      <div
-                        data-testid="week-relative"
-                        className={`font-mono text-[9px] tracking-[0.06em] font-semibold uppercase truncate mt-0.5 ${
-                          weekOffset === 0 ? 'text-primary' : 'text-on-surface-variant'
-                        }`}
-                      >
-                        {getWeekRelativeLabel(weekOffset)}
-                      </div>
+                    <div className="flex-1 min-w-0 px-1 text-center overflow-hidden">
+                      <DirectionalSlide slideKey={`week-label-${weekOffset}`} direction={weekDir}>
+                        <div
+                          data-testid="week-range"
+                          className="font-mono text-[11.5px] font-bold text-on-surface leading-tight truncate tabular-nums"
+                        >
+                          {formatWeekRange(weekDates, days)}
+                        </div>
+                        <div
+                          data-testid="week-relative"
+                          className={`font-mono text-[9px] tracking-[0.06em] font-semibold uppercase truncate mt-0.5 ${
+                            weekOffset === 0 ? 'text-primary' : 'text-on-surface-variant'
+                          }`}
+                        >
+                          {getWeekRelativeLabel(weekOffset)}
+                        </div>
+                      </DirectionalSlide>
                     </div>
                     <button
                       type="button"
                       className="btn-icon w-8 h-8 min-w-[32px] min-h-[32px] shrink-0"
-                      onClick={() => setWeekOffset(w => w + 1)}
+                      onClick={() => shiftWeek(1)}
                       aria-label="Settimana successiva"
                       title="Settimana successiva"
                     >
@@ -3599,7 +3769,7 @@ export default function TimetablePage({
 
                   <button
                     type="button"
-                    onClick={() => setWeekOffset(0)}
+                    onClick={goToCurrentWeek}
                     disabled={weekOffset === 0}
                     aria-label="Torna a questa settimana"
                     className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-full text-xs font-semibold shrink-0 whitespace-nowrap transition-colors ${
@@ -3637,6 +3807,7 @@ export default function TimetablePage({
             </div>
 
             {/* MOBILE WEEKLY VIEW (< lg): Centered Day Pills + Vertical Hour Cards */}
+            <DirectionalSlide slideKey={`week-grid-${weekOffset}`} direction={weekDir}>
             <div className="lg:hidden">
               <div className="overflow-x-auto no-scrollbar pb-3 mb-3">
                 <div
@@ -4024,7 +4195,10 @@ export default function TimetablePage({
                 })}
               </div>
             </div>
-          </div>
+            </DirectionalSlide>
+          </motion.div>
+        )}
+          </AnimatePresence>
         )}
           </motion.div>
         </AnimatePresence>

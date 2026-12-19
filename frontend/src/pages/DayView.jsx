@@ -1,10 +1,10 @@
 import { Fragment, useState, useEffect, useMemo } from 'react';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import { getContrastText } from '../constants/colors.js';
 import { addDays, dayName, toIso, TASK_KINDS, isTask } from '../utils/dates.js';
 import BackpackCard from '../components/BackpackCard.jsx';
 import BackpackDiffCard from '../components/BackpackDiffCard.jsx';
-import { CheckPop, EASE_OUT, SlidingPill } from '../components/motion.jsx';
+import { CheckPop, DirectionalSlide, EASE_OUT, SlidingPill } from '../components/motion.jsx';
 import {
   buildPackingListForDay,
   buildBackpackDiff,
@@ -216,6 +216,7 @@ export default function DayView({
         return null;
       }
 
+      const pillLayoutId = hideWhenDone ? 'dayview-backpack-pill-m' : 'dayview-backpack-pill-d';
       return (
         <div className="space-y-2.5" data-testid="dayview-backpack-wrapper">
           <div className="flex items-center justify-between gap-2">
@@ -230,15 +231,20 @@ export default function DayView({
                 aria-selected={backpackTab === 'checklist'}
                 onClick={() => setBackpackTab('checklist')}
                 data-testid="dayview-backpack-tab-checklist"
-                className={`px-3 py-1 min-h-[32px] rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
+                className={`relative px-3 py-1 min-h-[32px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
                   backpackTab === 'checklist'
-                    ? 'bg-surface-container-lowest text-primary shadow-xs'
+                    ? 'text-primary'
                     : 'text-on-surface-variant hover:text-on-surface'
                 }`}
               >
-                {isToday ? 'Zaino oggi' : 'Zaino domani'}
-                <span className="font-mono text-[10px] opacity-80 ml-1 tabular-nums">
-                  {packing.packedCount}/{packing.total}
+                {backpackTab === 'checklist' && (
+                  <SlidingPill layoutId={pillLayoutId} className="absolute inset-0 rounded-full bg-surface-container-lowest shadow-xs" />
+                )}
+                <span className="relative z-10">
+                  {isToday ? 'Zaino oggi' : 'Zaino domani'}
+                  <span className="font-mono text-[10px] opacity-80 ml-1 tabular-nums">
+                    {packing.packedCount}/{packing.total}
+                  </span>
                 </span>
               </button>
               <button
@@ -247,41 +253,56 @@ export default function DayView({
                 aria-selected={backpackTab === 'diff'}
                 onClick={() => setBackpackTab('diff')}
                 data-testid="dayview-backpack-tab-diff"
-                className={`px-3 py-1 min-h-[32px] rounded-full text-xs font-semibold transition-all whitespace-nowrap inline-flex items-center gap-1 ${
+                className={`relative px-3 py-1 min-h-[32px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
                   backpackTab === 'diff'
-                    ? 'bg-surface-container-lowest text-primary shadow-xs'
+                    ? 'text-primary'
                     : 'text-on-surface-variant hover:text-on-surface'
                 }`}
               >
-                <span className="icon text-[14px]">swap_horiz</span>
-                <span>Cosa cambio</span>
-                {diffChangeCount > 0 && (
-                  <span className="font-mono text-[10px] opacity-80 tabular-nums">
-                    ({diffChangeCount})
-                  </span>
+                {backpackTab === 'diff' && (
+                  <SlidingPill layoutId={pillLayoutId} className="absolute inset-0 rounded-full bg-surface-container-lowest shadow-xs" />
                 )}
+                <span className="relative z-10 inline-flex items-center gap-1">
+                  <span className="icon text-[14px]">swap_horiz</span>
+                  <span>Cosa cambio</span>
+                  {diffChangeCount > 0 && (
+                    <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                      ({diffChangeCount})
+                    </span>
+                  )}
+                </span>
               </button>
             </div>
           </div>
 
-          {backpackTab === 'diff' ? (
-            <BackpackDiffCard
-              diff={diff}
-              onTogglePack={onTogglePack}
-              onOpenManage={onOpenBackpack}
-              compact
-            />
-          ) : (
-            <BackpackCard
-              title={`PREPARA LA CARTELLA · ${isToday ? 'OGGI' : 'DOMANI'}`}
-              dateIso={iso}
-              packing={packing}
-              onTogglePack={onTogglePack}
-              onResetPack={resetPackForDay}
-              onOpenManage={onOpenBackpack}
-              compact
-            />
-          )}
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={`${mode}-${backpackTab}`}
+              initial={{ opacity: 0, x: backpackTab === 'diff' ? 14 : -14 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: backpackTab === 'diff' ? -10 : 10 }}
+              transition={{ duration: 0.18, ease: EASE_OUT }}
+            >
+              {backpackTab === 'diff' ? (
+                <BackpackDiffCard
+                  diff={diff}
+                  onTogglePack={onTogglePack}
+                  onOpenManage={onOpenBackpack}
+                  compact
+                />
+              ) : (
+                <BackpackCard
+                  title={`PREPARA LA CARTELLA · ${isToday ? 'OGGI' : 'DOMANI'}`}
+                  dateIso={iso}
+                  packing={packing}
+                  onTogglePack={onTogglePack}
+                  onResetPack={resetPackForDay}
+                  onOpenManage={onOpenBackpack}
+                  compact
+                />
+              )}
+            </motion.div>
+          </AnimatePresence>
         </div>
       );
     }
@@ -332,14 +353,16 @@ export default function DayView({
     <div className="w-full">
       {/* Header Section */}
       <div className="flex flex-wrap items-end justify-between gap-3 mb-6">
-        <div>
-          <div className="font-mono text-[11px] font-bold tracking-[0.12em] text-primary mb-1">
-            {isToday ? 'OGGI' : 'DOMANI'} · {dateLabel}
+        <DirectionalSlide slideKey={mode} direction={isToday ? -1 : 1}>
+          <div>
+            <div className="font-mono text-[11px] font-bold tracking-[0.12em] text-primary mb-1">
+              {isToday ? 'OGGI' : 'DOMANI'} · {dateLabel}
+            </div>
+            <h1 className="font-display font-bold text-2xl sm:text-[32px] leading-tight text-on-surface">
+              {name}
+            </h1>
           </div>
-          <h1 className="font-display font-bold text-2xl sm:text-[32px] leading-tight text-on-surface">
-            {name}
-          </h1>
-        </div>
+        </DirectionalSlide>
 
         <div className="flex items-center gap-2 flex-wrap">
           {onSwitchMode && (
@@ -408,7 +431,7 @@ export default function DayView({
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
           {/* Left Column on Desktop (and First on Mobile): Vertical Timeline */}
-          <div className="lg:col-span-7 flex flex-col gap-2.5">
+          <DirectionalSlide slideKey={`timeline-${mode}`} direction={isToday ? -1 : 1} className="lg:col-span-7 flex flex-col gap-2.5">
             {hours.map((hour, idx) => {
               const slot = getSlot(hour);
               const cellNotes = getCellNotes(hour);
@@ -677,7 +700,7 @@ export default function DayView({
                 </Fragment>
               );
             })}
-          </div>
+          </DirectionalSlide>
 
           {/* Mobile bottom widgets: Backpack (hidden once done) then Bell Banner */}
           {(mobileBackpackSection || bellBanner) && (
