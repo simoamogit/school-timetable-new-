@@ -17,28 +17,38 @@ function parseAllowedOrigins(env) {
     .filter(Boolean);
 }
 
-function applyCorsHeaders(c) {
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'X-DNS-Prefetch-Control': 'off',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+};
+
+function buildCorsHeaders(c) {
   const allowed = parseAllowedOrigins(c.env);
   const origin = c.req.header('origin') || '';
+  const headers = {
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Share-Token, Cache-Control, Pragma',
+  };
   if (!allowed.length) {
-    c.header('Access-Control-Allow-Origin', origin || '*');
+    headers['Access-Control-Allow-Origin'] = origin || '*';
   } else if (origin && allowed.includes(origin)) {
-    c.header('Access-Control-Allow-Origin', origin);
-    c.header('Vary', 'Origin');
+    headers['Access-Control-Allow-Origin'] = origin;
+    headers['Vary'] = 'Origin';
   }
-  c.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-  c.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Share-Token, Cache-Control, Pragma');
+  return headers;
 }
 
 export function createWorkerApp() {
   const app = new Hono();
 
   app.use('*', async (c, next) => {
-    applyCorsHeaders(c);
-    c.header('X-Content-Type-Options', 'nosniff');
-    c.header('Referrer-Policy', 'no-referrer');
-    c.header('X-DNS-Prefetch-Control', 'off');
-    c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    const corsHeaders = buildCorsHeaders(c);
+    c.set('corsHeaders', corsHeaders);
+    c.set('securityHeaders', SECURITY_HEADERS);
+    for (const [k, v] of Object.entries(corsHeaders)) c.header(k, v);
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) c.header(k, v);
 
     if (c.req.method === 'OPTIONS') {
       return c.body(null, 204);

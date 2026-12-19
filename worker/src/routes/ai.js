@@ -521,6 +521,8 @@ aiRouter.post('/chat/stream', aiMinuteLimit, aiHourlyLimit, async (c) => {
   return new Response(stream, {
     status: 200,
     headers: {
+      ...(c.get('corsHeaders') || {}),
+      ...(c.get('securityHeaders') || {}),
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
       'Connection': 'keep-alive',
