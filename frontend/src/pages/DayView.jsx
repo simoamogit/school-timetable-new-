@@ -17,7 +17,9 @@ import {
   formatCountdown,
   getBellEntryForHour,
   getLiveBellStatus,
+  isScheduleChangeSub,
   parseTimeToMinutes,
+  resolveDayTimeline,
 } from '../utils/bellSchedule.js';
 
 // Vista giornaliera responsive: Oggi / Domani
@@ -39,6 +41,8 @@ export default function DayView({
   onTogglePack,
   onOpenBackpack,
   onOpenBellSettings,
+  onOpenScheduleChange,
+  onDeleteScheduleChange,
   onExpand,
 }) {
   const [now, setNow] = useState(() => new Date());
@@ -68,9 +72,22 @@ export default function DayView({
     .filter(n => n.day === name && n.hour === hour && (!n.note_date || n.note_date === iso))
     .sort((a, b) => Number(isTask(b)) - Number(isTask(a)) || new Date(b.created_at) - new Date(a.created_at));
   const getCellSubs = (hour) => substitutions
-    .filter(s => s.day === name && s.sub_date === iso && s.hour <= hour && (s.hour_to || s.hour) >= hour);
+    .filter(s => !isScheduleChangeSub(s) && s.day === name && s.sub_date === iso && s.hour <= hour && (s.hour_to || s.hour) >= hour);
 
   const dateLabel = date.toLocaleDateString('it-IT', { day: '2-digit', month: 'long', year: 'numeric' }).toUpperCase();
+
+  const dayTimeline = useMemo(() => resolveDayTimeline({
+    bellSchedule,
+    day: name,
+    hours,
+    dateIso: iso,
+    substitutions,
+  }), [bellSchedule, name, hours, iso, substitutions]);
+
+  const entryByHour = useMemo(
+    () => new Map(dayTimeline.entries.map(e => [e.hour, e])),
+    [dayTimeline]
+  );
 
   const liveStatus = useMemo(() => (
     isToday
@@ -81,9 +98,11 @@ export default function DayView({
           now,
           isSchoolDay,
           isVacation: !!activeVacation,
+          dateIso: iso,
+          substitutions,
         })
       : null
-  ), [isToday, bellSchedule, name, hours, now, isSchoolDay, activeVacation]);
+  ), [isToday, bellSchedule, name, hours, now, isSchoolDay, activeVacation, iso, substitutions]);
 
   const packing = useMemo(() => buildPackingListForDay({
     dateIso: iso,
@@ -137,6 +156,13 @@ export default function DayView({
     return `${h}ª ora`;
   };
 
+  const exitChanged = Boolean(
+    liveStatus?.exitChange && liveStatus.lastBellTime && liveStatus.lastBellTime !== liveStatus.normalLastBellTime
+  );
+  const entryChanged = Boolean(
+    liveStatus?.entryChange && liveStatus.firstBellTime && liveStatus.firstBellTime !== liveStatus.normalFirstBellTime
+  );
+
   const bellBanner = liveStatus && (
     <div
       data-testid="bell-countdown-banner"
@@ -145,7 +171,9 @@ export default function DayView({
           ? 'bg-primary-container text-on-primary-container border-primary/25'
           : liveStatus.kind === 'in_break'
             ? 'bg-tertiary-container text-on-tertiary-container border-tertiary/25'
-            : 'bg-surface-container-lowest text-on-surface border-outline-variant'
+            : liveStatus.kind === 'no_lessons'
+              ? 'bg-error-container text-on-error-container border-error/25'
+              : 'bg-surface-container-lowest text-on-surface border-outline-variant'
       }`}
     >
       <div className="flex items-center justify-between gap-3">
@@ -153,18 +181,37 @@ export default function DayView({
           <div className="font-mono text-[10px] font-bold tracking-[0.09em] opacity-85 uppercase mb-1">
             {liveStatus.kind === 'in_lesson' && `● ${liveStatus.currentHour}ª ORA IN CORSO · ${liveStatus.start}–${liveStatus.end}`}
             {liveStatus.kind === 'in_break' && (liveStatus.isLongBreak ? `☕ INTERVALLO · ${liveStatus.start}–${liveStatus.end}` : `CAMBIO ORA · ${liveStatus.start}–${liveStatus.end}`)}
-            {liveStatus.kind === 'before_school' && 'PRIMA DELLA CAMPANELLA'}
-            {liveStatus.kind === 'after_school' && 'GIORNATA SCOLASTICA CONCLUSA'}
+            {liveStatus.kind === 'before_school' && (entryChanged ? `PRIMA DELLA CAMPANELLA · ${liveStatus.entryChange.label}` : 'PRIMA DELLA CAMPANELLA')}
+            {liveStatus.kind === 'after_school' && (exitChanged ? `GIORNATA CONCLUSA · ${liveStatus.exitChange.label}` : 'GIORNATA SCOLASTICA CONCLUSA')}
+            {liveStatus.kind === 'no_lessons' && 'VARIAZIONE ORARIO'}
           </div>
           <div className="font-display font-bold text-base sm:text-lg truncate">
             {liveStatus.kind === 'in_lesson' && describeHourSubject(liveStatus.currentHour)}
             {liveStatus.kind === 'in_break' && `Prossima: ${describeHourSubject(liveStatus.nextHour)} (${liveStatus.nextHour}ª ora)`}
             {liveStatus.kind === 'before_school' && `Prima ora alle ${liveStatus.nextBellTime} · ${describeHourSubject(liveStatus.nextHour)}`}
             {liveStatus.kind === 'after_school' && `Ultima campanella alle ${liveStatus.lastBellTime}`}
+            {liveStatus.kind === 'no_lessons' && 'Nessuna lezione in programma oggi'}
           </div>
+          {liveStatus.kind === 'after_school' && exitChanged && (
+            <div className="text-[11.5px] opacity-85 mt-1">
+              {liveStatus.exitChange.label} (di solito {liveStatus.normalLastBellTime})
+              {liveStatus.exitChange.reason ? ` · ${liveStatus.exitChange.reason}` : ''}
+            </div>
+          )}
+          {liveStatus.kind === 'before_school' && entryChanged && (
+            <div className="text-[11.5px] opacity-85 mt-1">
+              {liveStatus.entryChange.label} (di solito {liveStatus.normalFirstBellTime})
+              {liveStatus.entryChange.reason ? ` · ${liveStatus.entryChange.reason}` : ''}
+            </div>
+          )}
+          {(liveStatus.kind === 'in_lesson' || liveStatus.kind === 'in_break') && exitChanged && (
+            <div className="text-[11.5px] opacity-90 mt-1 font-medium tabular-nums">
+              {liveStatus.exitChange.label}: uscita alle {liveStatus.lastBellTime} (di solito {liveStatus.normalLastBellTime})
+            </div>
+          )}
         </div>
 
-        {liveStatus.kind !== 'after_school' && (
+        {liveStatus.kind !== 'after_school' && liveStatus.kind !== 'no_lessons' && (
           <div className="text-right shrink-0">
             <div
               data-testid="bell-countdown-value"
@@ -365,6 +412,24 @@ export default function DayView({
         </DirectionalSlide>
 
         <div className="flex items-center gap-2 flex-wrap">
+          {isSchoolDay && !activeVacation && onOpenScheduleChange && (
+            <button
+              type="button"
+              data-testid="dayview-schedule-change-btn"
+              onClick={() => onOpenScheduleChange(iso, null)}
+              className={`h-[42px] px-3 sm:px-3.5 rounded-full text-xs font-semibold border inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                dayTimeline.hasChange
+                  ? 'bg-tertiary-container text-on-tertiary-container border-tertiary/40 hover:brightness-95'
+                  : 'bg-surface-container-low text-on-surface-variant border-outline-variant hover:bg-surface-container hover:text-on-surface'
+              }`}
+              title="Segna entrata posticipata, uscita anticipata o variazione orario"
+            >
+              <span className="icon text-[16px]">schedule</span>
+              <span className="hidden sm:inline">
+                {dayTimeline.hasChange ? 'Orario variato' : 'Entrata / Uscita'}
+              </span>
+            </button>
+          )}
           {onSwitchMode && (
             <div className="flex items-center p-1 rounded-full bg-surface-container-highest">
               {[
@@ -449,6 +514,61 @@ export default function DayView({
           >
             {/* Left Column on Desktop (and First on Mobile): Vertical Timeline */}
             <div className="lg:col-span-7 flex flex-col gap-2.5">
+            {dayTimeline.hasChange && (
+              <div
+                data-testid="dayview-schedule-change-strip"
+                className="rounded-2xl bg-tertiary-container/70 text-on-tertiary-container border border-tertiary/30 px-4 py-3 flex flex-col gap-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold">
+                    <span className="icon text-[17px]">schedule</span>
+                    <span>
+                      {dayTimeline.allSkipped
+                        ? 'Tutte le lezioni risultano annullate'
+                        : `Orario di ${isToday ? 'oggi' : 'domani'}: ${dayTimeline.effectiveFirstBellTime} – ${dayTimeline.effectiveLastBellTime}`}
+                    </span>
+                    {!dayTimeline.allSkipped && (
+                      <span className="font-mono text-[10.5px] opacity-70 line-through tabular-nums">
+                        {dayTimeline.normalFirstBellTime}–{dayTimeline.normalLastBellTime}
+                      </span>
+                    )}
+                  </div>
+                  {onOpenScheduleChange && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenScheduleChange(iso, dayTimeline.changes[0] || null)}
+                      className="text-[11px] font-semibold underline underline-offset-2 opacity-90 hover:opacity-100 whitespace-nowrap"
+                    >
+                      Modifica
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {dayTimeline.changes.map(c => (
+                    <div
+                      key={c.id}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-surface-container-lowest/85 text-on-surface px-2.5 py-1 text-[11px] border border-outline-variant/60"
+                    >
+                      <span className="icon text-[13px] text-primary">{c.icon}</span>
+                      <span className="font-semibold">{c.label}</span>
+                      {c.time && <span className="font-mono font-bold text-primary tabular-nums">{c.time}</span>}
+                      {c.reason && <span className="text-on-surface-variant">· {c.reason}</span>}
+                      {onDeleteScheduleChange && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteScheduleChange(c.id)}
+                          aria-label={`Rimuovi ${c.label}`}
+                          className="ml-0.5 w-4 h-4 rounded-full flex items-center justify-center text-on-surface-variant hover:text-error"
+                        >
+                          <span className="icon text-[12px]">close</span>
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             {hours.map((hour, idx) => {
               const slot = getSlot(hour);
               const cellNotes = getCellNotes(hour);
@@ -456,26 +576,33 @@ export default function DayView({
               const hasSub = !!latestSub;
               const isFree = slot?.slot_type === 'free';
               const isEmpty = !slot?.subject && !isFree;
-              const cellMats = !isEmpty && !isFree && !hasSub && slot?.subject
+              const resolvedEntry = entryByHour.get(hour) || getBellEntryForHour(bellSchedule, hour, name);
+              const isSkipped = Boolean(resolvedEntry.skipped);
+              const isTimeModified = Boolean(resolvedEntry.modified);
+              const cellMats = !isEmpty && !isFree && !hasSub && !isSkipped && slot?.subject
                 ? getMaterialsForSlot({ subject: slot.subject, day: name, hour, materials })
                 : [];
               const canExpand = !!onExpand && (cellNotes.length > 0 || hasSub || cellMats.length > 0);
-              const isCurrent = liveStatus?.kind === 'in_lesson' && liveStatus.currentHour === hour;
-              const entry = getBellEntryForHour(bellSchedule, hour, name);
+              const isCurrent = !isSkipped && liveStatus?.kind === 'in_lesson' && liveStatus.currentHour === hour;
+              const entry = resolvedEntry;
               const timeRange = `${entry.start} – ${entry.end}`;
 
               const nextHour = hours[idx + 1];
-              const nextEntry = nextHour ? getBellEntryForHour(bellSchedule, nextHour, name) : null;
+              const nextEntry = nextHour ? (entryByHour.get(nextHour) || getBellEntryForHour(bellSchedule, nextHour, name)) : null;
               const curEndMin = parseTimeToMinutes(entry.end);
               const nextStartMin = nextEntry ? parseTimeToMinutes(nextEntry.start) : null;
-              const breakGapMin = curEndMin !== null && nextStartMin !== null ? nextStartMin - curEndMin : 0;
+              const breakGapMin = !isSkipped && nextEntry && !nextEntry.skipped && curEndMin !== null && nextStartMin !== null
+                ? nextStartMin - curEndMin
+                : 0;
               const isBreakActive = liveStatus?.kind === 'in_break' && liveStatus.afterHour === hour;
 
-              const cardBg = hasSub ? 'var(--warning-container)'
+              const cardBg = isSkipped ? 'var(--surface-container-low)'
+                : hasSub ? 'var(--warning-container)'
                 : isFree ? 'var(--free-container)'
                 : isEmpty ? 'var(--surface-container-low)'
                 : (slot?.color || 'var(--surface-container)');
-              const cardFg = hasSub ? 'var(--on-warning-container)'
+              const cardFg = isSkipped ? 'var(--on-surface-variant)'
+                : hasSub ? 'var(--on-warning-container)'
                 : isFree ? 'var(--on-free-container)'
                 : isEmpty ? 'var(--on-surface)'
                 : getContrastText(slot?.color);
@@ -486,20 +613,22 @@ export default function DayView({
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.24, delay: Math.min(idx * 0.032, 0.2), ease: EASE_OUT }}
-                    onClick={() => onOpenCell(name, hour, isEmpty ? 'edit' : 'notes')}
+                    onClick={() => (isSkipped && onOpenScheduleChange
+                      ? onOpenScheduleChange(iso, null)
+                      : onOpenCell(name, hour, isEmpty ? 'edit' : 'notes'))}
                     className={`grid grid-cols-[44px_1fr] lg:grid-cols-[56px_1fr] gap-2.5 lg:gap-3.5 cursor-pointer group ${
-                      activeVacation ? 'opacity-60' : ''
+                      activeVacation ? 'opacity-60' : isSkipped ? 'opacity-65' : ''
                     }`}
                   >
                     {/* Left Hour & Time Column */}
                     <div className="flex flex-col items-center pt-3 font-mono tabular-nums">
-                      <span className={`text-base lg:text-lg font-bold leading-none ${isCurrent ? 'text-primary' : 'text-on-surface-variant'}`}>
+                      <span className={`text-base lg:text-lg font-bold leading-none ${isCurrent ? 'text-primary' : 'text-on-surface-variant'} ${isSkipped ? 'line-through opacity-70' : ''}`}>
                         {hour}
                       </span>
-                      <span className={`text-[10px] font-semibold mt-1 ${isCurrent ? 'text-primary' : 'text-on-surface-variant'}`}>
+                      <span className={`text-[10px] font-semibold mt-1 ${isCurrent || isTimeModified ? 'text-primary' : 'text-on-surface-variant'} ${isSkipped ? 'line-through opacity-70' : ''}`}>
                         {entry.start}
                       </span>
-                      <span className="text-[9px] text-on-surface-variant/75">
+                      <span className={`text-[9px] ${isTimeModified ? 'text-primary font-semibold' : 'text-on-surface-variant/75'} ${isSkipped ? 'line-through opacity-70' : ''}`}>
                         {entry.end}
                       </span>
                     </div>
@@ -512,7 +641,7 @@ export default function DayView({
                       style={{
                         background: cardBg,
                         color: cardFg,
-                        border: isEmpty ? '1px dashed var(--outline-variant)' : 'none',
+                        border: (isEmpty || isSkipped) ? '1px dashed var(--outline-variant)' : 'none',
                       }}
                     >
                       {isCurrent && (
@@ -524,7 +653,19 @@ export default function DayView({
                         </span>
                       )}
 
-                      {canExpand && (
+                      {isSkipped && (
+                        <span
+                          data-testid={`dayview-skipped-badge-${hour}`}
+                          className="inline-flex self-start items-center gap-1 font-mono text-[9.5px] font-bold tracking-[0.08em] px-2 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant uppercase mb-0.5"
+                        >
+                          <span className="icon text-[12px]">
+                            {resolvedEntry.skipKind === 'late_entry' ? 'login' : 'logout'}
+                          </span>
+                          SALTATA · {resolvedEntry.skipLabel}
+                        </span>
+                      )}
+
+                      {canExpand && !isSkipped && (
                         <button
                           type="button"
                           onClick={e => { e.stopPropagation(); onExpand(name, hour, iso); }}
@@ -563,7 +704,9 @@ export default function DayView({
                         </div>
                       ) : (
                         <div>
-                          <div className="font-semibold text-[15px] pr-8">{slot.subject}</div>
+                          <div className={`font-semibold text-[15px] pr-8 ${isSkipped ? 'line-through opacity-75' : ''}`}>
+                            {slot.subject}
+                          </div>
                           {(() => {
                             const subjStatus = getSubjectDayStatus(subjectDiff, slot.subject).status;
                             const fromShort = subjectDiff?.from?.isToday
@@ -573,19 +716,27 @@ export default function DayView({
                               ? 'domani'
                               : subjectDiff?.to?.dayName?.slice(0, 3);
                             let cue = '';
-                            if (!isToday && subjectDiff?.to?.dateIso === iso) {
+                            if (!isSkipped && !isToday && subjectDiff?.to?.dateIso === iso) {
                               if (subjStatus === 'repeated') cue = `ripetuta da ${fromShort || 'oggi'}`;
                               else if (subjStatus === 'add') cue = `nuova per ${toShort || 'domani'}`;
-                            } else if (isToday && subjectDiff?.from?.dateIso === iso) {
+                            } else if (!isSkipped && isToday && subjectDiff?.from?.dateIso === iso) {
                               if (subjStatus === 'repeated') cue = `anche ${toShort || 'domani'}`;
                               else if (subjStatus === 'remove') cue = `solo ${fromShort || 'oggi'}`;
                             }
                             return (
-                              <div className="font-mono text-[11px] opacity-80 tabular-nums mt-0.5">
-                                {timeRange}{slot?.room ? ` · ${slot.room}` : ''}
+                              <div className="font-mono text-[11px] opacity-80 tabular-nums mt-0.5 flex flex-wrap items-center gap-x-1.5">
+                                <span className={isTimeModified ? 'font-bold text-primary' : ''}>
+                                  {timeRange}
+                                </span>
+                                {isTimeModified && (
+                                  <span className="line-through opacity-60 text-[10px]">
+                                    {entry.normalStart}–{entry.normalEnd}
+                                  </span>
+                                )}
+                                {slot?.room && <span>· {slot.room}</span>}
                                 {cue && (
                                   <span data-testid={`dayview-subject-cue-${hour}`}>
-                                    {` · ${cue}`}
+                                    {`· ${cue}`}
                                   </span>
                                 )}
                               </div>

@@ -18,6 +18,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import DatePicker from '../components/DatePicker.jsx';
 import { useConfirm } from '../components/ConfirmProvider.jsx';
 import { AnimatedValue, CheckPop, DirectionalSlide, EASE_OUT, ModalOverlay, ModalPanel, SPRING_SNAPPY, SlidingPill } from '../components/motion.jsx';
+import { isScheduleChangeSub } from '../utils/bellSchedule.js';
 
 const WEEK_ORDER = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
 
@@ -64,7 +65,7 @@ function computeStats(dates, { settings, slots, substitutions, vacations, hidden
       totalHours++;
       perDay[name]++;
     }
-    subs += substitutions.filter(x => x.sub_date === iso).length;
+    subs += substitutions.filter(x => x.sub_date === iso && !isScheduleChangeSub(x)).length;
   }
   const bySubject = [...subjects.entries()]
     .map(([name, v]) => ({ name, ...v }))

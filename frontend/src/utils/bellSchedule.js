@@ -253,9 +253,342 @@ export function formatCountdown(remainingSeconds) {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+export const SCHEDULE_CHANGE_KINDS = {
+  late_entry: {
+    id: 'late_entry',
+    label: 'Entrata posticipata',
+    shortLabel: 'Entrata',
+    icon: 'login',
+    direction: 'entry',
+    verb: 'Entrata',
+  },
+  early_exit: {
+    id: 'early_exit',
+    label: 'Uscita anticipata',
+    shortLabel: 'Uscita',
+    icon: 'logout',
+    direction: 'exit',
+    verb: 'Uscita',
+  },
+  early_entry: {
+    id: 'early_entry',
+    label: 'Entrata anticipata',
+    shortLabel: 'Entrata',
+    icon: 'schedule',
+    direction: 'entry',
+    verb: 'Entrata',
+  },
+  late_exit: {
+    id: 'late_exit',
+    label: 'Uscita posticipata',
+    shortLabel: 'Uscita',
+    icon: 'more_time',
+    direction: 'exit',
+    verb: 'Uscita',
+  },
+};
+
+const LABEL_TO_KIND = Object.fromEntries(
+  Object.values(SCHEDULE_CHANGE_KINDS).map(k => [k.label.toLowerCase(), k.id])
+);
+
+const NOTE_TIME_RE = /(?:⏰\s*)?([01]\d|2[0-3]):([0-5]\d)/;
+
+export function isScheduleChangeSub(sub) {
+  if (!sub || typeof sub.substitute !== 'string') return false;
+  return Boolean(LABEL_TO_KIND[sub.substitute.trim().toLowerCase()]);
+}
+
+export function formatScheduleChangeNote({ time, reason = '' }) {
+  const cleanTime = typeof time === 'string' && TIME_RE.test(time.trim()) ? time.trim() : '';
+  const cleanReason = String(reason || '').trim();
+  if (cleanTime && cleanReason) return `⏰ ${cleanTime} · ${cleanReason}`;
+  if (cleanTime) return `⏰ ${cleanTime}`;
+  return cleanReason;
+}
+
+export function parseScheduleChange(sub) {
+  if (!isScheduleChangeSub(sub)) return null;
+  const kind = LABEL_TO_KIND[sub.substitute.trim().toLowerCase()];
+  const meta = SCHEDULE_CHANGE_KINDS[kind];
+  const rawNote = String(sub.note || '').trim();
+  const timeMatch = NOTE_TIME_RE.exec(rawNote);
+  const time = timeMatch ? `${timeMatch[1]}:${timeMatch[2]}` : null;
+  const timeMin = time ? parseTimeToMinutes(time) : null;
+  let reason = rawNote;
+  if (timeMatch) {
+    reason = rawNote
+      .replace(/^⏰?\s*([01]\d|2[0-3]):([0-5]\d)\s*(?:[·\-–—:]\s*)?/, '')
+      .trim();
+  }
+  return {
+    id: sub.id,
+    kind,
+    label: meta.label,
+    shortLabel: meta.shortLabel,
+    direction: meta.direction,
+    icon: meta.icon,
+    dateIso: sub.sub_date || null,
+    day: sub.day || null,
+    hour: Number(sub.hour ?? 0),
+    hour_to: Number(sub.hour_to ?? sub.hour ?? 0),
+    time,
+    timeMin,
+    reason,
+    raw: sub,
+  };
+}
+
+export function getScheduleChangesForDate(substitutions = [], dateIso = null) {
+  if (!dateIso || !Array.isArray(substitutions)) return [];
+  return substitutions
+    .filter(s => s?.sub_date === dateIso && isScheduleChangeSub(s))
+    .map(parseScheduleChange)
+    .filter(Boolean);
+}
+
+/**
+ * Risolve la timeline effettiva di una specifica giornata scolastica, tenendo conto
+ * di eventuali variazioni di entrata/uscita per quella data (registrate in `substitutions`).
+ */
+export function resolveDayTimeline({
+  bellSchedule = [],
+  day = null,
+  hours = [],
+  dateIso = null,
+  substitutions = [],
+} = {}) {
+  const baseEntries = [...hours]
+    .map(h => {
+      const entry = getBellEntryForHour(bellSchedule, h, day);
+      const startMin = parseTimeToMinutes(entry.start);
+      const endMin = parseTimeToMinutes(entry.end);
+      return {
+        hour: Number(h),
+        start: entry.start,
+        end: entry.end,
+        normalStart: entry.start,
+        normalEnd: entry.end,
+        startMin,
+        endMin,
+        normalStartMin: startMin,
+        normalEndMin: endMin,
+        skipped: false,
+        skipKind: null,
+        skipLabel: null,
+        modified: false,
+        adjustKind: null,
+        reason: '',
+      };
+    })
+    .sort((a, b) => a.normalStartMin - b.normalStartMin);
+
+  if (!baseEntries.length) {
+    return {
+      entries: [],
+      activeEntries: [],
+      skippedHours: [],
+      changes: [],
+      entryChange: null,
+      exitChange: null,
+      hasChange: false,
+      allSkipped: false,
+      normalFirstBellTime: null,
+      normalLastBellTime: null,
+      effectiveFirstBellTime: null,
+      effectiveLastBellTime: null,
+    };
+  }
+
+  const normalFirstBellTime = baseEntries[0].normalStart;
+  const normalLastBellTime = baseEntries[baseEntries.length - 1].normalEnd;
+
+  const rawChanges = getScheduleChangesForDate(substitutions, dateIso);
+  if (!rawChanges.length) {
+    return {
+      entries: baseEntries.map(e => ({
+        ...e,
+        startSec: e.startMin * 60,
+        endSec: e.endMin * 60,
+      })),
+      activeEntries: baseEntries.map(e => ({
+        ...e,
+        startSec: e.startMin * 60,
+        endSec: e.endMin * 60,
+      })),
+      skippedHours: [],
+      changes: [],
+      entryChange: null,
+      exitChange: null,
+      hasChange: false,
+      allSkipped: false,
+      normalFirstBellTime,
+      normalLastBellTime,
+      effectiveFirstBellTime: normalFirstBellTime,
+      effectiveLastBellTime: normalLastBellTime,
+    };
+  }
+
+  // Per ogni direzione teniamo la variazione più rilevante (ultima inserita/id più alto)
+  const sortedByRecency = [...rawChanges].sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+  const entryChange = sortedByRecency.find(c => c.direction === 'entry') || null;
+  const exitChange = sortedByRecency.find(c => c.direction === 'exit') || null;
+  const appliedChanges = [entryChange, exitChange].filter(Boolean);
+
+  const entries = baseEntries.map(e => ({ ...e }));
+
+  if (entryChange && entryChange.timeMin !== null) {
+    const t = entryChange.timeMin;
+    if (entryChange.kind === 'late_entry') {
+      for (const e of entries) {
+        if (t >= e.endMin) {
+          e.skipped = true;
+          e.skipKind = 'late_entry';
+          e.skipLabel = 'Entrata posticipata';
+          e.reason = entryChange.reason;
+        } else if (t > e.startMin && t < e.endMin) {
+          e.startMin = t;
+          e.start = minutesToTime(t);
+          e.modified = true;
+          e.adjustKind = 'late_entry';
+          e.reason = entryChange.reason;
+        }
+      }
+    } else if (entryChange.kind === 'early_entry') {
+      const first = entries[0];
+      if (first && t < first.endMin) {
+        first.startMin = t;
+        first.start = minutesToTime(t);
+        first.modified = t !== first.normalStartMin;
+        first.adjustKind = 'early_entry';
+        first.reason = entryChange.reason;
+      }
+    }
+  } else if (entryChange && entryChange.kind === 'late_entry' && entryChange.hour > 0) {
+    for (const e of entries) {
+      if (e.hour >= entryChange.hour && e.hour <= entryChange.hour_to) {
+        e.skipped = true;
+        e.skipKind = 'late_entry';
+        e.skipLabel = 'Entrata posticipata';
+        e.reason = entryChange.reason;
+      }
+    }
+  }
+
+  if (exitChange && exitChange.timeMin !== null) {
+    const t = exitChange.timeMin;
+    if (exitChange.kind === 'early_exit') {
+      for (const e of entries) {
+        if (t <= e.startMin) {
+          e.skipped = true;
+          e.skipKind = 'early_exit';
+          e.skipLabel = 'Uscita anticipata';
+          e.reason = exitChange.reason;
+        } else if (t > e.startMin && t < e.endMin) {
+          e.endMin = t;
+          e.end = minutesToTime(t);
+          e.modified = true;
+          e.adjustKind = 'early_exit';
+          e.reason = exitChange.reason;
+        }
+      }
+    } else if (exitChange.kind === 'late_exit') {
+      // Estende l'ultima ora attiva (non saltata) fino all'orario di uscita posticipata
+      const lastActive = [...entries].reverse().find(e => !e.skipped);
+      if (lastActive && t > lastActive.startMin) {
+        lastActive.endMin = t;
+        lastActive.end = minutesToTime(t);
+        lastActive.modified = t !== lastActive.normalEndMin;
+        lastActive.adjustKind = 'late_exit';
+        lastActive.reason = exitChange.reason;
+      }
+    }
+  } else if (exitChange && exitChange.kind === 'early_exit' && exitChange.hour > 0) {
+    for (const e of entries) {
+      if (e.hour >= exitChange.hour && e.hour <= exitChange.hour_to) {
+        e.skipped = true;
+        e.skipKind = 'early_exit';
+        e.skipLabel = 'Uscita anticipata';
+        e.reason = exitChange.reason;
+      }
+    }
+  }
+
+  const withSec = entries.map(e => ({
+    ...e,
+    startSec: e.startMin * 60,
+    endSec: e.endMin * 60,
+  }));
+  const activeEntries = withSec.filter(e => !e.skipped);
+  const skippedHours = withSec.filter(e => e.skipped).map(e => e.hour);
+
+  return {
+    entries: withSec,
+    activeEntries,
+    skippedHours,
+    changes: appliedChanges,
+    entryChange,
+    exitChange,
+    hasChange: appliedChanges.length > 0,
+    allSkipped: activeEntries.length === 0,
+    normalFirstBellTime,
+    normalLastBellTime,
+    effectiveFirstBellTime: activeEntries.length ? activeEntries[0].start : null,
+    effectiveLastBellTime: activeEntries.length ? activeEntries[activeEntries.length - 1].end : null,
+  };
+}
+
+/**
+ * Costruisce il payload da salvare nella tabella `substitutions` per una variazione d'orario.
+ * Memorizza in `hour`..`hour_to` SOLO le ore interamente saltate (oppure 0..0 se l'ora è solo
+ * accorciata/estesa), così lo zaino esclude automaticamente solo le lezioni realmente annullate.
+ */
+export function buildScheduleChangePayload({
+  kind,
+  dateIso,
+  day,
+  time,
+  reason = '',
+  bellSchedule = [],
+  hours = [],
+}) {
+  const meta = SCHEDULE_CHANGE_KINDS[kind];
+  if (!meta) return null;
+  const cleanTime = typeof time === 'string' && TIME_RE.test(time.trim()) ? time.trim() : null;
+  if (!cleanTime || !dateIso || !day) return null;
+
+  const tMin = parseTimeToMinutes(cleanTime);
+  const baseEntries = [...hours]
+    .map(h => {
+      const e = getBellEntryForHour(bellSchedule, h, day);
+      return { hour: Number(h), startMin: parseTimeToMinutes(e.start), endMin: parseTimeToMinutes(e.end) };
+    })
+    .sort((a, b) => a.startMin - b.startMin);
+
+  let fullySkipped = [];
+  if (kind === 'late_entry') {
+    fullySkipped = baseEntries.filter(e => tMin >= e.endMin).map(e => e.hour);
+  } else if (kind === 'early_exit') {
+    fullySkipped = baseEntries.filter(e => tMin <= e.startMin).map(e => e.hour);
+  }
+
+  const hourFrom = fullySkipped.length ? Math.min(...fullySkipped) : 0;
+  const hourTo = fullySkipped.length ? Math.max(...fullySkipped) : 0;
+
+  return {
+    day,
+    hour: hourFrom,
+    hour_to: hourTo,
+    substitute: meta.label,
+    sub_date: dateIso,
+    note: formatScheduleChangeNote({ time: cleanTime, reason }),
+  };
+}
+
 /**
  * Calcola lo stato live della campanella (lezione in corso, intervallo/cambio ora,
- * prima dell'inizio o dopo la fine) rispetto a `now` e al `day` corrente.
+ * prima dell'inizio o dopo la fine) rispetto a `now`, al `day` corrente e ad eventuali
+ * variazioni di entrata/uscita per `dateIso`.
  */
 export function getLiveBellStatus({
   bellSchedule = [],
@@ -264,21 +597,50 @@ export function getLiveBellStatus({
   now = new Date(),
   isSchoolDay = true,
   isVacation = false,
+  dateIso = null,
+  substitutions = [],
 } = {}) {
   if (!isSchoolDay || isVacation || !hours.length) return null;
 
-  const timeline = hours
-    .map(h => {
-      const entry = getBellEntryForHour(bellSchedule, h, day);
-      const startSec = parseTimeToMinutes(entry.start) * 60;
-      const endSec = parseTimeToMinutes(entry.end) * 60;
-      return { hour: h, start: entry.start, end: entry.end, startSec, endSec };
-    })
-    .sort((a, b) => a.startSec - b.startSec);
+  const resolved = resolveDayTimeline({
+    bellSchedule,
+    day,
+    hours,
+    dateIso,
+    substitutions,
+  });
 
+  if (resolved.allSkipped) {
+    return {
+      kind: 'no_lessons',
+      remainingSec: 0,
+      totalSec: 0,
+      firstBellTime: null,
+      lastBellTime: null,
+      normalFirstBellTime: resolved.normalFirstBellTime,
+      normalLastBellTime: resolved.normalLastBellTime,
+      hasScheduleChange: resolved.hasChange,
+      entryChange: resolved.entryChange,
+      exitChange: resolved.exitChange,
+      changes: resolved.changes,
+    };
+  }
+
+  const timeline = resolved.activeEntries;
   const nowSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
   const first = timeline[0];
   const last = timeline[timeline.length - 1];
+
+  const meta = {
+    firstBellTime: first.start,
+    lastBellTime: last.end,
+    normalFirstBellTime: resolved.normalFirstBellTime,
+    normalLastBellTime: resolved.normalLastBellTime,
+    hasScheduleChange: resolved.hasChange,
+    entryChange: resolved.entryChange,
+    exitChange: resolved.exitChange,
+    changes: resolved.changes,
+  };
 
   if (nowSec < first.startSec) {
     return {
@@ -287,6 +649,7 @@ export function getLiveBellStatus({
       nextBellTime: first.start,
       remainingSec: first.startSec - nowSec,
       totalSec: first.startSec,
+      ...meta,
     };
   }
 
@@ -304,6 +667,7 @@ export function getLiveBellStatus({
         remainingSec,
         totalSec,
         progress: totalSec > 0 ? Math.min(1, Math.max(0, (nowSec - cur.startSec) / totalSec)) : 0,
+        ...meta,
       };
     }
     const next = timeline[i + 1];
@@ -321,6 +685,7 @@ export function getLiveBellStatus({
         remainingSec,
         totalSec: gapSec,
         progress: gapSec > 0 ? Math.min(1, Math.max(0, (nowSec - cur.endSec) / gapSec)) : 0,
+        ...meta,
       };
     }
   }
@@ -328,8 +693,8 @@ export function getLiveBellStatus({
   return {
     kind: 'after_school',
     lastHour: last.hour,
-    lastBellTime: last.end,
     remainingSec: 0,
     totalSec: 0,
+    ...meta,
   };
 }

@@ -12,6 +12,10 @@ import {
   getBellEntryForHour,
   hasCustomBellSchedule,
   formatCountdown,
+  isScheduleChangeSub,
+  parseScheduleChange,
+  buildScheduleChangePayload,
+  resolveDayTimeline,
 } from './bellSchedule.js';
 
 test('generateBellSchedule creates 50-minute modules with a 15-minute break after 2nd hour', () => {
@@ -186,4 +190,190 @@ test('per-day bell overrides resolve cleanly per day and compute weekly break ro
   const uniformRow = getWeeklyBreakRow({ default: defaultSched, byDay: {} }, days, 2, 3);
   assert.equal(uniformRow.allUniform, true);
   assert.deepEqual(uniformRow.uniformBreak, { start: '09:50', end: '10:05', minutes: 15 });
+});
+
+test('daily schedule changes adapt timeline, skipped hours, and live lastBellTime/nextBellTime', () => {
+  const schedule = generateBellSchedule({
+    firstStart: '08:00',
+    lessonMinutes: 60,
+    hoursCount: 6,
+  });
+  const hours = [1, 2, 3, 4, 5, 6];
+  const dateIso = '2026-12-21';
+
+  const regularSub = { id: 1, day: 'Lunedì', hour: 2, hour_to: 2, substitute: 'Prof. Bianchi', sub_date: dateIso, note: '' };
+  assert.equal(isScheduleChangeSub(regularSub), false);
+
+  // Early exit at 12:00 skips hours 5 and 6 completely
+  const earlyExitPayload = buildScheduleChangePayload({
+    kind: 'early_exit',
+    dateIso,
+    day: 'Lunedì',
+    time: '12:00',
+    reason: 'Manca prof. Rossi',
+    bellSchedule: schedule,
+    hours,
+  });
+  assert.deepEqual(earlyExitPayload, {
+    day: 'Lunedì',
+    hour: 5,
+    hour_to: 6,
+    substitute: 'Uscita anticipata',
+    sub_date: dateIso,
+    note: '⏰ 12:00 · Manca prof. Rossi',
+  });
+  const earlyExitSub = { ...earlyExitPayload, id: 10 };
+  assert.equal(isScheduleChangeSub(earlyExitSub), true);
+  assert.equal(parseScheduleChange(earlyExitSub).time, '12:00');
+  assert.equal(parseScheduleChange(earlyExitSub).reason, 'Manca prof. Rossi');
+
+  const afterEarly = getLiveBellStatus({
+    bellSchedule: schedule,
+    day: 'Lunedì',
+    hours,
+    dateIso,
+    substitutions: [regularSub, earlyExitSub],
+    now: new Date(2026, 11, 21, 12, 10, 0),
+  });
+  assert.equal(afterEarly.kind, 'after_school');
+  assert.equal(afterEarly.lastBellTime, '12:00');
+  assert.equal(afterEarly.normalLastBellTime, '14:00');
+  assert.equal(afterEarly.hasScheduleChange, true);
+
+  // Combined late entry at 09:30 (skips 1st hour, trims 2nd) + early exit at 12:30 (trims 5th, skips 6th)
+  const latePayload = buildScheduleChangePayload({
+    kind: 'late_entry',
+    dateIso,
+    day: 'Lunedì',
+    time: '09:30',
+    reason: 'Assemblea',
+    bellSchedule: schedule,
+    hours,
+  });
+  assert.equal(latePayload.hour, 1);
+  assert.equal(latePayload.hour_to, 1);
+
+  const midExitPayload = buildScheduleChangePayload({
+    kind: 'early_exit',
+    dateIso,
+    day: 'Lunedì',
+    time: '12:30',
+    bellSchedule: schedule,
+    hours,
+  });
+  assert.equal(midExitPayload.hour, 6);
+  assert.equal(midExitPayload.hour_to, 6);
+
+  const combined = resolveDayTimeline({
+    bellSchedule: schedule,
+    day: 'Lunedì',
+    hours,
+    dateIso,
+    substitutions: [
+      { ...latePayload, id: 20 },
+      { ...midExitPayload, id: 21 },
+    ],
+  });
+  assert.deepEqual(combined.skippedHours, [1, 6]);
+  assert.equal(combined.effectiveFirstBellTime, '09:30');
+  assert.equal(combined.effectiveLastBellTime, '12:30');
+  assert.equal(combined.entries.find(e => e.hour === 2).start, '09:30');
+  assert.equal(combined.entries.find(e => e.hour === 2).modified, true);
+  assert.equal(combined.entries.find(e => e.hour === 5).end, '12:30');
+  assert.equal(combined.entries.find(e => e.hour === 5).modified, true);
+
+  const beforeLate = getLiveBellStatus({
+    bellSchedule: schedule,
+    day: 'Lunedì',
+    hours,
+    dateIso,
+    substitutions: [
+      { ...latePayload, id: 20 },
+      { ...midExitPayload, id: 21 },
+    ],
+    now: new Date(2026, 11, 21, 9, 0, 0),
+  });
+  assert.equal(beforeLate.kind, 'before_school');
+  assert.equal(beforeLate.nextHour, 2);
+  assert.equal(beforeLate.nextBellTime, '09:30');
+  assert.equal(beforeLate.lastBellTime, '12:30');
+
+  // Late exit at 15:00 extends last hour without skipping anything
+  const lateExitPayload = buildScheduleChangePayload({
+    kind: 'late_exit',
+    dateIso,
+    day: 'Lunedì',
+    time: '15:00',
+    reason: 'Recupero',
+    bellSchedule: schedule,
+    hours,
+  });
+  assert.equal(lateExitPayload.hour, 0);
+  assert.equal(lateExitPayload.hour_to, 0);
+  const lateExitStatus = getLiveBellStatus({
+    bellSchedule: schedule,
+    day: 'Lunedì',
+    hours,
+    dateIso,
+    substitutions: [{ ...lateExitPayload, id: 30 }],
+    now: new Date(2026, 11, 21, 14, 30, 0),
+  });
+  assert.equal(lateExitStatus.kind, 'in_lesson');
+  assert.equal(lateExitStatus.currentHour, 6);
+  assert.equal(lateExitStatus.nextBellTime, '15:00');
+  assert.equal(lateExitStatus.lastBellTime, '15:00');
+  assert.equal(lateExitStatus.normalLastBellTime, '14:00');
+
+  // Early entry at 07:30 shifts start of 1st hour
+  const earlyEntryPayload = buildScheduleChangePayload({
+    kind: 'early_entry',
+    dateIso,
+    day: 'Lunedì',
+    time: '07:30',
+    bellSchedule: schedule,
+    hours,
+  });
+  assert.equal(earlyEntryPayload.hour, 0);
+  const earlyEntryStatus = getLiveBellStatus({
+    bellSchedule: schedule,
+    day: 'Lunedì',
+    hours,
+    dateIso,
+    substitutions: [{ ...earlyEntryPayload, id: 31 }],
+    now: new Date(2026, 11, 21, 7, 15, 0),
+  });
+  assert.equal(earlyEntryStatus.kind, 'before_school');
+  assert.equal(earlyEntryStatus.nextBellTime, '07:30');
+  assert.equal(earlyEntryStatus.normalFirstBellTime, '08:00');
+
+  // Mid-hour exit on last hour does not skip any full hour
+  const lastHourMidExit = buildScheduleChangePayload({
+    kind: 'early_exit',
+    dateIso,
+    day: 'Lunedì',
+    time: '13:30',
+    bellSchedule: schedule,
+    hours,
+  });
+  assert.equal(lastHourMidExit.hour, 0);
+  assert.equal(lastHourMidExit.hour_to, 0);
+
+  // Full-day cancellation (exit at 08:00) yields no_lessons
+  const fullCancel = buildScheduleChangePayload({
+    kind: 'early_exit',
+    dateIso,
+    day: 'Lunedì',
+    time: '08:00',
+    bellSchedule: schedule,
+    hours,
+  });
+  const noLessons = getLiveBellStatus({
+    bellSchedule: schedule,
+    day: 'Lunedì',
+    hours,
+    dateIso,
+    substitutions: [{ ...fullCancel, id: 40 }],
+    now: new Date(2026, 11, 21, 10, 0, 0),
+  });
+  assert.equal(noLessons.kind, 'no_lessons');
 });

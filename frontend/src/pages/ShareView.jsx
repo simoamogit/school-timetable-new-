@@ -1,7 +1,7 @@
 import { Fragment, useState, useEffect } from 'react';
 import api from '../api/index.js';
 import { getContrastText } from '../constants/colors.js';
-import { getBellEntryForHour, getWeeklyBreakRow, hasCustomBellSchedule, parseTimeToMinutes } from '../utils/bellSchedule.js';
+import { getBellEntryForHour, getWeeklyBreakRow, hasCustomBellSchedule, isScheduleChangeSub, parseTimeToMinutes } from '../utils/bellSchedule.js';
 import { TASK_KINDS, isTask } from '../utils/dates.js';
 
 export default function ShareView({ token }) {
@@ -71,7 +71,7 @@ export default function ShareView({ token }) {
       });
   const getCellSubs = (day, hour) =>
     substitutions
-      .filter(s => s.day === day && s.hour <= hour && (s.hour_to || s.hour) >= hour)
+      .filter(s => !isScheduleChangeSub(s) && s.day === day && s.hour <= hour && (s.hour_to || s.hour) >= hour)
       .sort((a, b) => new Date(a.sub_date) - new Date(b.sub_date));
 
   const cellKey = (day, hour) => `${day}-${hour}`;

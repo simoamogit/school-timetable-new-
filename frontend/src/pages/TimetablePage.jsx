@@ -9,6 +9,7 @@ import QuickAddModal from '../components/QuickAddModal.jsx';
 import DetailsModal from '../components/DetailsModal.jsx';
 import AssistantModal from '../components/AssistantModal.jsx';
 import QuickSearchModal from '../components/QuickSearchModal.jsx';
+import ScheduleChangeModal from '../components/ScheduleChangeModal.jsx';
 import GoogleSignInButton from '../components/GoogleSignInButton.jsx';
 import { resolveGoogleClientId } from '../utils/googleGsi.js';
 import { addDays, fromIso, todayIso, toIso, autoDayView, isSmallScreen, TASK_KINDS, isTask } from '../utils/dates.js';
@@ -63,6 +64,8 @@ import {
   getWeeklyBreakRow,
   parseTimeToMinutes,
   getLiveBellStatus,
+  isScheduleChangeSub,
+  resolveDayTimeline,
 } from '../utils/bellSchedule.js';
 import DatePicker from '../components/DatePicker.jsx';
 import LoadingIndicator from '../components/LoadingIndicator.jsx';
@@ -85,7 +88,7 @@ function Icon({ name, size = 20, filled = false, style }) {
 
 // ─── TimetableCell ────────────────────────────────────────────────────────────
 function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [], bellTimeLabel = null, isLocked, isDragOver, isDragging,
-  isCurrentHour = false, vacation, onExpand, onClick, onDragStart, onDragOver, onDragLeave, onDrop }) {
+  isCurrentHour = false, isSkipped = false, skipLabel = null, vacation, onExpand, onClick, onDragStart, onDragOver, onDragLeave, onDrop }) {
   const isEmpty = !slot?.subject && slot?.slot_type !== 'free';
   const isFree = slot?.slot_type === 'free';
 
@@ -139,15 +142,21 @@ function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [
         transition={{ duration: 0.12, ease: EASE_OUT }}
         className={[
           'timetable-cell-card rounded-2xl px-2.5 py-2.5 min-h-[76px] flex flex-col items-center justify-center text-center relative overflow-hidden',
-          isEmpty ? 'is-empty border border-dashed border-outline-variant bg-surface-container-low' : '',
-          isCurrentHour ? 'ring-2 ring-primary ring-offset-1 ring-offset-[var(--surface)] shadow-md' : '',
+          isEmpty || isSkipped ? 'is-empty border border-dashed border-outline-variant bg-surface-container-low' : '',
+          isSkipped ? 'opacity-65' : '',
+          isCurrentHour && !isSkipped ? 'ring-2 ring-primary ring-offset-1 ring-offset-[var(--surface)] shadow-md' : '',
         ].join(' ')}
         style={{
-          background: isFree ? 'var(--free-container)' : isEmpty ? undefined : slot.color,
-          color: fgColor,
+          background: isSkipped ? 'var(--surface-container-low)' : isFree ? 'var(--free-container)' : isEmpty ? undefined : slot.color,
+          color: isSkipped ? 'var(--on-surface-variant)' : fgColor,
         }}
       >
-        {isCurrentHour && (
+        {isSkipped && (
+          <span className="font-mono text-[9.5px] font-bold tracking-[0.05em] px-1.5 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant uppercase mb-1 leading-none">
+            {skipLabel ? skipLabel.replace(' posticipata', '').replace(' anticipata', '') : 'SALTATA'}
+          </span>
+        )}
+        {isCurrentHour && !isSkipped && (
           <span
             className="absolute top-1.5 right-1.5 font-mono text-[9.5px] font-bold tracking-[0.06em] px-1.5 py-0.5 rounded-md leading-none"
             style={{
@@ -181,7 +190,7 @@ function TimetableCell({ day, hour, slot, cellNotes, cellSubs, cellMaterials = [
           </>
         ) : (
           <>
-            <span className="text-[13px] font-bold leading-snug max-w-full break-words px-0.5">
+            <span className={`text-[13px] font-bold leading-snug max-w-full break-words px-0.5 ${isSkipped ? 'line-through opacity-75' : ''}`}>
               {slot.subject}
             </span>
             {(slot?.room || bellTimeLabel) && (
@@ -578,7 +587,7 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
   ), [cell.subject, slots, hiddenHours, schoolDays]);
 
   const cellSubs = substitutions
-    .filter(s => s.day === cell.day && s.hour === cell.hour)
+    .filter(s => !isScheduleChangeSub(s) && s.day === cell.day && s.hour === cell.hour)
     .sort((a, b) => new Date(a.sub_date) - new Date(b.sub_date));
 
   const addPlacement = useMemo(() => {
@@ -2757,6 +2766,7 @@ export default function TimetablePage({
   }, []);
   const [showQuickSearch, setShowQuickSearch] = useState(false);
   const [showQuickGrade, setShowQuickGrade] = useState(false);
+  const [scheduleChangeModal, setScheduleChangeModal] = useState(null);
   const [nowTick, setNowTick] = useState(() => new Date());
   useEffect(() => {
     const t = setInterval(() => setNowTick(new Date()), 30000);
@@ -3018,27 +3028,37 @@ export default function TimetablePage({
     showSnackbar(msg);
   };
 
-  const handleAddSub = async (data) => {
+  const handleAddSub = async (data, opts = {}) => {
     markMutated();
     const res = await api.post('/timetable/substitutions', data);
     markMutated();
     setSubstitutions(prev => [...prev, { ...data, id: res.data.id }]);
-    showSnackbar('Supplenza aggiunta', snackbarWeekOpts(data.sub_date));
+    showSnackbar(opts.message || (isScheduleChangeSub(data) ? 'Variazione orario salvata' : 'Supplenza aggiunta'), snackbarWeekOpts(data.sub_date));
   };
 
-  const handleEditSub = async (id, data) => {
+  const handleEditSub = async (id, data, opts = {}) => {
     markMutated();
     await api.put(`/timetable/substitutions/${id}`, data);
     markMutated();
     setSubstitutions(prev => prev.map(s => s.id === id ? { ...s, ...data } : s));
+    if (opts.message) showSnackbar(opts.message, snackbarWeekOpts(data.sub_date));
   };
 
-  const handleDeleteSub = async (id) => {
+  const handleDeleteSub = async (id, opts = {}) => {
+    const target = substitutions.find(s => s.id === id);
     markMutated();
     await api.delete(`/timetable/substitutions/${id}`);
     markMutated();
     setSubstitutions(prev => prev.filter(s => s.id !== id));
-    showSnackbar('Supplenza eliminata');
+    showSnackbar(opts.message || (isScheduleChangeSub(target) ? 'Variazione orario rimossa' : 'Supplenza eliminata'));
+  };
+
+  const handleSaveScheduleChange = async (payload, replaceId = null) => {
+    if (replaceId) {
+      await handleEditSub(replaceId, payload, { message: 'Variazione orario aggiornata' });
+    } else {
+      await handleAddSub(payload, { message: 'Variazione orario salvata' });
+    }
   };
 
   const handleAddVacation = async (data) => {
@@ -3397,10 +3417,25 @@ export default function TimetablePage({
     now: nowTick,
     isSchoolDay: days.includes(todayDayLabel),
     isVacation: Boolean(vacations.find(v => todayStr >= v.start_date && todayStr <= v.end_date)),
+    dateIso: todayStr,
+    substitutions,
   });
   const currentLiveHour = weekOffset === 0 && liveWeekStatus?.kind === 'in_lesson'
     ? liveWeekStatus.currentHour
     : null;
+  const weekTimelines = useMemo(() => {
+    const out = {};
+    for (const d of days) {
+      out[d] = resolveDayTimeline({
+        bellSchedule: bellCfg || [],
+        day: d,
+        hours,
+        dateIso: weekDates[d] || null,
+        substitutions,
+      });
+    }
+    return out;
+  }, [days, bellCfg, hours, weekDates, substitutions]);
 
   return (
     <div className="min-h-screen bg-surface text-on-surface flex flex-col">
@@ -3643,6 +3678,8 @@ export default function TimetablePage({
             onTogglePack={handleTogglePack}
             onOpenBackpack={() => chooseView('backpack')}
             onOpenBellSettings={() => { setSettingsTab('hours'); setShowSettings(true); }}
+            onOpenScheduleChange={(dateIso, editingChange = null) => setScheduleChangeModal({ dateIso, editingChange })}
+            onDeleteScheduleChange={(id) => handleDeleteSub(id)}
             onExpand={(day, hour, iso) => setDetails({ day, hour, iso })}
           />
         ) : view === 'tasks' ? (
@@ -3922,40 +3959,46 @@ export default function TimetablePage({
                     });
                     const cellSubs = filterCellSubsForWeek(substitutions, {
                       day: activeMobileWeekDay, hour, weekStartIso: weekBounds.startIso, weekEndIso: weekBounds.endIso,
-                    });
+                    }).filter(s => !isScheduleChangeSub(s));
                     const latestSub = cellSubs[0] || null;
                     const hasSub = !!latestSub;
                     const isFree = slot?.slot_type === 'free';
                     const isEmpty = !slot?.subject && !isFree;
-                    const cellMats = !isEmpty && !isFree && !hasSub && slot?.subject
+                    const dayTl = weekTimelines[activeMobileWeekDay];
+                    const resolvedEntry = dayTl?.entries?.find(e => e.hour === hour);
+                    const isSkippedMobile = Boolean(resolvedEntry?.skipped);
+                    const isModifiedMobile = Boolean(resolvedEntry?.modified);
+                    const cellMats = !isEmpty && !isFree && !hasSub && !isSkippedMobile && slot?.subject
                       ? getMaterialsForSlot({ subject: slot.subject, day: activeMobileWeekDay, hour, materials })
                       : [];
-                    const entry = getBellEntryForHour(bellCfg, hour, activeMobileWeekDay);
+                    const entry = resolvedEntry || getBellEntryForHour(bellCfg, hour, activeMobileWeekDay);
                     const nextHour = hours[hIdx + 1];
-                    const nextEntry = nextHour ? getBellEntryForHour(bellCfg, nextHour, activeMobileWeekDay) : null;
-                    const gap = nextEntry ? (parseTimeToMinutes(nextEntry.start) - parseTimeToMinutes(entry.end)) : 0;
+                    const nextEntry = nextHour ? (dayTl?.entries?.find(e => e.hour === nextHour) || getBellEntryForHour(bellCfg, nextHour, activeMobileWeekDay)) : null;
+                    const gap = !isSkippedMobile && nextEntry && !nextEntry.skipped ? (parseTimeToMinutes(nextEntry.start) - parseTimeToMinutes(entry.end)) : 0;
                     const canExpand = cellNotes.length > 0 || cellSubs.length > 0 || cellMats.length > 0;
 
-                    const cardBg = hasSub ? 'var(--warning-container)'
+                    const cardBg = isSkippedMobile ? 'var(--surface-container-low)'
+                      : hasSub ? 'var(--warning-container)'
                       : isFree ? 'var(--free-container)'
                       : isEmpty ? 'var(--surface-container-low)'
                       : slot.color;
-                    const cardFg = hasSub ? 'var(--on-warning-container)'
+                    const cardFg = isSkippedMobile ? 'var(--on-surface-variant)'
+                      : hasSub ? 'var(--on-warning-container)'
                       : isFree ? 'var(--on-free-container)'
                       : isEmpty ? 'var(--on-surface-variant)'
                       : getContrastText(slot.color);
 
-                    const isNowMobile = weekOffset === 0 && activeMobileWeekDay === todayDayLabel && currentLiveHour === hour;
+                    const isNowMobile = !isSkippedMobile && weekOffset === 0 && activeMobileWeekDay === todayDayLabel && currentLiveHour === hour;
                     return (
                       <Fragment key={`${activeMobileWeekDay}-${hour}`}>
                         <div
                           onClick={() => openCell(activeMobileWeekDay, hour)}
-                          className="grid grid-cols-[44px_1fr] gap-2.5 cursor-pointer"
+                          className={`grid grid-cols-[44px_1fr] gap-2.5 cursor-pointer ${isSkippedMobile ? 'opacity-65' : ''}`}
                         >
                           <div className="flex flex-col items-center pt-3 font-mono tabular-nums">
-                            <span className={`text-base font-bold leading-none ${isNowMobile ? 'text-primary' : 'text-on-surface-variant'}`}>{hour}</span>
-                            {hasCustomBell && (
-                              <span className={`text-[10px] mt-1 ${isNowMobile ? 'text-primary font-semibold' : 'text-on-surface-variant/80'}`}>{entry.start}</span>
+                            <span className={`text-base font-bold leading-none ${isNowMobile ? 'text-primary' : 'text-on-surface-variant'} ${isSkippedMobile ? 'line-through opacity-70' : ''}`}>{hour}</span>
+                            {(hasCustomBell || isModifiedMobile) && (
+                              <span className={`text-[10px] mt-1 ${isNowMobile || isModifiedMobile ? 'text-primary font-semibold' : 'text-on-surface-variant/80'} ${isSkippedMobile ? 'line-through opacity-70' : ''}`}>{entry.start}</span>
                             )}
                           </div>
 
@@ -3964,10 +4007,15 @@ export default function TimetablePage({
                             style={{
                               background: cardBg,
                               color: cardFg,
-                              border: isEmpty ? '1px dashed var(--outline-variant)' : 'none',
+                              border: (isEmpty || isSkippedMobile) ? '1px dashed var(--outline-variant)' : 'none',
                             }}
                           >
-                            {canExpand && (
+                            {isSkippedMobile && (
+                              <span className="inline-flex self-start items-center gap-1 font-mono text-[9.5px] font-bold tracking-[0.06em] px-2 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant uppercase">
+                                SALTATA · {resolvedEntry?.skipLabel}
+                              </span>
+                            )}
+                            {canExpand && !isSkippedMobile && (
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -4005,13 +4053,13 @@ export default function TimetablePage({
                                 </div>
                               </div>
                             ) : (
-                              <div className="font-semibold text-[15px] pr-8 break-words">{slot.subject}</div>
+                              <div className={`font-semibold text-[15px] pr-8 break-words ${isSkippedMobile ? 'line-through opacity-75' : ''}`}>{slot.subject}</div>
                             )}
 
-                            {(hasCustomBell || (!isFree && !isEmpty && slot?.room)) && (
+                            {(hasCustomBell || isModifiedMobile || (!isFree && !isEmpty && slot?.room)) && (
                               <div className="font-mono text-[10.5px] opacity-75 tabular-nums break-words">
-                                {hasCustomBell ? `${entry.start} – ${entry.end}` : ''}
-                                {hasCustomBell && !isFree && !isEmpty && slot?.room ? ' · ' : ''}
+                                {(hasCustomBell || isModifiedMobile) ? `${entry.start} – ${entry.end}` : ''}
+                                {(hasCustomBell || isModifiedMobile) && !isFree && !isEmpty && slot?.room ? ' · ' : ''}
                                 {!isFree && !isEmpty && slot?.room ? slot.room : ''}
                               </div>
                             )}
@@ -4077,6 +4125,8 @@ export default function TimetablePage({
                   const vac = getVacationForDay(day);
                   const dayDate = weekDates[day];
                   const isTodayCol = dayDate === todayStr;
+                  const dayTl = weekTimelines[day];
+                  const hasDayChange = Boolean(dayTl?.hasChange);
                   return (
                     <div
                       key={day}
@@ -4105,6 +4155,23 @@ export default function TimetablePage({
                         >
                           {fromIso(dayDate).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' })}
                         </div>
+                      )}
+                      {hasDayChange && !vac && (
+                        <button
+                          type="button"
+                          onClick={() => setScheduleChangeModal({ dateIso: dayDate, editingChange: dayTl.changes[0] || null })}
+                          className="mt-1 inline-flex items-center gap-0.5 font-mono text-[9.5px] font-bold px-1.5 py-0.5 rounded-full bg-tertiary-container text-on-tertiary-container hover:brightness-95 transition-all tabular-nums"
+                          title="Modifica variazione orario"
+                        >
+                          <Icon name="schedule" size={11} />
+                          <span>
+                            {dayTl.allSkipped
+                              ? 'Annullata'
+                              : dayTl.exitChange
+                                ? `Usc. ${dayTl.effectiveLastBellTime}`
+                                : `Entr. ${dayTl.effectiveFirstBellTime}`}
+                          </span>
+                        </button>
                       )}
                       {vac && (
                         <div
@@ -4159,14 +4226,19 @@ export default function TimetablePage({
                         });
                         const cellSubs = filterCellSubsForWeek(substitutions, {
                           day, hour, weekStartIso: weekBounds.startIso, weekEndIso: weekBounds.endIso,
-                        });
+                        }).filter(s => !isScheduleChangeSub(s));
                         const cellMaterials = slot?.slot_type !== 'free' && slot?.subject
                           ? getMaterialsForSlot({ subject: slot.subject, day, hour, materials })
                           : [];
                         const isOver = dragOver?.day === day && dragOver?.hour === hour;
                         const isDragging = dragFrom?.day === day && dragFrom?.hour === hour;
-                        const dayEntry = hasCustomBell ? getBellEntryForHour(bellCfg, hour, day) : null;
-                        const bellTimeLabel = bellEntry && dayEntry && (dayEntry.start !== bellEntry.start || dayEntry.end !== bellEntry.end)
+                        const dayTl = weekTimelines[day];
+                        const resolvedEntry = dayTl?.entries?.find(e => e.hour === hour);
+                        const dayEntry = resolvedEntry || (hasCustomBell ? getBellEntryForHour(bellCfg, hour, day) : null);
+                        const bellTimeLabel = dayEntry && (
+                          resolvedEntry?.modified
+                          || (bellEntry && (dayEntry.start !== bellEntry.start || dayEntry.end !== bellEntry.end))
+                        )
                           ? `${dayEntry.start}–${dayEntry.end}`
                           : null;
 
@@ -4186,6 +4258,8 @@ export default function TimetablePage({
                             isDragOver={isOver}
                             isDragging={isDragging}
                             isCurrentHour={isCurrentCell}
+                            isSkipped={Boolean(resolvedEntry?.skipped)}
+                            skipLabel={resolvedEntry?.skipLabel || null}
                             vacation={getVacationForDay(day)}
                             onExpand={() => setDetails({
                               day,
@@ -4571,6 +4645,23 @@ export default function TimetablePage({
               else setQuickAdd(action);
             }}
             onNavigate={(targetView) => chooseView(targetView)}
+          />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {scheduleChangeModal && (
+          <ScheduleChangeModal
+            key="schedule-change-modal"
+            initialDate={scheduleChangeModal.dateIso}
+            editingChange={scheduleChangeModal.editingChange}
+            settings={settings}
+            hours={hours}
+            substitutions={substitutions}
+            onClose={() => setScheduleChangeModal(null)}
+            onSave={handleSaveScheduleChange}
+            onDelete={async (id) => {
+              await handleDeleteSub(id);
+            }}
           />
         )}
       </AnimatePresence>
