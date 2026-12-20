@@ -787,64 +787,6 @@ export default function StatsPage({
               </span>
             </button>
           </div>
-
-          {section === 'overview' && (
-            <>
-              <div className="flex items-center p-1 rounded-full bg-surface-container-highest">
-                {[
-                  { id: 'week', label: 'Settimana' },
-                  { id: 'month', label: 'Mese' },
-                ].map(p => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => switchPeriod(p.id)}
-                    className={`relative px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
-                      period === p.id
-                        ? 'text-primary'
-                        : 'text-on-surface-variant hover:text-on-surface'
-                    }`}
-                  >
-                    {period === p.id && (
-                      <SlidingPill layoutId="stats-period-pill" className="absolute inset-0 rounded-full bg-surface-container-lowest shadow-xs" />
-                    )}
-                    <span className="relative z-10">{p.label}</span>
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex items-center gap-1 bg-surface-container-lowest border border-outline-variant rounded-full p-1">
-                <button
-                  type="button"
-                  onClick={() => shiftOffset(-1)}
-                  title="Precedente"
-                  aria-label="Periodo precedente"
-                  className="btn-icon w-8 h-8 min-w-[32px] min-h-[32px]"
-                >
-                  <span className="icon text-[18px]">chevron_left</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={resetOffset}
-                  disabled={offset === 0}
-                  className="font-mono text-xs font-semibold text-on-surface px-2 min-w-[126px] text-center tabular-nums disabled:cursor-default overflow-hidden"
-                >
-                  <DirectionalSlide slideKey={`${period}-${offset}`} direction={rangeDir}>
-                    {range.label}
-                  </DirectionalSlide>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => shiftOffset(1)}
-                  title="Successivo"
-                  aria-label="Periodo successivo"
-                  className="btn-icon w-8 h-8 min-w-[32px] min-h-[32px]"
-                >
-                  <span className="icon text-[18px]">chevron_right</span>
-                </button>
-              </div>
-            </>
-          )}
         </div>
       </div>
 
@@ -1502,6 +1444,63 @@ export default function StatsPage({
         </div>
       ) : (
         <>
+          {/* Period Switch & Week/Month Navigator (placed directly below the section selector) */}
+          <div className="flex flex-wrap items-center justify-start sm:justify-end gap-3 mb-5" data-testid="stats-period-bar">
+            <div className="flex items-center p-1 rounded-full bg-surface-container-highest">
+              {[
+                { id: 'week', label: 'Settimana' },
+                { id: 'month', label: 'Mese' },
+              ].map(p => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => switchPeriod(p.id)}
+                  className={`relative px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
+                    period === p.id
+                      ? 'text-primary'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  {period === p.id && (
+                    <SlidingPill layoutId="stats-period-pill" className="absolute inset-0 rounded-full bg-surface-container-lowest shadow-xs" />
+                  )}
+                  <span className="relative z-10">{p.label}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1 bg-surface-container-lowest border border-outline-variant rounded-full p-1">
+              <button
+                type="button"
+                onClick={() => shiftOffset(-1)}
+                title="Precedente"
+                aria-label="Periodo precedente"
+                className="btn-icon w-8 h-8 min-w-[32px] min-h-[32px]"
+              >
+                <span className="icon text-[18px]">chevron_left</span>
+              </button>
+              <button
+                type="button"
+                onClick={resetOffset}
+                disabled={offset === 0}
+                className="font-mono text-xs font-semibold text-on-surface px-2 min-w-[126px] text-center tabular-nums disabled:cursor-default overflow-hidden"
+              >
+                <DirectionalSlide slideKey={`${period}-${offset}`} direction={rangeDir}>
+                  {range.label}
+                </DirectionalSlide>
+              </button>
+              <button
+                type="button"
+                onClick={() => shiftOffset(1)}
+                title="Successivo"
+                aria-label="Periodo successivo"
+                className="btn-icon w-8 h-8 min-w-[32px] min-h-[32px]"
+              >
+                <span className="icon text-[18px]">chevron_right</span>
+              </button>
+            </div>
+          </div>
+
           {/* 2x2 Mobile / 4-col Desktop KPI Grid */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <KpiCard
