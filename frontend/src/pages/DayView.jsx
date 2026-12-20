@@ -393,45 +393,62 @@ export default function DayView({
         </div>
       </div>
 
-      {activeVacation && (
-        <div
-          className="rounded-2xl p-4 sm:p-5 mb-6 flex items-center gap-3.5 border border-outline-variant"
-          style={{
-            background: `color-mix(in srgb, ${activeVacation.color} 14%, var(--surface-container-lowest))`,
-          }}
-        >
-          <span className="text-3xl">🏖️</span>
-          <div>
-            <div
-              className="font-mono text-[10px] font-bold tracking-[0.1em] mb-0.5"
-              style={{ color: activeVacation.color }}
-            >
-              VACANZA IN CORSO
-            </div>
-            <div className="font-display font-bold text-base" style={{ color: activeVacation.color }}>
-              {activeVacation.name}
-            </div>
-            <div className="font-mono text-[11px] text-on-surface-variant mt-0.5">
-              fino al {new Date(activeVacation.end_date + 'T00:00:00').toLocaleDateString('it-IT', { day: '2-digit', month: 'long' })}
+      <DirectionalSlide
+        slideKey={`day-content-${mode}-${isSchoolDay ? 'school' : 'off'}`}
+        direction={isToday ? -1 : 1}
+      >
+        {activeVacation && (
+          <div
+            className="rounded-2xl p-4 sm:p-5 mb-6 flex items-center gap-3.5 border border-outline-variant"
+            style={{
+              background: `color-mix(in srgb, ${activeVacation.color} 14%, var(--surface-container-lowest))`,
+            }}
+          >
+            <span className="text-3xl">🏖️</span>
+            <div>
+              <div
+                className="font-mono text-[10px] font-bold tracking-[0.1em] mb-0.5"
+                style={{ color: activeVacation.color }}
+              >
+                VACANZA IN CORSO
+              </div>
+              <div className="font-display font-bold text-base" style={{ color: activeVacation.color }}>
+                {activeVacation.name}
+              </div>
+              <div className="font-mono text-[11px] text-on-surface-variant mt-0.5">
+                fino al {new Date(activeVacation.end_date + 'T00:00:00').toLocaleDateString('it-IT', { day: '2-digit', month: 'long' })}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {!isSchoolDay ? (
-        <div className="rounded-3xl bg-surface-container-low border border-outline-variant py-14 px-6 text-center max-w-xl mx-auto">
-          <div className="text-4xl mb-3">🎉</div>
-          <div className="font-display font-bold text-lg text-on-surface mb-1">
-            {isToday ? 'Oggi non si va a scuola' : 'Domani non si va a scuola'}
+        {!isSchoolDay ? (
+          <div
+            data-testid="dayview-off-card"
+            className="rounded-3xl bg-surface-container-low border border-outline-variant py-14 px-6 text-center max-w-xl mx-auto"
+          >
+            <motion.div
+              className="text-4xl mb-3 inline-block"
+              initial={{ scale: 0.72, rotate: -10, opacity: 0 }}
+              animate={{ scale: 1, rotate: 0, opacity: 1 }}
+              transition={SPRING_SNAPPY}
+            >
+              🎉
+            </motion.div>
+            <div className="font-display font-bold text-lg text-on-surface mb-1">
+              {isToday ? 'Oggi non si va a scuola' : 'Domani non si va a scuola'}
+            </div>
+            <div className="text-sm text-on-surface-variant">
+              {name} non è tra i giorni scolastici configurati.
+            </div>
           </div>
-          <div className="text-sm text-on-surface-variant">
-            {name} non è tra i giorni scolastici configurati.
-          </div>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
-          {/* Left Column on Desktop (and First on Mobile): Vertical Timeline */}
-          <DirectionalSlide slideKey={`timeline-${mode}`} direction={isToday ? -1 : 1} className="lg:col-span-7 flex flex-col gap-2.5">
+        ) : (
+          <div
+            data-testid="dayview-school-grid"
+            className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start"
+          >
+            {/* Left Column on Desktop (and First on Mobile): Vertical Timeline */}
+            <div className="lg:col-span-7 flex flex-col gap-2.5">
             {hours.map((hour, idx) => {
               const slot = getSlot(hour);
               const cellNotes = getCellNotes(hour);
@@ -700,23 +717,24 @@ export default function DayView({
                 </Fragment>
               );
             })}
-          </DirectionalSlide>
-
-          {/* Mobile bottom widgets: Backpack (hidden once done) then Bell Banner */}
-          {(mobileBackpackSection || bellBanner) && (
-            <div className="lg:hidden space-y-4">
-              {mobileBackpackSection}
-              {bellBanner}
             </div>
-          )}
 
-          {/* Right Column on Desktop: Sticky Bell Countdown + Backpack */}
-          <div className="hidden lg:flex lg:col-span-5 flex-col gap-5 sticky top-20">
-            {bellBanner}
-            {backpackSection}
+            {/* Mobile bottom widgets: Backpack (hidden once done) then Bell Banner */}
+            {(mobileBackpackSection || bellBanner) && (
+              <div className="lg:hidden space-y-4">
+                {mobileBackpackSection}
+                {bellBanner}
+              </div>
+            )}
+
+            {/* Right Column on Desktop: Sticky Bell Countdown + Backpack */}
+            <div className="hidden lg:flex lg:col-span-5 flex-col gap-5 sticky top-20">
+              {bellBanner}
+              {backpackSection}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </DirectionalSlide>
     </div>
   );
 }
