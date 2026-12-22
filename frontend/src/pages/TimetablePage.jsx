@@ -3136,7 +3136,7 @@ export default function TimetablePage({
       markMutated();
       try {
         const res = await api.post(`/timetable/notes/${noteId}/attachments`, fd, {
-          timeout: 60000,
+          timeout: 120000,
         });
         if (res.data?.attachment) {
           uploaded.push(res.data.attachment);

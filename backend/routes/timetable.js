@@ -20,7 +20,7 @@ async function readMultipartFile(req, maxBytes) {
   for await (const chunk of req) {
     total += chunk.length;
     if (total > maxBytes + 512 * 1024) {
-      return { error: 'File troppo grande (massimo 10 MB per allegato).', status: 413 };
+      return { error: 'File troppo grande (massimo 30 MB per allegato).', status: 413 };
     }
     chunks.push(chunk);
   }
@@ -430,7 +430,7 @@ router.post('/notes/:id/attachments', async (req, res) => {
 
     const buffer = Buffer.from(await file.arrayBuffer());
     if (buffer.length <= 0 || buffer.length > MAX_FILE_BYTES) {
-      return res.status(400).json({ error: 'File non valido o superiore a 10 MB.' });
+      return res.status(400).json({ error: 'File non valido o superiore a 30 MB.' });
     }
 
     const storageKey = `${req.user.id}/${crypto.randomBytes(16).toString('hex')}`;

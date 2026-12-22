@@ -1,7 +1,7 @@
 // Pure frontend helpers for task/note file attachments, validation, compression, and previews.
 
-export const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
-export const MAX_FILES_PER_NOTE = 5;
+export const MAX_FILE_BYTES = 30 * 1024 * 1024; // 30 MB
+export const MAX_FILES_PER_NOTE = 15;
 export const RETENTION_DAYS = 10;
 export const STORAGE_WARNING_BYTES = 8 * 1000 * 1000 * 1000; // 8 GB
 export const STORAGE_LIMIT_BYTES = 10 * 1000 * 1000 * 1000; // 10 GB

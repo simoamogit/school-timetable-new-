@@ -58,7 +58,7 @@ export default function FilePreviewModal({ attachment, onClose, onDelete }) {
       try {
         const res = await api.get(`/timetable/attachments/${attachment.id}`, {
           responseType: 'blob',
-          timeout: 60000,
+          timeout: 120000,
         });
         if (cancelled) return;
 

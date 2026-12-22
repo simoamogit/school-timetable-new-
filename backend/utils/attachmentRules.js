@@ -1,7 +1,7 @@
 // Shared attachment validation & header helpers for Express backend and Cloudflare Worker.
 
-const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB per file
-const MAX_FILES_PER_NOTE = 5;
+const MAX_FILE_BYTES = 30 * 1024 * 1024; // 30 MB per file (safe ceiling for Worker Free 128 MB RAM with multipart)
+const MAX_FILES_PER_NOTE = 15;
 const MAX_USER_STORAGE_BYTES = 500 * 1024 * 1024; // 500 MB per account
 const RETENTION_DAYS = 10; // Auto-delete completed tasks and their attachments after 10 days
 // Use decimal GB (10^9) matching cloud billing units so the 8 GB warning triggers conservatively before 10 GiB too.
@@ -112,7 +112,7 @@ function validateAttachmentMeta({
     return { ok: false, error: 'File vuoto o non valido.' };
   }
   if (size > MAX_FILE_BYTES) {
-    return { ok: false, error: 'File troppo grande (massimo 10 MB per allegato).' };
+    return { ok: false, error: 'File troppo grande (massimo 30 MB per allegato).' };
   }
   if (existingNoteCount >= MAX_FILES_PER_NOTE) {
     return { ok: false, error: `Puoi allegare al massimo ${MAX_FILES_PER_NOTE} file per attività.` };

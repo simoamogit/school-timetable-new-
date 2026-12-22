@@ -527,7 +527,7 @@ timetableRouter.post('/notes/:id/attachments', async (c) => {
 
   const contentLength = Number(c.req.header('content-length') || 0);
   if (contentLength > MAX_FILE_BYTES + 512 * 1024) {
-    return c.json({ error: 'File troppo grande (massimo 10 MB per allegato).' }, 413);
+    return c.json({ error: 'File troppo grande (massimo 30 MB per allegato).' }, 413);
   }
 
   try {
@@ -567,7 +567,7 @@ timetableRouter.post('/notes/:id/attachments', async (c) => {
 
     const buffer = await file.arrayBuffer();
     if (buffer.byteLength <= 0 || buffer.byteLength > MAX_FILE_BYTES) {
-      return c.json({ error: 'File non valido o superiore a 10 MB.' }, 400);
+      return c.json({ error: 'File non valido o superiore a 30 MB.' }, 400);
     }
 
     const storageKey = `${user.id}/${randomHex(16)}`;

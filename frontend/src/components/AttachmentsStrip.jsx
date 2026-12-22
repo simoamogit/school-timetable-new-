@@ -207,7 +207,7 @@ export default function AttachmentsStrip({
 
       {!compact && totalCount === 0 && (
         <div className="text-[11px] text-on-surface-variant">
-          Foto (jpg, png, webp, jfif...), PDF, Word, PowerPoint, Excel, CSV o testo (max 10 MB · rimossi automaticamente 10 gg dopo il completamento).
+          Foto (jpg, png, webp, jfif...), PDF, Word, PowerPoint, Excel, CSV o testo (max 30 MB · rimossi automaticamente 10 gg dopo il completamento).
         </div>
       )}
     </div>
