@@ -43,9 +43,9 @@ id = "79c2adf26ba84e12928dd202af35ccb6"
 # 2. Decommenta le 3 righe qui sotto (oppure aggiungi il binding dalla dashboard:
 #    Workers -> school-timetable-api -> Settings -> Bindings -> R2 bucket):
 # ─────────────────────────────────────────────────────────────────────────────
-# [[r2_buckets]]
-# binding = "ATTACHMENTS_BUCKET"
-# bucket_name = "school-timetable-attachments"
+[[r2_buckets]]
+binding = "ATTACHMENTS_BUCKET"
+bucket_name = "school-timetable-attachments"
 
 # Segreti da impostare con `npx wrangler secret put <NOME>`:
 # - JWT_SECRET       (consigliato usare lo STESSO valore di Render così nessuno viene sloggato)
