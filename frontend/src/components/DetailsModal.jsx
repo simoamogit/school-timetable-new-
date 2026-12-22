@@ -2,6 +2,8 @@ import { useMemo } from 'react';
 import { fromIso, todayIso, TASK_KINDS, isTask } from '../utils/dates.js';
 import { getMaterialsForSlot, normalizeSubject } from '../utils/materials.js';
 import { getNoteSubject } from '../utils/tasks.js';
+import { groupAttachmentsByNote } from '../utils/attachments.js';
+import AttachmentsStrip from './AttachmentsStrip.jsx';
 import { CheckPop, ModalOverlay, ModalPanel } from './motion.jsx';
 
 function whenLabel(iso) {
@@ -15,9 +17,10 @@ const dateText = iso => fromIso(iso).toLocaleDateString('it-IT', { weekday: 'lon
 
 // Vista ingrandita di tutto ciò che riguarda una cella (o una cella in una data precisa):
 // supplenze, verifiche, compiti e note, con testo grande e leggibile a colpo d'occhio.
-export default function DetailsModal({ day, hour, iso = null, weekRange = null, slots, notes, substitutions, materials = [], onClose, onToggleTask, onEdit, onEditNote }) {
+export default function DetailsModal({ day, hour, iso = null, weekRange = null, slots, notes, attachments = [], substitutions, materials = [], onClose, onToggleTask, onEdit, onEditNote, onPreviewAttachment }) {
   const slot = slots.find(s => s.day === day && s.hour === hour);
   const title = slot?.slot_type === 'free' ? 'Ora libera' : slot?.subject || 'Cella vuota';
+  const attachmentsByNote = useMemo(() => groupAttachmentsByNote(attachments), [attachments]);
 
   const { subs, tasks, plain, done, cellMaterials } = useMemo(() => {
     const byDate = (a, b) => (a.note_date || '9999').localeCompare(b.note_date || '9999');
@@ -90,6 +93,11 @@ export default function DetailsModal({ day, hour, iso = null, weekRange = null, 
           {n.note_date && (
             <div style={{ fontSize: 14, marginTop: 6, opacity: 0.85, textTransform: 'capitalize' }}>{dateText(n.note_date)}</div>
           )}
+          <AttachmentsStrip
+            compact
+            attachments={attachmentsByNote.get(Number(n.id)) || []}
+            onPreview={onPreviewAttachment}
+          />
         </div>
         {onEditNote && (
           <button
@@ -152,6 +160,11 @@ export default function DetailsModal({ day, hour, iso = null, weekRange = null, 
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 20, lineHeight: 1.35, wordBreak: 'break-word' }}>{n.content}</div>
                 {n.note_date && <div style={{ fontSize: 14, marginTop: 6, color: 'var(--text3)', textTransform: 'capitalize' }}>{dateText(n.note_date)}</div>}
+                <AttachmentsStrip
+                  compact
+                  attachments={attachmentsByNote.get(Number(n.id)) || []}
+                  onPreview={onPreviewAttachment}
+                />
               </div>
               {onEditNote && (
                 <button

@@ -10,6 +10,9 @@ import DetailsModal from '../components/DetailsModal.jsx';
 import AssistantModal from '../components/AssistantModal.jsx';
 import QuickSearchModal from '../components/QuickSearchModal.jsx';
 import ScheduleChangeModal from '../components/ScheduleChangeModal.jsx';
+import FilePreviewModal from '../components/FilePreviewModal.jsx';
+import AttachmentsStrip from '../components/AttachmentsStrip.jsx';
+import { formatStorageGB, RETENTION_DAYS, STORAGE_WARNING_BYTES, STORAGE_LIMIT_BYTES } from '../utils/attachments.js';
 import GoogleSignInButton from '../components/GoogleSignInButton.jsx';
 import { resolveGoogleClientId } from '../utils/googleGsi.js';
 import { addDays, fromIso, todayIso, toIso, autoDayView, isSmallScreen, TASK_KINDS, isTask } from '../utils/dates.js';
@@ -385,9 +388,10 @@ function VacationModal({ onClose, onSave, existing }) {
 }
 
 // ─── CellModal ────────────────────────────────────────────────────────────────
-function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [], defaultDate = null, isLocked, notes, substitutions, materials = [],
+function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [], defaultDate = null, isLocked, notes, attachments = [], substitutions, materials = [],
   settings = null, vacations = [], packedItems = [], extraHours = 0, initialTab,
   initialEditNoteId = null, onClose, onSave, onDelete, onAddNote, onEditNote, onDeleteNote, onToggleTask,
+  onUploadAttachments, onDeleteAttachment, onPreviewAttachment,
   onAddSub, onEditSub, onDeleteSub, onAddMaterial, onUpdateMaterial, onDeleteMaterial, onTogglePack }) {
   const confirmDialog = useConfirm();
 
@@ -427,6 +431,7 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
   const [noteDate, setNoteDate] = useState('');
   const [noteKind, setNoteKind] = useState('note');
   const [noteTargetHour, setNoteTargetHour] = useState(cell.hour);
+  const [notePendingFiles, setNotePendingFiles] = useState([]);
   const [showCompletedNotes, setShowCompletedNotes] = useState(false);
 
   const [editingNoteId, setEditingNoteId] = useState(() => initialEditTarget?.id || null);
@@ -750,7 +755,7 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
 
   const addNote = async () => {
     if (!noteContent.trim() || !addDateOk) return;
-    await onAddNote({
+    const newId = await onAddNote({
       day: resolvedAddDay,
       hour: resolvedAddHour,
       content: noteContent.trim(),
@@ -758,8 +763,16 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
       kind: noteKind,
       subject: cell.subject || null,
     });
+    if (newId && notePendingFiles.length > 0 && onUploadAttachments) {
+      try {
+        await onUploadAttachments(newId, notePendingFiles);
+      } catch {
+        // Error snackbar handled in parent
+      }
+    }
     setNoteContent('');
     setNoteDate('');
+    setNotePendingFiles([]);
     setNoteTargetHour(cell.hour);
   };
 
@@ -1108,6 +1121,13 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                   </div>
                 )}
               </div>
+              <div style={{ marginBottom: 'var(--space-150)' }}>
+                <AttachmentsStrip
+                  pendingFiles={notePendingFiles}
+                  onAddPending={(files) => setNotePendingFiles(prev => [...prev, ...files])}
+                  onRemovePending={(idx) => setNotePendingFiles(prev => prev.filter((_, i) => i !== idx))}
+                />
+              </div>
               <button className="btn-primary" onClick={addNote} disabled={!noteContent.trim() || !addDateOk}
                 style={{ width: '100%', marginBottom: 'var(--space-200)', padding: 12 }}>
                 {noteKind === 'note' ? 'Aggiungi nota' : `Aggiungi ${TASK_KINDS[noteKind].label.toLowerCase()}`}
@@ -1191,6 +1211,14 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                             )}
                           </div>
                         )}
+                        <div style={{ marginTop: 10 }}>
+                          <AttachmentsStrip
+                            attachments={attachments.filter(a => Number(a.note_id) === Number(n.id))}
+                            onPreview={onPreviewAttachment}
+                            onUploadFiles={onUploadAttachments ? (files) => onUploadAttachments(n.id, files) : undefined}
+                            onDelete={onDeleteAttachment}
+                          />
+                        </div>
                         <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
                           <button className="btn-ghost" onClick={() => setEditingNoteId(null)}
                             style={{ flex: 1, padding: '7px' }}>Annulla</button>
@@ -1211,10 +1239,15 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
                             )}
                           </button>
                         )}
-                        <div style={{ flex: 1 }}>
+                        <div style={{ flex: 1, minWidth: 0 }}>
                           {isTask(n) && <span className={`kind-tag ${n.kind}`}>{TASK_KINDS[n.kind].short}</span>}
                           <p style={{ textDecoration: isTask(n) && n.done ? 'line-through' : 'none', marginTop: isTask(n) ? 4 : 0, color: 'inherit' }}>{n.content}</p>
                           {n.note_date && <span className="meta">{new Date(n.note_date + 'T00:00:00').toLocaleDateString('it-IT')}</span>}
+                          <AttachmentsStrip
+                            compact
+                            attachments={attachments.filter(a => Number(a.note_id) === Number(n.id))}
+                            onPreview={onPreviewAttachment}
+                          />
                         </div>
                         <div className="note-card-actions">
                           <button className="btn-edit" onClick={() => startEditNote(n)} title="Modifica">
@@ -1816,6 +1849,7 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
   theme, onThemeChange, fileRef, hiddenHours, onRestoreHour, avatarColor, onAvatarColorChange,
   shareToken, onCreateShare, onDeleteShare, onLogout,
   vacations, onAddVacation, onEditVacation, onDeleteVacation,
+  storageStats = null,
   initialTab = 'general', bellSchedule = [], schoolDays = [], maxHour = 6, onSaveBellSchedule }) {
   const confirmDialog = useConfirm();
   const showSnackbar = useSnackbar();
@@ -2229,6 +2263,57 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
                   </div>
                 )}
               </div>
+
+              {(() => {
+                const used = Number(storageStats?.totalBytes || 0);
+                const limit = Number(storageStats?.limitBytes || STORAGE_LIMIT_BYTES);
+                const warn = Number(storageStats?.warningBytes || STORAGE_WARNING_BYTES);
+                const retention = Number(storageStats?.retentionDays || RETENTION_DAYS);
+                const pct = Math.min(100, Math.round((used / limit) * 1000) / 10);
+                const isLimit = Boolean(storageStats?.isLimitReached || used >= limit);
+                const isWarn = Boolean(storageStats?.isWarning || used >= warn);
+                return (
+                  <div
+                    data-testid="settings-storage-card"
+                    className={`rounded-2xl border p-3.5 mb-4 ${
+                      isLimit
+                        ? 'bg-error-container/25 border-error/50'
+                        : isWarn
+                          ? 'bg-warning/10 border-warning/50'
+                          : 'bg-surface-container-low border-outline-variant'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="font-mono text-[10.5px] font-bold tracking-[0.08em] uppercase text-on-surface-variant">
+                        Spazio allegati (R2)
+                      </span>
+                      <span className={`font-mono text-[11px] font-bold tabular-nums ${
+                        isLimit ? 'text-error' : isWarn ? 'text-warning' : 'text-on-surface'
+                      }`}>
+                        {formatStorageGB(used)} / {formatStorageGB(limit)}
+                      </span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-surface-container-highest overflow-hidden mb-2">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          isLimit ? 'bg-error' : isWarn ? 'bg-warning' : 'bg-primary'
+                        }`}
+                        style={{ width: `${Math.max(used > 0 ? 1.5 : 0, pct)}%` }}
+                      />
+                    </div>
+                    <div className="text-[11.5px] text-on-surface-variant leading-snug">
+                      I compiti completati e i relativi allegati vengono cancellati automaticamente dopo <strong>{retention} giorni</strong> dal completamento (quelli ancora da fare restano salvati). Avviso a 8 GB, blocco a 10 GB.
+                    </div>
+                    {isWarn && (
+                      <div className={`mt-2 text-[11.5px] font-semibold ${isLimit ? 'text-error' : 'text-warning'}`}>
+                        {isLimit
+                          ? 'Limite di 10 GB raggiunto: nuovi caricamenti bloccati. Elimina qualche allegato o attendi la pulizia automatica.'
+                          : 'Attenzione: hai superato gli 8 GB di spazio. Elimina gli allegati non più utili per restare gratuito.'}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <button onClick={onExport} className="btn-ghost" style={{ justifyContent: 'flex-start', display: 'flex', alignItems: 'center', gap: 10, padding: 12 }}>
@@ -2744,6 +2829,9 @@ export default function TimetablePage({
   const [settings, setSettings] = useState(() => initialData?.settings || null);
   const [slots, setSlots] = useState(() => initialData?.slots || []);
   const [notes, setNotes] = useState(() => initialData?.notes || []);
+  const [attachments, setAttachments] = useState(() => initialData?.attachments || []);
+  const [storageStats, setStorageStats] = useState(() => initialData?.storageStats || null);
+  const [previewAttachment, setPreviewAttachment] = useState(null);
   const [substitutions, setSubstitutions] = useState(() => initialData?.substitutions || []);
   const [selectedCell, setSelectedCell] = useState(null);
   const [modalInitialTab, setModalInitialTab] = useState(null);
@@ -2844,6 +2932,8 @@ export default function TimetablePage({
     setAvatarColor(s.avatarColor || SUBJECT_COLORS[0]);
     setSlots(data.slots || []);
     setNotes(data.notes || []);
+    setAttachments(data.attachments || []);
+    if (data.storageStats !== undefined) setStorageStats(data.storageStats || null);
     setSubstitutions(data.substitutions || []);
     setVacations(data.vacations || []);
     setMaterials(data.materials || []);
@@ -2895,6 +2985,8 @@ export default function TimetablePage({
       settings: { ...settings, locked: isLocked, hiddenHours, avatarColor, theme },
       slots,
       notes,
+      attachments,
+      storageStats,
       substitutions,
       vacations,
       materials,
@@ -2903,13 +2995,17 @@ export default function TimetablePage({
       absences,
       shareToken,
     });
-  }, [user?.username, settings, isLocked, hiddenHours, avatarColor, theme, slots, notes, substitutions, vacations, materials, packedItems, grades, absences, shareToken]);
+  }, [user?.username, settings, isLocked, hiddenHours, avatarColor, theme, slots, notes, attachments, storageStats, substitutions, vacations, materials, packedItems, grades, absences, shareToken]);
 
   useEffect(() => {
     const handler = (e) => {
       const tag = e.target.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.key === 'Escape') {
+        if (previewAttachment) {
+          setPreviewAttachment(null);
+          return;
+        }
         setSelectedCell(null);
         setShowSettings(false);
         setFabOpen(false);
@@ -2925,7 +3021,7 @@ export default function TimetablePage({
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [selectedCell, showAssistant, assistantMode]);
+  }, [selectedCell, showAssistant, assistantMode, previewAttachment]);
 
   const getSlot = (day, hour) => slots.find(s => s.day === day && s.hour === hour);
 
@@ -2986,6 +3082,7 @@ export default function TimetablePage({
     setNotes(prev => [...prev, { ...data, kind: data.kind || 'note', done: false, id: res.data.id, created_at: new Date().toISOString() }]);
     const kindLabel = data.kind === 'test' ? 'Verifica aggiunta' : data.kind === 'homework' ? 'Compito aggiunto' : 'Nota aggiunta';
     showSnackbar(data.day && data.hour ? `${kindLabel} su ${data.day} (${data.hour}ª ora)` : kindLabel, snackbarWeekOpts(data.note_date));
+    return res.data.id;
   };
 
   const handleEditNote = async (id, data) => {
@@ -3017,15 +3114,62 @@ export default function TimetablePage({
   const handleDeleteNote = async (id) => {
     markMutated();
     const target = notes.find(n => n.id === id);
-    await api.delete(`/timetable/notes/${id}`);
+    const delRes = await api.delete(`/timetable/notes/${id}`);
     markMutated();
     setNotes(prev => prev.filter(n => n.id !== id));
+    setAttachments(prev => prev.filter(a => Number(a.note_id) !== Number(id)));
+    if (delRes?.data?.storageStats) setStorageStats(delRes.data.storageStats);
     const msg = target?.kind === 'test'
       ? 'Verifica eliminata'
       : target?.kind === 'homework'
         ? 'Compito eliminato'
         : 'Nota eliminata';
     showSnackbar(msg);
+  };
+
+  const handleUploadAttachments = async (noteId, files = []) => {
+    if (!noteId || !files.length) return [];
+    const uploaded = [];
+    for (const file of files) {
+      const fd = new FormData();
+      fd.append('file', file, file.name);
+      markMutated();
+      try {
+        const res = await api.post(`/timetable/notes/${noteId}/attachments`, fd, {
+          timeout: 60000,
+        });
+        if (res.data?.attachment) {
+          uploaded.push(res.data.attachment);
+          setAttachments(prev => [...prev, res.data.attachment]);
+        }
+        if (res.data?.storageStats) {
+          setStorageStats(res.data.storageStats);
+        }
+      } catch (err) {
+        const msg = err?.response?.data?.error || 'Errore nel caricamento dell\'allegato';
+        showSnackbar(msg);
+        throw err;
+      } finally {
+        markMutated();
+      }
+    }
+    if (uploaded.length > 0) {
+      showSnackbar(uploaded.length === 1 ? 'Allegato aggiunto' : `${uploaded.length} allegati aggiunti`);
+    }
+    return uploaded;
+  };
+
+  const handleDeleteAttachment = async (attId) => {
+    markMutated();
+    try {
+      const delRes = await api.delete(`/timetable/attachments/${attId}`);
+      markMutated();
+      setAttachments(prev => prev.filter(a => Number(a.id) !== Number(attId)));
+      if (delRes?.data?.storageStats) setStorageStats(delRes.data.storageStats);
+      showSnackbar('Allegato eliminato');
+    } catch (err) {
+      showSnackbar(err?.response?.data?.error || 'Errore nella rimozione dell\'allegato');
+    }
   };
 
   const handleAddSub = async (data, opts = {}) => {
@@ -3651,6 +3795,44 @@ export default function TimetablePage({
 
       {/* Main Content */}
       <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-5 pb-32 lg:pb-12">
+        {storageStats?.isWarning && (
+          <div
+            role="alert"
+            data-testid="r2-storage-warning-banner"
+            className={`mb-4 rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 ${
+              storageStats.isLimitReached
+                ? 'bg-error-container/30 border-error/50 text-on-surface'
+                : 'bg-warning/10 border-warning/50 text-on-surface'
+            }`}
+          >
+            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <span className={`icon text-[20px] shrink-0 mt-0.5 ${
+                storageStats.isLimitReached ? 'text-error' : 'text-warning'
+              }`}>
+                {storageStats.isLimitReached ? 'error' : 'warning'}
+              </span>
+              <div className="text-xs sm:text-[13px] leading-snug">
+                <div className="font-bold">
+                  {storageStats.isLimitReached
+                    ? `Spazio gratuito allegati esaurito (${formatStorageGB(storageStats.totalBytes)} / ${formatStorageGB(storageStats.limitBytes)})`
+                    : `Attenzione: hai superato gli 8 GB di allegati (${formatStorageGB(storageStats.totalBytes)} / ${formatStorageGB(storageStats.limitBytes)})`}
+                </div>
+                <div className="text-on-surface-variant mt-0.5">
+                  {storageStats.isLimitReached
+                    ? `Nuovi caricamenti bloccati per evitare costi extra su Cloudflare R2. Elimina qualche file o segna come completate le attività vecchie (rimosse dopo ${storageStats.retentionDays || RETENTION_DAYS} gg).`
+                    : `Per restare nel piano gratuito di Cloudflare R2 elimina i file non più utili o segna come completate le attività vecchie (rimosse dopo ${storageStats.retentionDays || RETENTION_DAYS} gg).`}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => { setSettingsTab('general'); setShowSettings(true); }}
+              className="btn-tonal px-3 py-1.5 text-xs min-h-[34px] shrink-0"
+            >
+              Dettagli spazio
+            </button>
+          </div>
+        )}
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={view === 'today' || view === 'tomorrow' ? 'day' : view}
@@ -3666,6 +3848,7 @@ export default function TimetablePage({
             settings={settings}
             slots={slots}
             notes={notes}
+            attachments={attachments}
             substitutions={substitutions}
             vacations={vacations}
             hiddenHours={hiddenHours}
@@ -3680,6 +3863,7 @@ export default function TimetablePage({
             onOpenBellSettings={() => { setSettingsTab('hours'); setShowSettings(true); }}
             onOpenScheduleChange={(dateIso, editingChange = null) => setScheduleChangeModal({ dateIso, editingChange })}
             onDeleteScheduleChange={(id) => handleDeleteSub(id)}
+            onPreviewAttachment={setPreviewAttachment}
             onExpand={(day, hour, iso) => setDetails({ day, hour, iso })}
           />
         ) : view === 'tasks' ? (
@@ -3687,6 +3871,7 @@ export default function TimetablePage({
             settings={settings}
             slots={slots}
             notes={notes}
+            attachments={attachments}
             hiddenHours={hiddenHours}
             extraHours={extraHours}
             onToggleTask={handleToggleTask}
@@ -3694,6 +3879,7 @@ export default function TimetablePage({
             onEditNote={n => setQuickEditTask(n)}
             onRescheduleNote={handleEditNote}
             onDeleteNote={handleDeleteNote}
+            onPreviewAttachment={setPreviewAttachment}
           />
         ) : view === 'backpack' ? (
           <BackpackPage
@@ -4479,10 +4665,11 @@ export default function TimetablePage({
           <DetailsModal
             key={`details-${details.day}-${details.hour}-${details.iso || ''}`}
             day={details.day} hour={details.hour} iso={details.iso} weekRange={details.weekRange || null}
-            slots={slots} notes={notes} substitutions={substitutions} materials={materials}
+            slots={slots} notes={notes} attachments={attachments} substitutions={substitutions} materials={materials}
             onClose={() => setDetails(null)}
             onToggleTask={handleToggleTask}
             onEditNote={n => { setDetails(null); setQuickEditTask(n); }}
+            onPreviewAttachment={setPreviewAttachment}
             onEdit={() => { const { day, hour } = details; setDetails(null); openCell(day, hour, 'notes'); }}
           />
         )}
@@ -4501,10 +4688,14 @@ export default function TimetablePage({
             hours={hours}
             hiddenHours={hiddenHours}
             slots={slots}
+            attachments={attachments}
             onClose={() => { setQuickAdd(null); setQuickEditTask(null); }}
             onAdd={handleAddNote}
             onEdit={handleEditNote}
             onDelete={handleDeleteNote}
+            onUploadAttachments={handleUploadAttachments}
+            onDeleteAttachment={handleDeleteAttachment}
+            onPreviewAttachment={setPreviewAttachment}
           />
         )}
       </AnimatePresence>
@@ -4521,6 +4712,7 @@ export default function TimetablePage({
             defaultDate={weekOffset > 0 ? weekDates[selectedCell.day] : todayIso()}
             isLocked={isLocked}
             notes={notes}
+            attachments={attachments}
             substitutions={substitutions}
             materials={materials}
             settings={settings}
@@ -4536,6 +4728,9 @@ export default function TimetablePage({
             onEditNote={handleEditNote}
             onDeleteNote={handleDeleteNote}
             onToggleTask={handleToggleTask}
+            onUploadAttachments={handleUploadAttachments}
+            onDeleteAttachment={handleDeleteAttachment}
+            onPreviewAttachment={setPreviewAttachment}
             onAddSub={handleAddSub}
             onEditSub={handleEditSub}
             onDeleteSub={handleDeleteSub}
@@ -4543,6 +4738,17 @@ export default function TimetablePage({
             onUpdateMaterial={handleUpdateMaterial}
             onDeleteMaterial={handleDeleteMaterial}
             onTogglePack={handleTogglePack}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {previewAttachment && (
+          <FilePreviewModal
+            key={`preview-${previewAttachment.id}`}
+            attachment={previewAttachment}
+            onClose={() => setPreviewAttachment(null)}
+            onDelete={handleDeleteAttachment}
           />
         )}
       </AnimatePresence>
@@ -4572,6 +4778,7 @@ export default function TimetablePage({
             onAddVacation={handleAddVacation}
             onEditVacation={handleEditVacation}
             onDeleteVacation={handleDeleteVacation}
+            storageStats={storageStats}
             initialTab={settingsTab}
             bellSchedule={settings?.bellSchedule || []}
             schoolDays={days}

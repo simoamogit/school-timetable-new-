@@ -1,12 +1,20 @@
 // worker/src/routes/timetable.js
 import { Hono } from 'hono';
 import timetableData from '../../../backend/utils/timetableData.js';
+import attachmentRules from '../../../backend/utils/attachmentRules.js';
 import gradeMath from '../../../backend/utils/gradeMath.js';
 import { randomHex, resolveJwtSecret, verifyJwt } from '../crypto.js';
 import { createAuthMiddleware, createRateLimit } from '../rateLimit.js';
 
-const { parseBellSchedule, fetchTimetableBundle, todayIsoRome } = timetableData;
+const { parseBellSchedule, cleanupExpired, fetchTimetableBundle, fetchGlobalAttachmentStats, todayIsoRome } = timetableData;
+const { validateAttachmentMeta, safeContentDisposition, toPublicAttachment, buildStorageStats, MAX_FILE_BYTES } = attachmentRules;
 const { normalizeGradeValue } = gradeMath;
+
+async function deleteR2Objects(bucket, keys = []) {
+  if (!bucket || !Array.isArray(keys) || keys.length === 0) return;
+  const unique = [...new Set(keys.filter(Boolean))];
+  await Promise.all(unique.map(key => Promise.resolve(bucket.delete(key)).catch(() => {})));
+}
 
 const NOTE_KINDS = ['note', 'homework', 'test'];
 const normKind = k => (NOTE_KINDS.includes(k) ? k : 'note');
@@ -125,7 +133,13 @@ timetableRouter.use('*', authGuard);
 
 timetableRouter.get('/all', async (c) => {
   const user = c.get('user');
+  const bucket = c.env?.ATTACHMENTS_BUCKET || null;
   try {
+    // Cleanup expired notes (>10 days completed tasks, past plain notes) + their R2 files
+    // synchronously before the per-request DB connection closes in middleware.
+    await cleanupExpired(user.id, {
+      onDeleteKeys: bucket ? (keys) => deleteR2Objects(bucket, keys) : undefined,
+    });
     const bundle = await fetchTimetableBundle(user.id, { runCleanupInBackground: false });
     return c.json(bundle);
   } catch (e) {
@@ -475,12 +489,175 @@ timetableRouter.patch('/notes/:id/done', async (c) => {
 timetableRouter.delete('/notes/:id', async (c) => {
   const db = c.get('db');
   const user = c.get('user');
+  const noteId = c.req.param('id');
+  const bucket = c.env?.ATTACHMENTS_BUCKET || null;
   try {
-    const r = await db.query('DELETE FROM notes WHERE id=$1 AND user_id=$2 RETURNING *', [c.req.param('id'), user.id]);
+    if (bucket) {
+      const attRows = await db.query(
+        'SELECT storage_key FROM attachments WHERE note_id=$1 AND user_id=$2',
+        [noteId, user.id]
+      ).catch(() => ({ rows: [] }));
+      const keys = (attRows.rows || []).map(a => a.storage_key).filter(Boolean);
+      if (keys.length) await deleteR2Objects(bucket, keys);
+    }
+    const r = await db.query('DELETE FROM notes WHERE id=$1 AND user_id=$2 RETURNING *', [noteId, user.id]);
     if (r.rows[0]) await logChange(db, user.id, 'note_deleted', { day: r.rows[0].day, hour: r.rows[0].hour });
-    return c.json({ ok: true });
+    const storageStats = await fetchGlobalAttachmentStats(db);
+    return c.json({ ok: true, storageStats });
   } catch {
     return c.json({ error: 'Errore server' }, 500);
+  }
+});
+
+// --- ATTACHMENTS (Cloudflare R2) ---
+timetableRouter.post('/notes/:id/attachments', async (c) => {
+  const db = c.get('db');
+  const user = c.get('user');
+  const bucket = c.env?.ATTACHMENTS_BUCKET || null;
+  if (!bucket) {
+    return c.json({
+      error: 'Storage allegati non ancora configurato sul Worker (collega il bucket Cloudflare R2 ATTACHMENTS_BUCKET).',
+    }, 503);
+  }
+
+  const noteId = Number(c.req.param('id'));
+  if (!Number.isInteger(noteId) || noteId <= 0) {
+    return c.json({ error: 'Attività non valida' }, 400);
+  }
+
+  const contentLength = Number(c.req.header('content-length') || 0);
+  if (contentLength > MAX_FILE_BYTES + 512 * 1024) {
+    return c.json({ error: 'File troppo grande (massimo 10 MB per allegato).' }, 413);
+  }
+
+  try {
+    const noteRes = await db.query('SELECT id FROM notes WHERE id=$1 AND user_id=$2', [noteId, user.id]);
+    if (!noteRes.rows[0]) {
+      return c.json({ error: 'Attività non trovata' }, 404);
+    }
+
+    const formData = await c.req.formData();
+    const file = formData.get('file');
+    if (!file || typeof file === 'string' || typeof file.arrayBuffer !== 'function') {
+      return c.json({ error: 'Nessun file ricevuto' }, 400);
+    }
+
+    const [quotaRes, globalRes] = await Promise.all([
+      db.query(
+        'SELECT COUNT(*) FILTER (WHERE note_id=$2)::int AS cnt, COALESCE(SUM(size_bytes), 0)::bigint AS total_bytes FROM attachments WHERE user_id=$1',
+        [user.id, noteId]
+      ),
+      db.query('SELECT COALESCE(SUM(size_bytes), 0)::bigint AS total_bytes FROM attachments').catch(() => ({ rows: [{ total_bytes: 0 }] })),
+    ]);
+    const existingNoteCount = Number(quotaRes.rows[0]?.cnt || 0);
+    const existingUserBytes = Number(quotaRes.rows[0]?.total_bytes || 0);
+    const existingTotalBytes = Number(globalRes.rows[0]?.total_bytes || 0);
+
+    const check = validateAttachmentMeta({
+      filename: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      existingNoteCount,
+      existingUserBytes,
+      existingTotalBytes,
+    });
+    if (!check.ok) {
+      return c.json({ error: check.error, code: check.code }, check.status || 400);
+    }
+
+    const buffer = await file.arrayBuffer();
+    if (buffer.byteLength <= 0 || buffer.byteLength > MAX_FILE_BYTES) {
+      return c.json({ error: 'File non valido o superiore a 10 MB.' }, 400);
+    }
+
+    const storageKey = `${user.id}/${randomHex(16)}`;
+    await bucket.put(storageKey, buffer, {
+      httpMetadata: { contentType: check.mimeType },
+    });
+
+    try {
+      const inserted = await db.query(
+        'INSERT INTO attachments (user_id, note_id, filename, mime_type, size_bytes, storage_key) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',
+        [user.id, noteId, check.filename, check.mimeType, buffer.byteLength, storageKey]
+      );
+      await logChange(db, user.id, 'attachment_added', { noteId, filename: check.filename, size: buffer.byteLength });
+      return c.json({
+        attachment: toPublicAttachment(inserted.rows[0]),
+        storageStats: buildStorageStats(existingTotalBytes + buffer.byteLength),
+      });
+    } catch (dbErr) {
+      await deleteR2Objects(bucket, [storageKey]);
+      throw dbErr;
+    }
+  } catch (e) {
+    console.error('Upload attachment error:', e);
+    return c.json({ error: 'Errore nel caricamento dell\'allegato' }, 500);
+  }
+});
+
+timetableRouter.get('/attachments/:id', async (c) => {
+  const db = c.get('db');
+  const user = c.get('user');
+  const bucket = c.env?.ATTACHMENTS_BUCKET || null;
+  if (!bucket) {
+    return c.json({ error: 'Storage allegati non configurato sul Worker.' }, 503);
+  }
+
+  const attId = Number(c.req.param('id'));
+  if (!Number.isInteger(attId) || attId <= 0) {
+    return c.json({ error: 'Allegato non valido' }, 400);
+  }
+
+  try {
+    const r = await db.query(
+      'SELECT id, filename, mime_type, size_bytes, storage_key FROM attachments WHERE id=$1 AND user_id=$2',
+      [attId, user.id]
+    );
+    const meta = r.rows[0];
+    if (!meta) return c.json({ error: 'Allegato non trovato' }, 404);
+
+    const obj = await bucket.get(meta.storage_key);
+    if (!obj) return c.json({ error: 'File non più disponibile nello storage' }, 404);
+
+    const headers = new Headers(c.get('corsHeaders') || {});
+    headers.set('Content-Type', meta.mime_type || 'application/octet-stream');
+    headers.set('Content-Disposition', safeContentDisposition(meta.filename, meta.mime_type));
+    headers.set('X-Content-Type-Options', 'nosniff');
+    headers.set('Cache-Control', 'private, no-store');
+    if (obj.size !== undefined) headers.set('Content-Length', String(obj.size));
+
+    return new Response(obj.body, { status: 200, headers });
+  } catch (e) {
+    console.error('Download attachment error:', e);
+    return c.json({ error: 'Errore nel recupero dell\'allegato' }, 500);
+  }
+});
+
+timetableRouter.delete('/attachments/:id', async (c) => {
+  const db = c.get('db');
+  const user = c.get('user');
+  const bucket = c.env?.ATTACHMENTS_BUCKET || null;
+  const attId = Number(c.req.param('id'));
+  if (!Number.isInteger(attId) || attId <= 0) {
+    return c.json({ error: 'Allegato non valido' }, 400);
+  }
+
+  try {
+    const removed = await db.query(
+      'DELETE FROM attachments WHERE id=$1 AND user_id=$2 RETURNING *',
+      [attId, user.id]
+    );
+    const meta = removed.rows[0];
+    if (!meta) return c.json({ error: 'Allegato non trovato' }, 404);
+    if (bucket && meta.storage_key) {
+      await deleteR2Objects(bucket, [meta.storage_key]);
+    }
+    await logChange(db, user.id, 'attachment_deleted', { noteId: meta.note_id, filename: meta.filename });
+    const storageStats = await fetchGlobalAttachmentStats(db);
+    return c.json({ ok: true, storageStats });
+  } catch (e) {
+    console.error('Delete attachment error:', e);
+    return c.json({ error: 'Errore nella rimozione dell\'allegato' }, 500);
   }
 });
 

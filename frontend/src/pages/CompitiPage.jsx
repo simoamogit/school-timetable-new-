@@ -11,6 +11,8 @@ import {
   summarizeTasks,
 } from '../utils/tasks.js';
 import { useConfirm } from '../components/ConfirmProvider.jsx';
+import AttachmentsStrip from '../components/AttachmentsStrip.jsx';
+import { groupAttachmentsByNote } from '../utils/attachments.js';
 import { CheckPop, EASE_OUT, SlidingPill, SPRING_SNAPPY } from '../components/motion.jsx';
 
 function formatTaskDate(iso) {
@@ -34,6 +36,7 @@ export default function CompitiPage({
   settings,
   slots = [],
   notes = [],
+  attachments = [],
   hiddenHours = [],
   extraHours = 0,
   onToggleTask,
@@ -41,6 +44,7 @@ export default function CompitiPage({
   onEditNote,
   onRescheduleNote,
   onDeleteNote,
+  onPreviewAttachment,
 }) {
   const confirmDialog = useConfirm();
   const [statusTab, setStatusTab] = useState('todo'); // 'todo' | 'done'
@@ -65,6 +69,7 @@ export default function CompitiPage({
     return map;
   }, [uniqueSubjects]);
 
+  const attachmentsByNote = useMemo(() => groupAttachmentsByNote(attachments), [attachments]);
   const allTasks = useMemo(() => notes.filter(isTask), [notes]);
   const summary = useMemo(
     () => summarizeTasks(allTasks, { todayIso: today, tomorrowIso: tomorrow }),
@@ -222,6 +227,12 @@ export default function CompitiPage({
               <span className="font-bold text-error ml-1.5">· IN RITARDO</span>
             )}
           </div>
+
+          <AttachmentsStrip
+            compact
+            attachments={attachmentsByNote.get(Number(t.id)) || []}
+            onPreview={onPreviewAttachment}
+          />
 
           {isOverdue && onRescheduleNote && (
             <div className="mt-2">

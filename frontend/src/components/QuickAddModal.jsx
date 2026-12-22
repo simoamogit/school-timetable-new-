@@ -12,6 +12,7 @@ import {
 import { useConfirm } from './ConfirmProvider.jsx';
 import { getContrastText } from '../constants/colors.js';
 import { ModalOverlay, ModalPanel } from './motion.jsx';
+import AttachmentsStrip from './AttachmentsStrip.jsx';
 
 function defaultDay(schoolDays) {
   const today = new Date();
@@ -45,6 +46,10 @@ export default function QuickAddModal({
   onAdd,
   onEdit,
   onDelete,
+  attachments = [],
+  onUploadAttachments,
+  onDeleteAttachment,
+  onPreviewAttachment,
 }) {
   const confirmDialog = useConfirm();
   const isEdit = Boolean(initialTask?.id);
@@ -116,6 +121,12 @@ export default function QuickAddModal({
   const [content, setContent] = useState(() => (isEdit ? (initialTask.content || '') : ''));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [pendingFiles, setPendingFiles] = useState([]);
+
+  const noteAttachments = useMemo(
+    () => (isEdit ? attachments.filter(a => Number(a.note_id) === Number(initialTask.id)) : []),
+    [isEdit, attachments, initialTask?.id]
+  );
 
   const isManual = subjectChoice === '__manual__' || !hasSubjects;
   const activeSubject = isManual ? '' : subjectChoice;
@@ -287,11 +298,14 @@ export default function QuickAddModal({
       if (isEdit && onEdit) {
         await onEdit(initialTask.id, payload);
       } else if (onAdd) {
-        await onAdd(payload);
+        const newId = await onAdd(payload);
+        if (newId && pendingFiles.length > 0 && onUploadAttachments) {
+          await onUploadAttachments(newId, pendingFiles);
+        }
       }
       onClose();
-    } catch {
-      setError('Non sono riuscito a salvare. Riprova.');
+    } catch (err) {
+      setError(err?.response?.data?.error || 'Non sono riuscito a salvare. Riprova.');
       setBusy(false);
     }
   };
@@ -564,6 +578,18 @@ export default function QuickAddModal({
             )}
           </div>
         )}
+
+        <div className="mb-4">
+          <AttachmentsStrip
+            attachments={noteAttachments}
+            pendingFiles={pendingFiles}
+            onPreview={onPreviewAttachment}
+            onUploadFiles={isEdit && onUploadAttachments ? (files) => onUploadAttachments(initialTask.id, files) : undefined}
+            onDelete={isEdit ? onDeleteAttachment : undefined}
+            onAddPending={!isEdit ? (files) => setPendingFiles(prev => [...prev, ...files]) : undefined}
+            onRemovePending={!isEdit ? (idx) => setPendingFiles(prev => prev.filter((_, i) => i !== idx)) : undefined}
+          />
+        </div>
 
         {error && <div style={{ fontSize: 12, color: 'var(--error)', marginBottom: 8 }}>{error}</div>}
 

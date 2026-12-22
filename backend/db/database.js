@@ -26,6 +26,7 @@ function createMockDb() {
     grades: [],
     absences: [],
     ai_chats: [],
+    attachments: [],
   };
   const seq = {
     users: 1,
@@ -40,6 +41,7 @@ function createMockDb() {
     packed_items: 1,
     grades: 1,
     absences: 1,
+    attachments: 1,
   };
 
   async function query(rawSql, params = []) {
@@ -292,6 +294,14 @@ function createMockDb() {
       });
       return { rows: updated };
     }
+    if (upper.startsWith('SELECT ID FROM NOTES WHERE ID=$1 AND USER_ID=$2')) {
+      const [id, user_id] = params;
+      return {
+        rows: tables.notes
+          .filter(n => n.id == id && n.user_id == user_id)
+          .map(n => ({ id: n.id })),
+      };
+    }
     if (upper.startsWith('DELETE FROM NOTES WHERE ID=$1 AND USER_ID=$2')) {
       const [id, user_id] = params;
       const removed = [];
@@ -300,25 +310,118 @@ function createMockDb() {
         if (match) removed.push({ ...n });
         return !match;
       });
+      if (removed.length) {
+        const removedIds = new Set(removed.map(n => n.id));
+        tables.attachments = tables.attachments.filter(a => !removedIds.has(a.note_id));
+      }
       return { rows: removed };
     }
     if (upper.includes("COALESCE(KIND,'NOTE')='NOTE'")) {
       const [user_id, beforeDate] = params;
-      tables.notes = tables.notes.filter(
-        n => !(n.user_id == user_id && n.note_date != null && n.note_date < beforeDate && (n.kind || 'note') === 'note')
-      );
+      const removedIds = new Set();
+      tables.notes = tables.notes.filter(n => {
+        const drop = n.user_id == user_id && n.note_date != null && n.note_date < beforeDate && (n.kind || 'note') === 'note';
+        if (drop) removedIds.add(n.id);
+        return !drop;
+      });
+      if (removedIds.size) {
+        tables.attachments = tables.attachments.filter(a => !removedIds.has(a.note_id));
+      }
       return { rows: [] };
     }
     if (upper.includes("COALESCE(KIND,'NOTE')<>'NOTE'")) {
       const [user_id, beforeDate] = params;
-      tables.notes = tables.notes.filter(
-        n => !(n.user_id == user_id && n.note_date != null && n.note_date < beforeDate && (n.kind || 'note') !== 'note' && !!n.done)
-      );
+      const removedIds = new Set();
+      tables.notes = tables.notes.filter(n => {
+        const drop = n.user_id == user_id && n.note_date != null && n.note_date < beforeDate && (n.kind || 'note') !== 'note' && !!n.done;
+        if (drop) removedIds.add(n.id);
+        return !drop;
+      });
+      if (removedIds.size) {
+        tables.attachments = tables.attachments.filter(a => !removedIds.has(a.note_id));
+      }
       return { rows: [] };
     }
     if (upper.startsWith('DELETE FROM NOTES WHERE USER_ID=$1')) {
-      tables.notes = tables.notes.filter(n => n.user_id != params[0]);
+      const userId = params[0];
+      tables.notes = tables.notes.filter(n => n.user_id != userId);
+      tables.attachments = tables.attachments.filter(a => a.user_id != userId);
       return { rows: [] };
+    }
+
+    // --- ATTACHMENTS ---
+    if (upper.includes('FROM ATTACHMENTS A JOIN NOTES N ON N.ID = A.NOTE_ID')) {
+      const [user_id, today, retentionCutoffDate] = params;
+      const rows = tables.attachments
+        .filter(a => {
+          if (a.user_id != user_id) return false;
+          const n = tables.notes.find(x => x.id == a.note_id && x.user_id == user_id);
+          if (!n || !n.note_date) return false;
+          const kind = n.kind || 'note';
+          if (kind === 'note') return n.note_date < today;
+          return !!n.done && n.note_date < retentionCutoffDate;
+        })
+        .map(a => ({ id: a.id, storage_key: a.storage_key }));
+      return { rows };
+    }
+    if (upper.startsWith('SELECT COALESCE(SUM(SIZE_BYTES), 0)::BIGINT AS TOTAL_BYTES FROM ATTACHMENTS')) {
+      const total = tables.attachments.reduce((acc, a) => acc + Number(a.size_bytes || 0), 0);
+      return { rows: [{ total_bytes: String(total) }] };
+    }
+    if (upper.startsWith('SELECT COUNT(*) FILTER (WHERE NOTE_ID=$2)::INT AS CNT, COALESCE(SUM(SIZE_BYTES), 0)::BIGINT AS TOTAL_BYTES FROM ATTACHMENTS WHERE USER_ID=$1')) {
+      const [user_id, note_id] = params;
+      const userRows = tables.attachments.filter(a => a.user_id == user_id);
+      const total = userRows.reduce((acc, a) => acc + Number(a.size_bytes || 0), 0);
+      const noteCount = userRows.filter(a => a.note_id == note_id).length;
+      return { rows: [{ cnt: noteCount, total_bytes: String(total) }] };
+    }
+    if (upper.startsWith('SELECT STORAGE_KEY FROM ATTACHMENTS WHERE NOTE_ID=$1 AND USER_ID=$2')) {
+      const [note_id, user_id] = params;
+      return {
+        rows: tables.attachments
+          .filter(a => a.note_id == note_id && a.user_id == user_id)
+          .map(a => ({ storage_key: a.storage_key })),
+      };
+    }
+    if (upper.startsWith('SELECT') && upper.includes('FROM ATTACHMENTS WHERE ID=$1 AND USER_ID=$2')) {
+      const [id, user_id] = params;
+      return {
+        rows: tables.attachments
+          .filter(a => a.id == id && a.user_id == user_id)
+          .map(a => ({ ...a })),
+      };
+    }
+    if (upper.startsWith('SELECT') && upper.includes('FROM ATTACHMENTS WHERE USER_ID=$1')) {
+      const rows = tables.attachments
+        .filter(a => a.user_id == params[0])
+        .map(a => ({ ...a }))
+        .sort((a, b) => new Date(a.created_at) - new Date(b.created_at) || a.id - b.id);
+      return { rows };
+    }
+    if (upper.startsWith('INSERT INTO ATTACHMENTS')) {
+      const [user_id, note_id, filename, mime_type, size_bytes, storage_key] = params;
+      const row = {
+        id: seq.attachments++,
+        user_id: Number(user_id),
+        note_id: Number(note_id),
+        filename: String(filename),
+        mime_type: String(mime_type),
+        size_bytes: Number(size_bytes),
+        storage_key: String(storage_key),
+        created_at: new Date().toISOString(),
+      };
+      tables.attachments.push(row);
+      return { rows: [{ ...row }] };
+    }
+    if (upper.startsWith('DELETE FROM ATTACHMENTS WHERE ID=$1 AND USER_ID=$2')) {
+      const [id, user_id] = params;
+      const removed = [];
+      tables.attachments = tables.attachments.filter(a => {
+        const match = a.id == id && a.user_id == user_id;
+        if (match) removed.push({ ...a });
+        return !match;
+      });
+      return { rows: removed };
     }
 
     // --- SUBSTITUTIONS ---
@@ -850,6 +953,7 @@ async function initDB() {
         `CREATE TABLE IF NOT EXISTS absences (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL DEFAULT 'absence', absence_date TEXT NOT NULL, hours INTEGER NOT NULL DEFAULT 1, subject TEXT DEFAULT '', justified BOOLEAN NOT NULL DEFAULT FALSE, note TEXT DEFAULT '', created_at TIMESTAMPTZ DEFAULT NOW())`,
         `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS max_absences INTEGER DEFAULT 50`,
         `CREATE TABLE IF NOT EXISTS ai_chats (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), title TEXT NOT NULL, messages TEXT NOT NULL DEFAULT '[]', updated_at TIMESTAMPTZ DEFAULT NOW(), created_at TIMESTAMPTZ DEFAULT NOW())`,
+        `CREATE TABLE IF NOT EXISTS attachments (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE, filename TEXT NOT NULL, mime_type TEXT NOT NULL, size_bytes INTEGER NOT NULL, storage_key TEXT NOT NULL UNIQUE, created_at TIMESTAMPTZ DEFAULT NOW())`,
         `ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT`,
         `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL`,
         `CREATE INDEX IF NOT EXISTS idx_slots_user ON slots(user_id)`,
@@ -861,11 +965,13 @@ async function initDB() {
         `CREATE INDEX IF NOT EXISTS idx_grades_user ON grades(user_id)`,
         `CREATE INDEX IF NOT EXISTS idx_absences_user ON absences(user_id)`,
         `CREATE INDEX IF NOT EXISTS idx_ai_chats_user ON ai_chats(user_id)`,
+        `CREATE INDEX IF NOT EXISTS idx_attachments_user ON attachments(user_id)`,
+        `CREATE INDEX IF NOT EXISTS idx_attachments_note ON attachments(note_id)`,
       ];
       await Promise.all(migrations.map(m => client.query(m).catch(() => {})));
 
       await Promise.all(
-        ['users', 'user_settings', 'slots', 'notes', 'substitutions', 'change_log', 'share_tokens', 'vacations', 'materials', 'packed_items', 'grades', 'absences', 'ai_chats']
+        ['users', 'user_settings', 'slots', 'notes', 'substitutions', 'change_log', 'share_tokens', 'vacations', 'materials', 'packed_items', 'grades', 'absences', 'ai_chats', 'attachments']
           .map(t => client.query(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`).catch(() => {}))
       );
 

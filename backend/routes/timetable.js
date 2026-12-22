@@ -3,8 +3,40 @@ const crypto = require('crypto');
 const { pool } = require('../db/database');
 const auth = require('../middleware/auth');
 const rateLimit = require('../middleware/rateLimit');
-const { parseBellSchedule, cleanupExpired, fetchTimetableBundle, todayIsoRome } = require('../utils/timetableData');
+const { parseBellSchedule, cleanupExpired, fetchTimetableBundle, fetchGlobalAttachmentStats, todayIsoRome } = require('../utils/timetableData');
+const { validateAttachmentMeta, safeContentDisposition, toPublicAttachment, buildStorageStats, MAX_FILE_BYTES } = require('../utils/attachmentRules');
 const { normalizeGradeValue } = require('../utils/gradeMath');
+
+// In-memory attachment store for local dev / Express preview (production uses Cloudflare R2).
+const localAttachmentBlobs = new Map();
+
+async function readMultipartFile(req, maxBytes) {
+  const contentType = req.headers['content-type'] || '';
+  if (!contentType.toLowerCase().includes('multipart/form-data')) {
+    return { error: 'Formato richiesta non valido (atteso multipart/form-data).' };
+  }
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > maxBytes + 512 * 1024) {
+      return { error: 'File troppo grande (massimo 10 MB per allegato).', status: 413 };
+    }
+    chunks.push(chunk);
+  }
+  const body = Buffer.concat(chunks);
+  const webReq = new Request('http://local/upload', {
+    method: 'POST',
+    headers: { 'content-type': contentType },
+    body,
+  });
+  const formData = await webReq.formData();
+  const file = formData.get('file');
+  if (!file || typeof file === 'string' || typeof file.arrayBuffer !== 'function') {
+    return { error: 'Nessun file ricevuto.' };
+  }
+  return { file };
+}
 
 const NOTE_KINDS = ['note', 'homework', 'test'];
 const normKind = k => (NOTE_KINDS.includes(k) ? k : 'note');
@@ -112,7 +144,12 @@ router.use(auth);
 // --- TUTTO IN UNO ---
 router.get('/all', async (req, res) => {
   try {
-    const bundle = await fetchTimetableBundle(req.user.id);
+    await cleanupExpired(req.user.id, {
+      onDeleteKeys: async (keys) => {
+        for (const k of keys) localAttachmentBlobs.delete(k);
+      },
+    });
+    const bundle = await fetchTimetableBundle(req.user.id, { runCleanupInBackground: false });
     res.json(bundle);
   } catch (e) { console.error(e); res.status(500).json({ error: 'Errore server' }); }
 });
@@ -345,10 +382,126 @@ router.post('/notes', async (req, res) => {
 
 router.delete('/notes/:id', async (req, res) => {
   try {
+    const attRows = await pool.query(
+      'SELECT storage_key FROM attachments WHERE note_id=$1 AND user_id=$2',
+      [req.params.id, req.user.id]
+    ).catch(() => ({ rows: [] }));
+    for (const a of attRows.rows || []) {
+      if (a.storage_key) localAttachmentBlobs.delete(a.storage_key);
+    }
     const r = await pool.query('DELETE FROM notes WHERE id=$1 AND user_id=$2 RETURNING *', [req.params.id, req.user.id]);
     if (r.rows[0]) await logChange(req.user.id, 'note_deleted', { day: r.rows[0].day, hour: r.rows[0].hour });
-    res.json({ ok: true });
+    const storageStats = await fetchGlobalAttachmentStats(pool);
+    res.json({ ok: true, storageStats });
   } catch (e) { res.status(500).json({ error: 'Errore server' }); }
+});
+
+// --- ATTACHMENTS (Local dev in-memory mirror of Cloudflare R2 Worker routes) ---
+router.post('/notes/:id/attachments', async (req, res) => {
+  const noteId = Number(req.params.id);
+  if (!Number.isInteger(noteId) || noteId <= 0) {
+    return res.status(400).json({ error: 'Attività non valida' });
+  }
+  try {
+    const noteRes = await pool.query('SELECT id FROM notes WHERE id=$1 AND user_id=$2', [noteId, req.user.id]);
+    if (!noteRes.rows[0]) return res.status(404).json({ error: 'Attività non trovata' });
+
+    const parsed = await readMultipartFile(req, MAX_FILE_BYTES);
+    if (parsed.error) return res.status(parsed.status || 400).json({ error: parsed.error });
+    const { file } = parsed;
+
+    const [quotaRes, globalRes] = await Promise.all([
+      pool.query(
+        'SELECT COUNT(*) FILTER (WHERE note_id=$2)::int AS cnt, COALESCE(SUM(size_bytes), 0)::bigint AS total_bytes FROM attachments WHERE user_id=$1',
+        [req.user.id, noteId]
+      ),
+      pool.query('SELECT COALESCE(SUM(size_bytes), 0)::bigint AS total_bytes FROM attachments').catch(() => ({ rows: [{ total_bytes: 0 }] })),
+    ]);
+    const existingTotalBytes = Number(globalRes.rows[0]?.total_bytes || 0);
+    const check = validateAttachmentMeta({
+      filename: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      existingNoteCount: Number(quotaRes.rows[0]?.cnt || 0),
+      existingUserBytes: Number(quotaRes.rows[0]?.total_bytes || 0),
+      existingTotalBytes,
+    });
+    if (!check.ok) return res.status(check.status || 400).json({ error: check.error, code: check.code });
+
+    const buffer = Buffer.from(await file.arrayBuffer());
+    if (buffer.length <= 0 || buffer.length > MAX_FILE_BYTES) {
+      return res.status(400).json({ error: 'File non valido o superiore a 10 MB.' });
+    }
+
+    const storageKey = `${req.user.id}/${crypto.randomBytes(16).toString('hex')}`;
+    localAttachmentBlobs.set(storageKey, { buffer, contentType: check.mimeType });
+    try {
+      const inserted = await pool.query(
+        'INSERT INTO attachments (user_id, note_id, filename, mime_type, size_bytes, storage_key) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',
+        [req.user.id, noteId, check.filename, check.mimeType, buffer.length, storageKey]
+      );
+      await logChange(req.user.id, 'attachment_added', { noteId, filename: check.filename, size: buffer.length });
+      res.json({
+        attachment: toPublicAttachment(inserted.rows[0]),
+        storageStats: buildStorageStats(existingTotalBytes + buffer.length),
+      });
+    } catch (dbErr) {
+      localAttachmentBlobs.delete(storageKey);
+      throw dbErr;
+    }
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: 'Errore nel caricamento dell\'allegato' });
+  }
+});
+
+router.get('/attachments/:id', async (req, res) => {
+  const attId = Number(req.params.id);
+  if (!Number.isInteger(attId) || attId <= 0) {
+    return res.status(400).json({ error: 'Allegato non valido' });
+  }
+  try {
+    const r = await pool.query(
+      'SELECT id, filename, mime_type, size_bytes, storage_key FROM attachments WHERE id=$1 AND user_id=$2',
+      [attId, req.user.id]
+    );
+    const meta = r.rows[0];
+    if (!meta) return res.status(404).json({ error: 'Allegato non trovato' });
+    const entry = localAttachmentBlobs.get(meta.storage_key);
+    if (!entry) return res.status(404).json({ error: 'File non più disponibile nello storage' });
+
+    res.setHeader('Content-Type', meta.mime_type || 'application/octet-stream');
+    res.setHeader('Content-Disposition', safeContentDisposition(meta.filename, meta.mime_type));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Content-Length', String(entry.buffer.length));
+    res.send(entry.buffer);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: 'Errore nel recupero dell\'allegato' });
+  }
+});
+
+router.delete('/attachments/:id', async (req, res) => {
+  const attId = Number(req.params.id);
+  if (!Number.isInteger(attId) || attId <= 0) {
+    return res.status(400).json({ error: 'Allegato non valido' });
+  }
+  try {
+    const removed = await pool.query(
+      'DELETE FROM attachments WHERE id=$1 AND user_id=$2 RETURNING *',
+      [attId, req.user.id]
+    );
+    const meta = removed.rows[0];
+    if (!meta) return res.status(404).json({ error: 'Allegato non trovato' });
+    if (meta.storage_key) localAttachmentBlobs.delete(meta.storage_key);
+    await logChange(req.user.id, 'attachment_deleted', { noteId: meta.note_id, filename: meta.filename });
+    const storageStats = await fetchGlobalAttachmentStats(pool);
+    res.json({ ok: true, storageStats });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: 'Errore nella rimozione dell\'allegato' });
+  }
 });
 
 // --- SUBSTITUTIONS ---

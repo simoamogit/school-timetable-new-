@@ -221,3 +221,169 @@ test('AI endpoints return clean 503 when GEMINI_API_KEY is missing', async () =>
   assert.equal(chatRes.status, 503);
   assert.match(chatRes.json.error, /GEMINI_API_KEY/);
 });
+
+test('R2 attachments support upload, safe download headers, user isolation, delete cascade, and 10-day cleanup', async () => {
+  const store = new Map();
+  const mockBucket = {
+    async put(key, body, options) {
+      const bytes = body instanceof ArrayBuffer ? new Uint8Array(body) : new Uint8Array(body);
+      store.set(key, { bytes, contentType: options?.httpMetadata?.contentType || 'application/octet-stream' });
+    },
+    async get(key) {
+      const entry = store.get(key);
+      if (!entry) return null;
+      return { size: entry.bytes.byteLength, body: entry.bytes };
+    },
+    async delete(key) {
+      store.delete(key);
+    },
+  };
+
+  const app = createWorkerApp();
+  const env = makeEnv({ ATTACHMENTS_BUCKET: mockBucket });
+  const envNoBucket = makeEnv({ __TEST_DB: env.__TEST_DB });
+
+  const regA = await reqJson(app, env, '/api/auth/register', {
+    method: 'POST',
+    body: { username: 'Alice', email: 'alice@example.com', password: 'password123' },
+  });
+  const tokenA = regA.json.token;
+
+  const regB = await reqJson(app, env, '/api/auth/register', {
+    method: 'POST',
+    body: { username: 'Bob', email: 'bob@example.com', password: 'password123' },
+  });
+  const tokenB = regB.json.token;
+
+  const noteRes = await reqJson(app, env, '/api/timetable/notes', {
+    method: 'POST',
+    token: tokenA,
+    body: { day: 'Lunedì', hour: 1, content: 'Compito con allegati', note_date: '2026-12-28', kind: 'homework' },
+  });
+  const noteId = noteRes.json.id;
+
+  // Missing R2 binding returns clean 503
+  const fdMissing = new FormData();
+  fdMissing.append('file', new Blob(['hello'], { type: 'text/plain' }), 'nota.txt');
+  const res503 = await app.fetch(
+    new Request(`https://worker.test/api/timetable/notes/${noteId}/attachments`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokenA}` },
+      body: fdMissing,
+    }),
+    envNoBucket
+  );
+  assert.equal(res503.status, 503);
+
+  // Upload jfif image
+  const fdImg = new FormData();
+  fdImg.append('file', new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])], { type: 'application/octet-stream' }), 'foto_lavagna.jfif');
+  const upImg = await app.fetch(
+    new Request(`https://worker.test/api/timetable/notes/${noteId}/attachments`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokenA}` },
+      body: fdImg,
+    }),
+    env
+  );
+  assert.equal(upImg.status, 200);
+  const imgJson = await upImg.json();
+  assert.equal(imgJson.attachment.mime_type, 'image/jpeg');
+  assert.equal(imgJson.attachment.storage_key, undefined);
+  assert.equal(store.size, 1);
+
+  // Upload SVG — must be served as attachment (never inline) to prevent stored XSS
+  const fdSvg = new FormData();
+  fdSvg.append('file', new Blob(['<svg xmlns="http://www.w3.org/2000/svg"></svg>'], { type: 'image/svg+xml' }), 'schema.svg');
+  const upSvg = await app.fetch(
+    new Request(`https://worker.test/api/timetable/notes/${noteId}/attachments`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokenA}` },
+      body: fdSvg,
+    }),
+    env
+  );
+  assert.equal(upSvg.status, 200);
+  const svgJson = await upSvg.json();
+  assert.equal(store.size, 2);
+
+  // Reject disallowed extension
+  const fdBad = new FormData();
+  fdBad.append('file', new Blob(['bad'], { type: 'application/octet-stream' }), 'script.exe');
+  const upBad = await app.fetch(
+    new Request(`https://worker.test/api/timetable/notes/${noteId}/attachments`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokenA}` },
+      body: fdBad,
+    }),
+    env
+  );
+  assert.equal(upBad.status, 400);
+
+  // Bundle returns public attachments without storage_key
+  const bundleA = await reqJson(app, env, '/api/timetable/all', { token: tokenA });
+  assert.equal(bundleA.json.attachments.length, 2);
+  assert.equal(bundleA.json.attachments[0].storage_key, undefined);
+
+  // Download headers: jfif inline, svg attachment, nosniff always
+  const dlImg = await app.fetch(
+    new Request(`https://worker.test/api/timetable/attachments/${imgJson.attachment.id}`, {
+      headers: { Authorization: `Bearer ${tokenA}` },
+    }),
+    env
+  );
+  assert.equal(dlImg.status, 200);
+  assert.match(dlImg.headers.get('content-disposition') || '', /^inline;/);
+  assert.equal(dlImg.headers.get('x-content-type-options'), 'nosniff');
+
+  const dlSvg = await app.fetch(
+    new Request(`https://worker.test/api/timetable/attachments/${svgJson.attachment.id}`, {
+      headers: { Authorization: `Bearer ${tokenA}` },
+    }),
+    env
+  );
+  assert.equal(dlSvg.status, 200);
+  assert.match(dlSvg.headers.get('content-disposition') || '', /^attachment;/);
+
+  // Ownership isolation: Bob cannot read or delete Alice's attachment
+  const bobRead = await app.fetch(
+    new Request(`https://worker.test/api/timetable/attachments/${imgJson.attachment.id}`, {
+      headers: { Authorization: `Bearer ${tokenB}` },
+    }),
+    env
+  );
+  assert.equal(bobRead.status, 404);
+  const bobDel = await reqJson(app, env, `/api/timetable/attachments/${imgJson.attachment.id}`, {
+    method: 'DELETE',
+    token: tokenB,
+  });
+  assert.equal(bobDel.status, 404);
+
+  // Deleting single attachment removes R2 object too
+  const delSvg = await reqJson(app, env, `/api/timetable/attachments/${svgJson.attachment.id}`, {
+    method: 'DELETE',
+    token: tokenA,
+  });
+  assert.equal(delSvg.status, 200);
+  assert.equal(store.size, 1);
+
+  // Old completed task (>10 days) auto-deletes both note and R2 object on GET /all
+  await reqJson(app, env, `/api/timetable/notes/${noteId}`, {
+    method: 'PUT',
+    token: tokenA,
+    body: { content: 'Compito vecchio', note_date: '2026-01-01', kind: 'homework' },
+  });
+  await reqJson(app, env, `/api/timetable/notes/${noteId}/done`, {
+    method: 'PATCH',
+    token: tokenA,
+    body: { done: true },
+  });
+  const afterCleanup = await reqJson(app, env, '/api/timetable/all', { token: tokenA });
+  assert.equal(afterCleanup.json.notes.length, 0);
+  assert.equal(afterCleanup.json.attachments.length, 0);
+  assert.equal(afterCleanup.json.storageStats.retentionDays, 10);
+  assert.equal(afterCleanup.json.storageStats.totalBytes, 0);
+  assert.equal(afterCleanup.json.storageStats.isWarning, false);
+  assert.equal(store.size, 0);
+});
+

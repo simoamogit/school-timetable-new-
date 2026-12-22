@@ -35,6 +35,18 @@ pg = "./node_modules/pg/lib/index.js"
 binding = "HYPERDRIVE"
 id = "79c2adf26ba84e12928dd202af35ccb6"
 
+# ─────────────────────────────────────────────────────────────────────────────
+# ALLEGATI COMPITI (Cloudflare R2 — piano gratuito: 10 GB, 1M scritture/mese,
+# 10M letture/mese, 0 € egress; pulizia automatica dei completati dopo 10 giorni, avviso a 8 GB, blocco a 10 GB):
+# 1. Dashboard Cloudflare -> R2 Object Storage -> Create bucket
+#    (es. nome: school-timetable-attachments)
+# 2. Decommenta le 3 righe qui sotto (oppure aggiungi il binding dalla dashboard:
+#    Workers -> school-timetable-api -> Settings -> Bindings -> R2 bucket):
+# ─────────────────────────────────────────────────────────────────────────────
+# [[r2_buckets]]
+# binding = "ATTACHMENTS_BUCKET"
+# bucket_name = "school-timetable-attachments"
+
 # Segreti da impostare con `npx wrangler secret put <NOME>`:
 # - JWT_SECRET       (consigliato usare lo STESSO valore di Render così nessuno viene sloggato)
 # - GEMINI_API_KEY   (la tua chiave Gemini per l'Assistente AI)

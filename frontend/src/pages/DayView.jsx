@@ -13,6 +13,7 @@ import {
   normalizeSubject,
 } from '../utils/materials.js';
 import { getNoteSubject } from '../utils/tasks.js';
+import { groupAttachmentsByNote } from '../utils/attachments.js';
 import {
   formatCountdown,
   getBellEntryForHour,
@@ -29,6 +30,7 @@ export default function DayView({
   settings,
   slots,
   notes,
+  attachments = [],
   substitutions,
   vacations = [],
   hiddenHours = [],
@@ -43,6 +45,7 @@ export default function DayView({
   onOpenBellSettings,
   onOpenScheduleChange,
   onDeleteScheduleChange,
+  onPreviewAttachment,
   onExpand,
 }) {
   const [now, setNow] = useState(() => new Date());
@@ -67,6 +70,7 @@ export default function DayView({
     return () => clearInterval(t);
   }, [isToday, isSchoolDay, activeVacation]);
 
+  const attachmentsByNote = useMemo(() => groupAttachmentsByNote(attachments), [attachments]);
   const getSlot = (hour) => slots.find(s => s.day === name && s.hour === hour);
   const getCellNotes = (hour) => notes
     .filter(n => n.day === name && n.hour === hour && (!n.note_date || n.note_date === iso))
@@ -833,6 +837,25 @@ export default function DayView({
                                 <span className={`flex-1 min-w-0 break-words ${task && n.done ? 'line-through' : ''}`}>
                                   {diffSubj ? `${noteSubj}: ` : ''}{n.content}
                                 </span>
+                                {(attachmentsByNote.get(Number(n.id))?.length || 0) > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={e => {
+                                      e.stopPropagation();
+                                      const list = attachmentsByNote.get(Number(n.id));
+                                      if (list.length === 1 && onPreviewAttachment) {
+                                        onPreviewAttachment(list[0]);
+                                      } else {
+                                        onExpand ? onExpand(name, hour, iso) : onOpenCell(name, hour);
+                                      }
+                                    }}
+                                    title={`${attachmentsByNote.get(Number(n.id)).length} allegati`}
+                                    className="inline-flex items-center gap-0.5 rounded-full bg-surface-container-lowest/90 text-on-surface border border-outline-variant/60 px-1.5 py-0.5 text-[10px] font-mono font-semibold shrink-0 hover:border-primary"
+                                  >
+                                    <span className="icon text-[12px] text-primary">attach_file</span>
+                                    {attachmentsByNote.get(Number(n.id)).length}
+                                  </button>
+                                )}
                               </div>
                             );
                           })}
