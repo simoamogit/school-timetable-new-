@@ -19,6 +19,7 @@ import DatePicker from '../components/DatePicker.jsx';
 import { useConfirm } from '../components/ConfirmProvider.jsx';
 import { AnimatedValue, CheckPop, DirectionalSlide, EASE_OUT, ModalOverlay, ModalPanel, SPRING_SNAPPY, SlidingPill } from '../components/motion.jsx';
 import { isScheduleChangeSub } from '../utils/bellSchedule.js';
+import { ShortcutKbdHint, useConfirmShortcut } from '../hooks/useConfirmShortcut.jsx';
 
 const WEEK_ORDER = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
 
@@ -115,9 +116,14 @@ export function GradeModal({ initialGrade = null, initialSubject = '', defaultPe
   const subjects = useMemo(() => getUniqueSubjects(slots), [slots]);
 
   const [subject, setSubject] = useState(() => initialGrade?.subject || initialSubject || (subjects[0]?.subject || ''));
-  const [valueInput, setValueInput] = useState(() => (
-    initialGrade ? (initialGrade.value_raw || formatGradeDisplay(initialGrade.value)) : ''
-  ));
+  const [valueInput, setValueInput] = useState(() => {
+    if (!initialGrade) return '';
+    if (initialGrade.value_raw) return initialGrade.value_raw;
+    if (initialGrade.value !== undefined && initialGrade.value !== null && initialGrade.value !== '') {
+      return formatGradeDisplay(initialGrade.value);
+    }
+    return '';
+  });
   const [kind, setKind] = useState(() => initialGrade?.kind || 'scritto');
   const [weight, setWeight] = useState(() => (initialGrade?.weight ? Number(initialGrade.weight) : 1));
   const [period, setPeriod] = useState(() => Number(initialGrade?.period || defaultPeriod || 1));
@@ -159,6 +165,8 @@ export function GradeModal({ initialGrade = null, initialSubject = '', defaultPe
       setBusy(false);
     }
   };
+
+  useConfirmShortcut(() => submit(), !busy && Boolean(subject.trim()) && parsedValue !== null);
 
   const remove = async () => {
     if (!initialGrade?.id || !onDelete) return;
@@ -350,9 +358,11 @@ export function GradeModal({ initialGrade = null, initialSubject = '', defaultPe
             <button
               type="submit"
               disabled={busy || !subject.trim() || parsedValue === null}
+              data-testid="grade-save-btn"
               className="btn-primary flex-[2] min-h-[44px]"
             >
               {busy ? 'Salvataggio...' : isEdit ? 'Salva modifiche' : 'Salva voto'}
+              <ShortcutKbdHint />
             </button>
           </div>
         </form>
@@ -405,6 +415,8 @@ function AbsenceModal({ initialAbsence = null, defaultHours = 5, slots = [], onC
       setBusy(false);
     }
   };
+
+  useConfirmShortcut(() => submit(), !busy);
 
   const remove = async () => {
     if (!initialAbsence?.id || !onDelete) return;
@@ -575,6 +587,7 @@ function AbsenceModal({ initialAbsence = null, defaultHours = 5, slots = [], onC
               className="btn-primary flex-[2] min-h-[44px]"
             >
               {busy ? 'Salvataggio...' : isEdit ? 'Salva modifiche' : 'Salva'}
+              <ShortcutKbdHint />
             </button>
           </div>
         </form>

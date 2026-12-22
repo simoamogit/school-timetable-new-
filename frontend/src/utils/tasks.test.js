@@ -192,3 +192,98 @@ test('groupTasksByHorizon buckets overdue, today, tomorrow, thisWeek, later, und
   });
 });
 
+import { computeRescheduleTarget, generateRecurringDates } from './tasks.js';
+
+test('computeRescheduleTarget postpones overdue, today, and future tasks accurately', () => {
+  // Friday 2026-12-18: next_day skips Sat/Sun -> Monday 2026-12-21
+  const friTask = { id: 10, day: 'Venerdì', hour: 4, subject: 'Matematica', note_date: '2026-12-18' };
+  const nextSchool = computeRescheduleTarget({
+    task: friTask,
+    mode: 'next_day',
+    slots,
+    schoolDays,
+    availableHours: [1, 2, 3, 4, 5],
+    todayIso: '2026-12-18',
+  });
+  assert.equal(nextSchool.note_date, '2026-12-21');
+  assert.equal(nextSchool.day, 'Lunedì');
+  assert.equal(nextSchool.hour, 2);
+
+  // Overdue task from Dec 10 while today is Mon Dec 14 -> next_lesson for Matematica is Wed Dec 16
+  const overdueMath = { id: 11, day: 'Giovedì', hour: 1, subject: 'Matematica', note_date: '2026-12-10' };
+  const movedOverdue = computeRescheduleTarget({
+    task: overdueMath,
+    mode: 'next_lesson',
+    slots,
+    schoolDays,
+    availableHours: [1, 2, 3, 4, 5],
+    todayIso: '2026-12-14',
+  });
+  assert.equal(movedOverdue.note_date, '2026-12-16');
+  assert.equal(movedOverdue.day, 'Mercoledì');
+  assert.equal(movedOverdue.hour, 1);
+
+  // Future task already scheduled for Wed Dec 16 -> next_lesson advances past Dec 16 to Fri Dec 18
+  const futureMath = { id: 12, day: 'Mercoledì', hour: 1, subject: 'Matematica', note_date: '2026-12-16' };
+  const movedFuture = computeRescheduleTarget({
+    task: futureMath,
+    mode: 'next_lesson',
+    slots,
+    schoolDays,
+    availableHours: [1, 2, 3, 4, 5],
+    todayIso: '2026-12-14',
+  });
+  assert.equal(movedFuture.note_date, '2026-12-18');
+  assert.equal(movedFuture.day, 'Venerdì');
+  assert.equal(movedFuture.hour, 4);
+});
+
+test('generateRecurringDates handles weekly, biweekly, every_lesson, and count caps', () => {
+  // Weekly starting Mon Dec 14 (3 times)
+  assert.deepEqual(
+    generateRecurringDates({
+      startIso: '2026-12-14',
+      recurrence: 'weekly',
+      count: 3,
+      schoolDays,
+    }),
+    ['2026-12-14', '2026-12-21', '2026-12-28']
+  );
+
+  // Biweekly starting Tue Dec 15 (3 times)
+  assert.deepEqual(
+    generateRecurringDates({
+      startIso: '2026-12-15',
+      recurrence: 'biweekly',
+      count: 3,
+      schoolDays,
+    }),
+    ['2026-12-15', '2026-12-29', '2027-01-12']
+  );
+
+  // Every lesson for Matematica (Mon, Wed, Fri) starting Mon Dec 14 (4 times)
+  assert.deepEqual(
+    generateRecurringDates({
+      startIso: '2026-12-14',
+      recurrence: 'every_lesson',
+      count: 4,
+      subject: 'Matematica',
+      slots,
+      schoolDays,
+    }),
+    ['2026-12-14', '2026-12-16', '2026-12-18', '2026-12-21']
+  );
+
+  // 'none' always returns single start date
+  assert.deepEqual(
+    generateRecurringDates({
+      startIso: '2026-12-14',
+      recurrence: 'none',
+      count: 5,
+      schoolDays,
+    }),
+    ['2026-12-14']
+  );
+});
+
+

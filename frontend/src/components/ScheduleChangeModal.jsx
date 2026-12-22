@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import DatePicker from './DatePicker.jsx';
 import { EASE_OUT, ModalOverlay, ModalPanel, SPRING_SNAPPY } from './motion.jsx';
+import { ShortcutKbdHint, useConfirmShortcut } from '../hooks/useConfirmShortcut.jsx';
 import { dayName, fromIso, todayIso } from '../utils/dates.js';
 import {
   buildScheduleChangePayload,
@@ -271,6 +272,8 @@ export default function ScheduleChangeModal({
     }
   };
 
+  useConfirmShortcut(() => handleSubmit(), !saving);
+
   const handleLoadExisting = (change) => {
     setKind(change.kind);
     setDateIso(change.dateIso || dateIso);
@@ -474,6 +477,7 @@ export default function ScheduleChangeModal({
             >
               <span className="icon text-[16px]">check</span>
               <span>{saving ? 'Salvataggio...' : sameDirectionExisting ? 'Aggiorna orario' : 'Salva variazione'}</span>
+              <ShortcutKbdHint />
             </button>
           </div>
         </form>

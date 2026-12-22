@@ -278,3 +278,123 @@ export function summarizeTasks(notes = [], { todayIso, tomorrowIso }) {
   };
 }
 
+function nextSchoolDayAfter({ baseIso, schoolDays = [], maxLookahead = 14 }) {
+  const baseDate = baseIso ? fromIso(baseIso) : new Date();
+  for (let i = 1; i <= maxLookahead; i++) {
+    const dt = addDays(baseDate, i);
+    const d = dayName(dt);
+    if (!schoolDays.length || schoolDays.includes(d)) {
+      return toIso(dt);
+    }
+  }
+  return toIso(addDays(baseDate, 1));
+}
+
+/**
+ * Calcola la nuova data (e ora/giorno in tabella) per spostare rapidamente un compito:
+ * - mode = 'next_day': giorno scolastico successivo (da oggi se scaduto/senza data, altrimenti dopo note_date)
+ * - mode = 'next_lesson': prossima lezione reale della materia (dopo oggi se scaduto/senza data, altrimenti dopo note_date)
+ */
+export function computeRescheduleTarget({
+  task,
+  mode = 'next_lesson',
+  slots = [],
+  hiddenHours = [],
+  schoolDays = [],
+  availableHours = [],
+  todayIso: todayStr = toIso(new Date()),
+}) {
+  if (!task) return null;
+  const subj = getNoteSubject(task, slots);
+  const currentIso = task.note_date || '';
+  const anchorIso = currentIso && currentIso >= todayStr ? currentIso : todayStr;
+  const anchorDate = fromIso(anchorIso);
+
+  const targetIso = mode === 'next_day'
+    ? nextSchoolDayAfter({ baseIso: anchorIso, schoolDays })
+    : nextLessonDate({
+        subject: subj,
+        slots,
+        hiddenHours,
+        schoolDays,
+        fromDate: anchorDate,
+        minDaysAhead: 1,
+      });
+
+  const placement = resolveTaskPlacement({
+    dateIso: targetIso,
+    subject: subj,
+    currentDay: task.day,
+    currentHour: task.hour,
+    schoolDays,
+    slots,
+    hiddenHours,
+    availableHours,
+  });
+
+  return {
+    note_date: targetIso,
+    day: placement.day || task.day,
+    hour: placement.hour || task.hour,
+    subject: subj || task.subject || null,
+  };
+}
+
+export const RECURRENCE_OPTIONS = [
+  { id: 'none', label: 'Mai' },
+  { id: 'every_lesson', label: 'Ogni lezione' },
+  { id: 'weekly', label: 'Ogni settimana' },
+  { id: 'biweekly', label: 'Ogni 2 settimane' },
+];
+
+/**
+ * Genera le date ISO (inclusa startIso) per un compito ricorrente:
+ * - 'none': [startIso]
+ * - 'weekly': stessa giornata ogni 7 giorni (se non è giorno scolastico, avanza al primo utile)
+ * - 'biweekly': stessa giornata ogni 14 giorni
+ * - 'every_lesson': successive lezioni della materia in orario
+ */
+export function generateRecurringDates({
+  startIso,
+  recurrence = 'none',
+  count = 4,
+  subject = '',
+  slots = [],
+  hiddenHours = [],
+  schoolDays = [],
+}) {
+  if (!startIso || typeof startIso !== 'string') return [];
+  const safeCount = Math.max(1, Math.min(12, Math.floor(Number(count) || 1)));
+  if (!recurrence || recurrence === 'none' || safeCount === 1) return [startIso];
+
+  if (recurrence === 'every_lesson') {
+    const startDt = fromIso(startIso);
+    const extras = getUpcomingLessonDates({
+      subject,
+      slots,
+      hiddenHours,
+      schoolDays,
+      fromDate: startDt,
+      limit: safeCount - 1,
+      minDaysAhead: 1,
+      maxLookahead: 90,
+    });
+    return [startIso, ...extras.map(x => x.iso)];
+  }
+
+  const stepDays = recurrence === 'biweekly' ? 14 : 7;
+  const startDt = fromIso(startIso);
+  const out = [startIso];
+  for (let i = 1; i < safeCount; i++) {
+    const candidate = addDays(startDt, stepDays * i);
+    const candidateIso = toIso(candidate);
+    if (!schoolDays.length || schoolDays.includes(dayName(candidate))) {
+      out.push(candidateIso);
+    } else {
+      out.push(nextSchoolDayAfter({ baseIso: candidateIso, schoolDays }));
+    }
+  }
+  return out;
+}
+
+

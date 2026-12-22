@@ -248,3 +248,35 @@ export function summarizeAbsences(absences = [], { maxAbsences = 50 } = {}) {
   };
 }
 
+/**
+ * Costruisce una bozza voto precompilata a partire da una verifica (kind = 'test'):
+ * deduce materia (da task.subject o dallo slot), data e tipo (scritto/orale/pratico).
+ */
+export function buildGradePrefillFromTest(task, slots = [], fallbackDate = '') {
+  if (!task) return null;
+  let subject = String(task.subject || '').trim();
+  if (!subject && Array.isArray(slots) && task.day && task.hour) {
+    const match = slots.find(s => s.day === task.day && Number(s.hour) === Number(task.hour) && s.slot_type !== 'free');
+    if (match?.subject) subject = String(match.subject).trim();
+  }
+
+  const content = String(task.content || '').trim();
+  const lower = content.toLowerCase();
+  let kind = 'scritto';
+  if (/\b(orale|interrogazione|esposizione|presentazione)\b/.test(lower)) {
+    kind = 'orale';
+  } else if (/\b(pratic[ao]|laboratorio|lab|palestra|motoria|disegno|tavola)\b/.test(lower)) {
+    kind = 'pratico';
+  }
+
+  return {
+    subject,
+    grade_date: task.note_date || fallbackDate || '',
+    kind,
+    weight: 1,
+    note: content,
+    value_raw: '',
+  };
+}
+
+

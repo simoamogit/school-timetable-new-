@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { DIALOG_VARIANTS, OVERLAY_VARIANTS } from './motion.jsx';
+import { ShortcutKbdHint, useConfirmShortcut } from '../hooks/useConfirmShortcut.jsx';
 
 const ConfirmContext = createContext(null);
 
@@ -21,10 +22,13 @@ export function ConfirmProvider({ children }) {
     });
   }, []);
 
-  const close = (result) => {
+  const close = useCallback((result) => {
     resolveRef.current?.(result);
+    resolveRef.current = null;
     setDialog(null);
-  };
+  }, []);
+
+  useConfirmShortcut(() => close(true), Boolean(dialog));
 
   return (
     <ConfirmContext.Provider value={confirm}>
@@ -61,6 +65,7 @@ export function ConfirmProvider({ children }) {
                   className={dialog.danger ? 'btn-danger' : 'btn-tonal'}
                   onClick={() => close(true)}>
                   {dialog.confirmLabel}
+                  <ShortcutKbdHint />
                 </button>
               </div>
             </motion.div>

@@ -126,3 +126,43 @@ test('summarizeAbsences aggregates days, hours, delays, early exits, and annual 
   assert.equal(summary.percentUsed, 100);
 });
 
+import { buildGradePrefillFromTest } from './grades.js';
+
+test('buildGradePrefillFromTest infers kind, resolves subject from slot, and keeps date/note', () => {
+  const slots = [
+    { day: 'Martedì', hour: 2, subject: 'Storia', slot_type: 'subject' },
+    { day: 'Mercoledì', hour: 4, subject: 'Chimica', slot_type: 'subject' },
+  ];
+
+  const oral = buildGradePrefillFromTest(
+    { day: 'Martedì', hour: 2, note_date: '2026-12-15', content: 'Interrogazione sul Risorgimento' },
+    slots,
+    '2026-12-22'
+  );
+  assert.deepEqual(oral, {
+    subject: 'Storia',
+    grade_date: '2026-12-15',
+    kind: 'orale',
+    weight: 1,
+    note: 'Interrogazione sul Risorgimento',
+    value_raw: '',
+  });
+
+  const lab = buildGradePrefillFromTest(
+    { day: 'Mercoledì', hour: 4, subject: 'Chimica', note_date: null, content: 'Prova pratica in laboratorio' },
+    slots,
+    '2026-12-22'
+  );
+  assert.equal(lab.kind, 'pratico');
+  assert.equal(lab.grade_date, '2026-12-22');
+
+  const written = buildGradePrefillFromTest(
+    { subject: 'Matematica', note_date: '2026-12-18', content: 'Verifica sulle derivate' },
+    slots,
+    '2026-12-22'
+  );
+  assert.equal(written.kind, 'scritto');
+  assert.equal(written.subject, 'Matematica');
+});
+
+

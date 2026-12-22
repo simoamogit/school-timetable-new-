@@ -4,10 +4,9 @@ import { addDays, fromIso, toIso, todayIso, TASK_KINDS, isTask } from '../utils/
 import { getWeekBounds } from '../utils/weeks.js';
 import { getUniqueSubjects, normalizeSubject } from '../utils/materials.js';
 import {
+  computeRescheduleTarget,
   getNoteSubject,
   groupTasksByHorizon,
-  nextLessonDate,
-  resolveTaskPlacement,
   summarizeTasks,
 } from '../utils/tasks.js';
 import { useConfirm } from '../components/ConfirmProvider.jsx';
@@ -44,6 +43,7 @@ export default function CompitiPage({
   onEditNote,
   onRescheduleNote,
   onDeleteNote,
+  onRegisterGrade,
   onPreviewAttachment,
 }) {
   const confirmDialog = useConfirm();
@@ -112,34 +112,27 @@ export default function CompitiPage({
   const hasActiveFilters = typeFilter !== 'all' || subjectFilter !== 'all';
   const resetFilters = () => { setTypeFilter('all'); setSubjectFilter('all'); };
 
-  const handleRescheduleNext = async (task) => {
+  const handleReschedule = async (task, mode = 'next_lesson') => {
     if (!onRescheduleNote || busyId === task.id) return;
-    const subj = getNoteSubject(task, slots);
-    const nextIso = nextLessonDate({
-      subject: subj,
+    const target = computeRescheduleTarget({
+      task,
+      mode,
       slots,
       hiddenHours,
       schoolDays,
-    });
-    const placement = resolveTaskPlacement({
-      dateIso: nextIso,
-      subject: subj,
-      currentDay: task.day,
-      currentHour: task.hour,
-      schoolDays,
-      slots,
-      hiddenHours,
       availableHours,
+      todayIso: today,
     });
+    if (!target) return;
     setBusyId(task.id);
     try {
       await onRescheduleNote(task.id, {
         content: task.content,
-        note_date: nextIso,
+        note_date: target.note_date,
         kind: task.kind,
-        day: placement.day || task.day,
-        hour: placement.hour || task.hour,
-        subject: subj || task.subject || null,
+        day: target.day,
+        hour: target.hour,
+        subject: target.subject,
       });
     } finally {
       setBusyId(null);
@@ -234,19 +227,80 @@ export default function CompitiPage({
             onPreview={onPreviewAttachment}
           />
 
-          {isOverdue && onRescheduleNote && (
-            <div className="mt-2">
-              <button
-                type="button"
-                disabled={busyId === t.id}
-                onClick={e => { e.stopPropagation(); handleRescheduleNext(t); }}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-surface-container-lowest text-on-surface border border-outline-variant hover:border-primary transition-colors min-h-[34px]"
-              >
-                <span className="icon text-[15px]">event_repeat</span>
-                Sposta alla prossima lezione
-              </button>
-            </div>
-          )}
+          {(() => {
+            const canRecordGrade = onRegisterGrade && t.kind === 'test' && (t.done || (t.note_date && t.note_date <= today));
+            const canReschedule = onRescheduleNote && !t.done;
+            if (!canRecordGrade && !canReschedule) return null;
+            return (
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                {canRecordGrade && (
+                  <button
+                    type="button"
+                    data-testid={`task-register-grade-${t.id}`}
+                    onClick={e => { e.stopPropagation(); onRegisterGrade(t); }}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-primary text-on-primary hover:brightness-110 transition min-h-[34px]"
+                  >
+                    <span className="icon text-[15px]">grade</span>
+                    Registra voto
+                  </button>
+                )}
+                {canReschedule && isOverdue && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busyId === t.id}
+                      data-testid={`task-postpone-lesson-${t.id}`}
+                      onClick={e => { e.stopPropagation(); handleReschedule(t, 'next_lesson'); }}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-surface-container-lowest text-on-surface border border-outline-variant hover:border-primary transition-colors min-h-[34px]"
+                    >
+                      <span className="icon text-[15px]">event_repeat</span>
+                      Prossima lezione
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === t.id}
+                      data-testid={`task-postpone-day-${t.id}`}
+                      onClick={e => { e.stopPropagation(); handleReschedule(t, 'next_day'); }}
+                      className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1.5 rounded-full bg-surface-container-lowest/80 text-on-surface border border-outline-variant/80 hover:border-primary transition-colors min-h-[34px]"
+                    >
+                      <span className="icon text-[14px]">today</span>
+                      Domani
+                    </button>
+                  </>
+                )}
+                {canReschedule && !isOverdue && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busyId === t.id}
+                      data-testid={`task-postpone-day-${t.id}`}
+                      onClick={e => { e.stopPropagation(); handleReschedule(t, 'next_day'); }}
+                      title={t.note_date && t.note_date > today ? 'Sposta al giorno scolastico successivo' : 'Sposta a domani'}
+                      aria-label={`Sposta "${t.content}" al giorno successivo`}
+                      className="inline-flex items-center gap-1 text-[11.5px] font-medium px-2.5 py-1 rounded-full bg-black/5 dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/15 transition-colors min-h-[30px]"
+                    >
+                      <span className="icon text-[14px]">redo</span>
+                      {t.note_date && t.note_date > today ? '+1 gg' : 'Domani'}
+                    </button>
+                    {subj && (
+                      <button
+                        type="button"
+                        disabled={busyId === t.id}
+                        data-testid={`task-postpone-lesson-${t.id}`}
+                        onClick={e => { e.stopPropagation(); handleReschedule(t, 'next_lesson'); }}
+                        title="Sposta alla prossima lezione di questa materia"
+                        aria-label={`Sposta "${t.content}" alla prossima lezione`}
+                        className="inline-flex items-center gap-1 text-[11.5px] font-medium px-2.5 py-1 rounded-full bg-black/5 dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/15 transition-colors min-h-[30px]"
+                      >
+                        <span className="icon text-[14px]">event_repeat</span>
+                        Prossima lezione
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         <div className="flex items-center shrink-0 -mr-1 -mt-0.5">

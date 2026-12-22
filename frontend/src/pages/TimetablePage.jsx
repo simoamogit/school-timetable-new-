@@ -12,6 +12,9 @@ import QuickSearchModal from '../components/QuickSearchModal.jsx';
 import ScheduleChangeModal from '../components/ScheduleChangeModal.jsx';
 import FilePreviewModal from '../components/FilePreviewModal.jsx';
 import AttachmentsStrip from '../components/AttachmentsStrip.jsx';
+import ConfirmShortcutCard from '../components/ConfirmShortcutCard.jsx';
+import { ShortcutKbdHint, useConfirmShortcut } from '../hooks/useConfirmShortcut.jsx';
+import { buildGradePrefillFromTest } from '../utils/grades.js';
 import { formatStorageGB, RETENTION_DAYS, STORAGE_WARNING_BYTES, STORAGE_LIMIT_BYTES } from '../utils/attachments.js';
 import GoogleSignInButton from '../components/GoogleSignInButton.jsx';
 import { resolveGoogleClientId } from '../utils/googleGsi.js';
@@ -309,6 +312,8 @@ function VacationModal({ onClose, onSave, existing }) {
     onSave({ name: name.trim(), start_date: startDate, end_date: endDate, color });
   };
 
+  useConfirmShortcut(save, Boolean(name.trim() && startDate && endDate && endDate >= startDate));
+
   const nights = startDate && endDate
     ? Math.max(0, Math.round((new Date(endDate) - new Date(startDate)) / 86400000) + 1)
     : 0;
@@ -380,6 +385,7 @@ function VacationModal({ onClose, onSave, existing }) {
             disabled={!name.trim() || !startDate || !endDate || endDate < startDate}
             style={{ flex: 2, padding: 12 }}>
             {existing ? 'Salva modifiche' : 'Aggiungi vacanza'}
+            <ShortcutKbdHint />
           </button>
         </div>
       </ModalPanel>
@@ -813,6 +819,18 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
     setEditingSubId(null);
   };
 
+  useConfirmShortcut(() => {
+    if (tab === 'edit' && !isLocked) {
+      saveSlot();
+    } else if (tab === 'notes') {
+      if (editingNoteId) saveEditNote();
+      else addNote();
+    } else if (tab === 'subs') {
+      if (editingSubId) saveEditSub();
+      else addSub();
+    }
+  }, tab === 'edit' || tab === 'notes' || tab === 'subs');
+
   const tabs = [
     ...(isLocked ? [] : [{ id: 'edit', label: 'Materia', icon: 'edit' }]),
     { id: 'notes', label: `Note e compiti${cellNotes.length ? ` (${cellNotes.length})` : ''}`, icon: 'sticky_note_2' },
@@ -1014,7 +1032,10 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
               )}
               <div style={{ display: 'flex', gap: 8 }}>
                 <button className="btn-ghost" onClick={onClose} style={{ flex: 1, padding: 12 }}>Annulla</button>
-                <button className="btn-primary" onClick={saveSlot} style={{ flex: 2, padding: 12 }}>Salva</button>
+                <button className="btn-primary" onClick={saveSlot} style={{ flex: 2, padding: 12 }}>
+                  Salva
+                  <ShortcutKbdHint />
+                </button>
               </div>
             </div>
           )}
@@ -1131,6 +1152,7 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
               <button className="btn-primary" onClick={addNote} disabled={!noteContent.trim() || !addDateOk}
                 style={{ width: '100%', marginBottom: 'var(--space-200)', padding: 12 }}>
                 {noteKind === 'note' ? 'Aggiungi nota' : `Aggiungi ${TASK_KINDS[noteKind].label.toLowerCase()}`}
+                <ShortcutKbdHint />
               </button>
 
               {(() => {
@@ -1338,6 +1360,7 @@ function CellModal({ cell, hours, schoolDays = [], hiddenHours = [], slots = [],
               <button className="btn-primary" onClick={addSub} disabled={!subText.trim() || !subDate}
                 style={{ width: '100%', marginBottom: 'var(--space-200)', padding: 12 }}>
                 Aggiungi supplenza
+                <ShortcutKbdHint />
               </button>
 
               {cellSubs.length === 0
@@ -2315,6 +2338,8 @@ function SettingsPanel({ onClose, onReset, onExport, onImport, isLocked, onToggl
                 );
               })()}
 
+              <ConfirmShortcutCard />
+
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <button onClick={onExport} className="btn-ghost" style={{ justifyContent: 'flex-start', display: 'flex', alignItems: 'center', gap: 10, padding: 12 }}>
                   <Icon name="download" size={18} /> Esporta dati (.json)
@@ -2854,6 +2879,7 @@ export default function TimetablePage({
   }, []);
   const [showQuickSearch, setShowQuickSearch] = useState(false);
   const [showQuickGrade, setShowQuickGrade] = useState(false);
+  const [quickGradeDraft, setQuickGradeDraft] = useState(null);
   const [scheduleChangeModal, setScheduleChangeModal] = useState(null);
   const [nowTick, setNowTick] = useState(() => new Date());
   useEffect(() => {
@@ -3093,17 +3119,49 @@ export default function TimetablePage({
     setNotes(prev => prev.map(n => n.id === id ? { ...n, ...data } : n));
     const opts = snackbarWeekOpts(data.note_date);
     if (prevNote && data.day && data.hour && (prevNote.day !== data.day || prevNote.hour !== data.hour)) {
-      const kLabel = TASK_KINDS[data.kind || prevNote.kind || 'note']?.label || 'Nota';
-      showSnackbar(`${kLabel} spostata a ${data.day} (${data.hour}ª ora)`, opts);
+      const movedKind = data.kind || prevNote.kind || 'note';
+      const movedLabel = movedKind === 'homework' ? 'Compito spostato' : movedKind === 'test' ? 'Verifica spostata' : 'Nota spostata';
+      showSnackbar(`${movedLabel} a ${data.day} (${data.hour}ª ora)`, opts);
     } else {
       showSnackbar('Modifica salvata', opts);
     }
   };
 
+  const handleAddNotesBatch = async (items = []) => {
+    if (!items.length) return null;
+    markMutated();
+    const created = [];
+    for (const item of items) {
+      const res = await api.post('/timetable/notes', item);
+      created.push({ ...item, kind: item.kind || 'homework', done: false, id: res.data.id, created_at: new Date().toISOString() });
+    }
+    markMutated();
+    setNotes(prev => [...prev, ...created]);
+    const label = created.length === 1 ? 'Compito aggiunto' : `Compito ricorrente aggiunto (${created.length} date)`;
+    showSnackbar(label, snackbarWeekOpts(created[0]?.note_date));
+    return created[0]?.id || null;
+  };
+
+  const openGradeFromTest = (task) => {
+    const draft = buildGradePrefillFromTest(task, slots, todayIso());
+    if (!draft) return;
+    setQuickGradeDraft(draft);
+    setShowQuickGrade(true);
+  };
+
   const handleToggleTask = async (id, done) => {
+    const target = notes.find(n => n.id === id);
     markMutated();
     setNotes(prev => prev.map(n => n.id === id ? { ...n, done } : n)); // ottimistico
-    try { await api.patch(`/timetable/notes/${id}/done`, { done }); }
+    try {
+      await api.patch(`/timetable/notes/${id}/done`, { done });
+      if (done && target?.kind === 'test') {
+        showSnackbar('Verifica completata! Vuoi segnare il voto?', {
+          actionLabel: 'Registra voto',
+          onAction: () => openGradeFromTest(target),
+        });
+      }
+    }
     catch {
       markMutated();
       setNotes(prev => prev.map(n => n.id === id ? { ...n, done: !done } : n));
@@ -3476,6 +3534,25 @@ export default function TimetablePage({
     [notes, todayStr, tomorrowStr]
   );
 
+  const maxHour = Math.min((settings?.hoursPerDay || 6) + extraHours, 10);
+  const allHoursExtended = Array.from({ length: maxHour }, (_, i) => i + 1);
+  const hours = allHoursExtended.filter(h => !hiddenHours.includes(h));
+  const days = settings?.schoolDays || [];
+  const bellCfg = settings?.bellSchedule;
+  const weekTimelines = useMemo(() => {
+    const out = {};
+    for (const d of days) {
+      out[d] = resolveDayTimeline({
+        bellSchedule: bellCfg || [],
+        day: d,
+        hours,
+        dateIso: weekDates[d] || null,
+        substitutions,
+      });
+    }
+    return out;
+  }, [days, bellCfg, hours, weekDates, substitutions]);
+
   if (loading) return (
     <div className="min-h-screen bg-surface flex flex-col gap-4 justify-center items-center">
       <LoadingIndicator size={48} contained />
@@ -3485,10 +3562,6 @@ export default function TimetablePage({
     </div>
   );
 
-  const maxHour = Math.min((settings?.hoursPerDay || 6) + extraHours, 10);
-  const allHoursExtended = Array.from({ length: maxHour }, (_, i) => i + 1);
-  const hours = allHoursExtended.filter(h => !hiddenHours.includes(h));
-  const days = settings?.schoolDays || [];
   const todayDayLabel = ['Domenica', 'Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato'][new Date().getDay()];
   const activeMobileWeekDay = (mobileWeekDay && days.includes(mobileWeekDay))
     ? mobileWeekDay
@@ -3552,7 +3625,6 @@ export default function TimetablePage({
     },
   ];
 
-  const bellCfg = settings?.bellSchedule;
   const hasCustomBell = hasCustomBellSchedule(bellCfg);
   const liveWeekStatus = getLiveBellStatus({
     bellSchedule: bellCfg || [],
@@ -3567,19 +3639,6 @@ export default function TimetablePage({
   const currentLiveHour = weekOffset === 0 && liveWeekStatus?.kind === 'in_lesson'
     ? liveWeekStatus.currentHour
     : null;
-  const weekTimelines = useMemo(() => {
-    const out = {};
-    for (const d of days) {
-      out[d] = resolveDayTimeline({
-        bellSchedule: bellCfg || [],
-        day: d,
-        hours,
-        dateIso: weekDates[d] || null,
-        substitutions,
-      });
-    }
-    return out;
-  }, [days, bellCfg, hours, weekDates, substitutions]);
 
   return (
     <div className="min-h-screen bg-surface text-on-surface flex flex-col">
@@ -3879,6 +3938,7 @@ export default function TimetablePage({
             onEditNote={n => setQuickEditTask(n)}
             onRescheduleNote={handleEditNote}
             onDeleteNote={handleDeleteNote}
+            onRegisterGrade={openGradeFromTest}
             onPreviewAttachment={setPreviewAttachment}
           />
         ) : view === 'backpack' ? (
@@ -4669,6 +4729,7 @@ export default function TimetablePage({
             onClose={() => setDetails(null)}
             onToggleTask={handleToggleTask}
             onEditNote={n => { setDetails(null); setQuickEditTask(n); }}
+            onRegisterGrade={openGradeFromTest}
             onPreviewAttachment={setPreviewAttachment}
             onEdit={() => { const { day, hour } = details; setDetails(null); openCell(day, hour, 'notes'); }}
           />
@@ -4691,8 +4752,10 @@ export default function TimetablePage({
             attachments={attachments}
             onClose={() => { setQuickAdd(null); setQuickEditTask(null); }}
             onAdd={handleAddNote}
+            onAddBatch={handleAddNotesBatch}
             onEdit={handleEditNote}
             onDelete={handleDeleteNote}
+            onRegisterGrade={openGradeFromTest}
             onUploadAttachments={handleUploadAttachments}
             onDeleteAttachment={handleDeleteAttachment}
             onPreviewAttachment={setPreviewAttachment}
@@ -4808,12 +4871,14 @@ export default function TimetablePage({
       <AnimatePresence>
         {showQuickGrade && (
           <GradeModal
-            key="quick-grade-modal"
+            key={`quick-grade-${quickGradeDraft ? `${quickGradeDraft.subject}-${quickGradeDraft.grade_date}-${quickGradeDraft.note}` : 'new'}`}
+            initialGrade={quickGradeDraft}
             slots={slots}
-            onClose={() => setShowQuickGrade(false)}
+            onClose={() => { setShowQuickGrade(false); setQuickGradeDraft(null); }}
             onSave={async (data) => {
               await handleAddGrade(data);
               setShowQuickGrade(false);
+              setQuickGradeDraft(null);
             }}
           />
         )}

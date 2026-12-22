@@ -3,6 +3,8 @@ import DatePicker from './DatePicker.jsx';
 import { addDays, dayName, fromIso, toIso, TASK_KINDS } from '../utils/dates.js';
 import { getUniqueSubjects, normalizeSubject } from '../utils/materials.js';
 import {
+  RECURRENCE_OPTIONS,
+  generateRecurringDates,
   getNoteSubject,
   getSubjectDays,
   getUpcomingLessonDates,
@@ -13,6 +15,7 @@ import { useConfirm } from './ConfirmProvider.jsx';
 import { getContrastText } from '../constants/colors.js';
 import { ModalOverlay, ModalPanel } from './motion.jsx';
 import AttachmentsStrip from './AttachmentsStrip.jsx';
+import { ShortcutKbdHint, useConfirmShortcut } from '../hooks/useConfirmShortcut.jsx';
 
 function defaultDay(schoolDays) {
   const today = new Date();
@@ -44,8 +47,10 @@ export default function QuickAddModal({
   slots = [],
   onClose,
   onAdd,
+  onAddBatch,
   onEdit,
   onDelete,
+  onRegisterGrade,
   attachments = [],
   onUploadAttachments,
   onDeleteAttachment,
@@ -119,6 +124,8 @@ export default function QuickAddModal({
     return hours[0] || 1;
   });
   const [content, setContent] = useState(() => (isEdit ? (initialTask.content || '') : ''));
+  const [recurrence, setRecurrence] = useState('none');
+  const [recurrenceCount, setRecurrenceCount] = useState(4);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [pendingFiles, setPendingFiles] = useState([]);
@@ -172,6 +179,27 @@ export default function QuickAddModal({
     () => subjects.find(s => normalizeSubject(s.subject) === normalizeSubject(activeSubject)),
     [subjects, activeSubject]
   );
+
+  const canRecur = !isEdit && kind === 'homework' && Boolean(date) && placement.isSchoolDay;
+  const availableRecurrenceOptions = useMemo(
+    () => RECURRENCE_OPTIONS.filter(opt => opt.id !== 'every_lesson' || (!isManual && subjectDays.length > 0)),
+    [isManual, subjectDays.length]
+  );
+  const effectiveRecurrence = (canRecur && availableRecurrenceOptions.some(o => o.id === recurrence))
+    ? recurrence
+    : 'none';
+  const recurringDates = useMemo(() => {
+    if (!canRecur || effectiveRecurrence === 'none') return [];
+    return generateRecurringDates({
+      startIso: date,
+      recurrence: effectiveRecurrence,
+      count: recurrenceCount,
+      subject: activeSubject,
+      slots,
+      hiddenHours,
+      schoolDays,
+    });
+  }, [canRecur, effectiveRecurrence, date, recurrenceCount, activeSubject, slots, hiddenHours, schoolDays]);
 
   const changeKind = (k) => {
     setKind(k);
@@ -297,6 +325,42 @@ export default function QuickAddModal({
       };
       if (isEdit && onEdit) {
         await onEdit(initialTask.id, payload);
+      } else if (effectiveRecurrence !== 'none' && recurringDates.length > 1) {
+        const items = recurringDates.map(iso => {
+          const p = resolveTaskPlacement({
+            dateIso: iso,
+            subject: activeSubject,
+            currentDay: resolvedDay,
+            currentHour: resolvedHour,
+            schoolDays,
+            slots,
+            hiddenHours,
+            availableHours: hours,
+          });
+          return {
+            day: p.day || resolvedDay,
+            hour: p.subjectFoundOnDay ? p.hour : resolvedHour,
+            content: content.trim(),
+            note_date: iso,
+            kind,
+            subject: activeSubject || fallbackCustomSubject || slotOf(p.day || resolvedDay, p.subjectFoundOnDay ? p.hour : resolvedHour)?.subject || null,
+          };
+        });
+        if (onAddBatch) {
+          const firstId = await onAddBatch(items);
+          if (firstId && pendingFiles.length > 0 && onUploadAttachments) {
+            await onUploadAttachments(firstId, pendingFiles);
+          }
+        } else if (onAdd) {
+          let firstId = null;
+          for (const item of items) {
+            const id = await onAdd(item);
+            if (!firstId) firstId = id;
+          }
+          if (firstId && pendingFiles.length > 0 && onUploadAttachments) {
+            await onUploadAttachments(firstId, pendingFiles);
+          }
+        }
       } else if (onAdd) {
         const newId = await onAdd(payload);
         if (newId && pendingFiles.length > 0 && onUploadAttachments) {
@@ -309,6 +373,8 @@ export default function QuickAddModal({
       setBusy(false);
     }
   };
+
+  useConfirmShortcut(() => submit(), canSave);
 
   const handleDelete = async () => {
     if (!isEdit || !onDelete || busy) return;
@@ -579,6 +645,65 @@ export default function QuickAddModal({
           </div>
         )}
 
+        {canRecur && (
+          <div className="form-group" data-testid="qa-recurrence-section">
+            <label className="label">Ripeti</label>
+            <div className="flex flex-wrap gap-1.5">
+              {availableRecurrenceOptions.map(opt => {
+                const selected = effectiveRecurrence === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={selected}
+                    data-testid={`qa-recur-${opt.id}`}
+                    onClick={() => setRecurrence(opt.id)}
+                    className={`chip${selected ? ' selected' : ''}`}
+                    style={{ padding: '5px 11px', fontSize: 12, minHeight: 34 }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+            {effectiveRecurrence !== 'none' && (
+              <div className="mt-2.5 rounded-2xl bg-surface-container-low border border-outline-variant/80 px-3 py-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
+                  <span className="text-[11.5px] font-medium text-on-surface-variant">Quante volte:</span>
+                  <div className="flex gap-1">
+                    {[2, 3, 4, 6, 8].map(n => (
+                      <button
+                        key={n}
+                        type="button"
+                        aria-pressed={recurrenceCount === n}
+                        data-testid={`qa-recur-count-${n}`}
+                        onClick={() => setRecurrenceCount(n)}
+                        className={`px-2.5 py-1 rounded-full font-mono text-[11px] font-bold border transition-colors min-h-[28px] ${
+                          recurrenceCount === n
+                            ? 'bg-primary text-on-primary border-primary'
+                            : 'bg-surface-container-lowest text-on-surface-variant border-outline-variant hover:border-primary'
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {recurringDates.length > 0 && (
+                  <div className="font-mono text-[10.5px] text-on-surface-variant leading-relaxed" data-testid="qa-recur-preview">
+                    {recurringDates.map(iso => formatShortChipDate(iso, false)).join(' · ')}
+                  </div>
+                )}
+                {pendingFiles.length > 0 && (
+                  <div className="text-[11px] text-on-surface-variant mt-1.5 opacity-85">
+                    Gli allegati verranno collegati solo alla 1ª data per non duplicare spazio.
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="mb-4">
           <AttachmentsStrip
             attachments={noteAttachments}
@@ -592,6 +717,23 @@ export default function QuickAddModal({
         </div>
 
         {error && <div style={{ fontSize: 12, color: 'var(--error)', marginBottom: 8 }}>{error}</div>}
+
+        {isEdit && initialTask?.kind === 'test' && onRegisterGrade && (
+          <div className="mb-3">
+            <button
+              type="button"
+              onClick={() => {
+                const taskCopy = { ...initialTask };
+                onClose();
+                onRegisterGrade(taskCopy);
+              }}
+              className="btn-tonal w-full min-h-[40px] flex items-center justify-center gap-2 text-xs font-semibold"
+            >
+              <span className="icon text-[17px]">grade</span>
+              Registra voto per questa verifica
+            </button>
+          </div>
+        )}
 
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           {isEdit && onDelete && (
@@ -609,8 +751,15 @@ export default function QuickAddModal({
           <button type="button" className="btn-ghost" onClick={onClose} style={{ flex: 1, padding: 12 }}>
             Annulla
           </button>
-          <button type="button" className="btn-primary" onClick={submit} disabled={!canSave} style={{ flex: 2, padding: 12 }}>
-            {busy ? 'Salvataggio...' : isEdit ? 'Salva modifiche' : `Aggiungi ${meta.label.toLowerCase()}`}
+          <button type="button" className="btn-primary" onClick={submit} disabled={!canSave} data-testid="qa-save-btn" style={{ flex: 2, padding: 12 }}>
+            {busy
+              ? 'Salvataggio...'
+              : isEdit
+                ? 'Salva modifiche'
+                : effectiveRecurrence !== 'none' && recurringDates.length > 1
+                  ? `Aggiungi (${recurringDates.length} date)`
+                  : `Aggiungi ${meta.label.toLowerCase()}`}
+            <ShortcutKbdHint />
           </button>
         </div>
       </ModalPanel>

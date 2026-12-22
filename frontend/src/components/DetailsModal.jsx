@@ -17,7 +17,7 @@ const dateText = iso => fromIso(iso).toLocaleDateString('it-IT', { weekday: 'lon
 
 // Vista ingrandita di tutto ciò che riguarda una cella (o una cella in una data precisa):
 // supplenze, verifiche, compiti e note, con testo grande e leggibile a colpo d'occhio.
-export default function DetailsModal({ day, hour, iso = null, weekRange = null, slots, notes, attachments = [], substitutions, materials = [], onClose, onToggleTask, onEdit, onEditNote, onPreviewAttachment }) {
+export default function DetailsModal({ day, hour, iso = null, weekRange = null, slots, notes, attachments = [], substitutions, materials = [], onClose, onToggleTask, onEdit, onEditNote, onRegisterGrade, onPreviewAttachment }) {
   const slot = slots.find(s => s.day === day && s.hour === hour);
   const title = slot?.slot_type === 'free' ? 'Ora libera' : slot?.subject || 'Cella vuota';
   const attachmentsByNote = useMemo(() => groupAttachmentsByNote(attachments), [attachments]);
@@ -98,6 +98,16 @@ export default function DetailsModal({ day, hour, iso = null, weekRange = null, 
             attachments={attachmentsByNote.get(Number(n.id)) || []}
             onPreview={onPreviewAttachment}
           />
+          {onRegisterGrade && n.kind === 'test' && (n.done || (n.note_date && n.note_date <= todayIso())) && (
+            <button
+              type="button"
+              onClick={() => { onClose(); onRegisterGrade(n); }}
+              className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-primary text-on-primary hover:brightness-110 transition min-h-[34px]"
+            >
+              <span className="icon text-[15px]">grade</span>
+              Registra voto
+            </button>
+          )}
         </div>
         {onEditNote && (
           <button
