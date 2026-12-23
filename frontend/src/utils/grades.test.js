@@ -165,4 +165,21 @@ test('buildGradePrefillFromTest infers kind, resolves subject from slot, and kee
   assert.equal(written.subject, 'Matematica');
 });
 
+import { getCurrentSchoolPeriod } from './grades.js';
+
+test('getCurrentSchoolPeriod returns 1 for Sep-Jan and 2 for Feb-Aug', () => {
+  // 1° periodo (Settembre -> Gennaio)
+  assert.equal(getCurrentSchoolPeriod(new Date(2026, 8, 1)), 1);   // 1 Set
+  assert.equal(getCurrentSchoolPeriod(new Date(2026, 9, 15)), 1);  // 15 Ott
+  assert.equal(getCurrentSchoolPeriod(new Date(2026, 11, 22)), 1); // 22 Dic
+  assert.equal(getCurrentSchoolPeriod(new Date(2027, 0, 31)), 1);  // 31 Gen
+
+  // 2° periodo (Febbraio -> Agosto)
+  assert.equal(getCurrentSchoolPeriod(new Date(2027, 1, 1)), 2);   // 1 Feb
+  assert.equal(getCurrentSchoolPeriod(new Date(2027, 3, 10)), 2);  // 10 Apr
+  assert.equal(getCurrentSchoolPeriod(new Date(2027, 5, 12)), 2);  // 12 Giu
+  assert.equal(getCurrentSchoolPeriod(new Date(2027, 7, 25)), 2);  // 25 Ago
+});
+
+
 

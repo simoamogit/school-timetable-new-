@@ -13,7 +13,14 @@ import {
   summarizeGradesBySubject,
   simulateNextGrade,
   summarizeAbsences,
+  getCurrentSchoolPeriod,
 } from '../utils/grades.js';
+import {
+  LAST_STATS_SECTION_KEY,
+  VALID_STATS_SECTIONS,
+  readStoredTab,
+  writeStoredTab,
+} from '../utils/navigationState.js';
 import { AnimatePresence, motion } from 'framer-motion';
 import DatePicker from '../components/DatePicker.jsx';
 import { useConfirm } from '../components/ConfirmProvider.jsx';
@@ -619,13 +626,19 @@ export default function StatsPage({
   onOpenAssistant,
 }) {
   const SECTION_ORDER = ['overview', 'grades', 'absences'];
-  const [section, setSection] = useState('overview'); // 'overview' | 'grades' | 'absences'
+  const [section, setSection] = useState(
+    () => readStoredTab(LAST_STATS_SECTION_KEY, VALID_STATS_SECTIONS) || 'overview'
+  ); // 'overview' | 'grades' | 'absences'
   const [sectionDir, setSectionDir] = useState(1);
   const switchSection = (next) => {
     if (next === section) return;
     setSectionDir(SECTION_ORDER.indexOf(next) > SECTION_ORDER.indexOf(section) ? 1 : -1);
+    writeStoredTab(LAST_STATS_SECTION_KEY, next, VALID_STATS_SECTIONS);
     setSection(next);
   };
+  useEffect(() => {
+    writeStoredTab(LAST_STATS_SECTION_KEY, section, VALID_STATS_SECTIONS);
+  }, [section]);
   const [period, setPeriod] = useState('week');
   const [offset, setOffset] = useState(0);
   const [rangeDir, setRangeDir] = useState(1);
@@ -645,7 +658,7 @@ export default function StatsPage({
   };
   const [taskFilter, setTaskFilter] = useState('todo');
 
-  const [gradePeriod, setGradePeriod] = useState(0); // 0 = Tutto, 1 = 1°, 2 = 2°
+  const [gradePeriod, setGradePeriod] = useState(() => getCurrentSchoolPeriod()); // 0 = Tutto, 1 = 1°, 2 = 2°
   const [targetBySubject, setTargetBySubject] = useState({});
   const [simGradeBySubject, setSimGradeBySubject] = useState({});
   const [simWeightBySubject, setSimWeightBySubject] = useState({});
@@ -818,6 +831,8 @@ export default function StatsPage({
                 <button
                   key={p.id}
                   type="button"
+                  data-testid={`grade-period-btn-${p.id}`}
+                  aria-pressed={gradePeriod === p.id}
                   onClick={() => setGradePeriod(p.id)}
                   className={`relative px-3.5 py-1.5 min-h-[34px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
                     gradePeriod === p.id
@@ -1746,7 +1761,7 @@ export default function StatsPage({
             key={gradeModal.mode === 'edit' ? `grade-edit-${gradeModal.grade?.id}` : 'grade-add'}
             initialGrade={gradeModal.mode === 'edit' ? gradeModal.grade : null}
             initialSubject={gradeModal.mode === 'add' ? gradeModal.subject : ''}
-            defaultPeriod={gradePeriod || 1}
+            defaultPeriod={gradePeriod || getCurrentSchoolPeriod()}
             slots={slots}
             onClose={() => setGradeModal(null)}
             onSave={async (payload) => {

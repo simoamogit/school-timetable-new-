@@ -14,7 +14,13 @@ import FilePreviewModal from '../components/FilePreviewModal.jsx';
 import AttachmentsStrip from '../components/AttachmentsStrip.jsx';
 import ConfirmShortcutCard from '../components/ConfirmShortcutCard.jsx';
 import { ShortcutKbdHint, useConfirmShortcut } from '../hooks/useConfirmShortcut.jsx';
-import { buildGradePrefillFromTest } from '../utils/grades.js';
+import { buildGradePrefillFromTest, getCurrentSchoolPeriod } from '../utils/grades.js';
+import {
+  LAST_MAIN_VIEW_KEY,
+  VALID_MAIN_VIEWS,
+  readStoredTab,
+  writeStoredTab,
+} from '../utils/navigationState.js';
 import { formatStorageGB, RETENTION_DAYS, STORAGE_WARNING_BYTES, STORAGE_LIMIT_BYTES } from '../utils/attachments.js';
 import GoogleSignInButton from '../components/GoogleSignInButton.jsx';
 import { resolveGoogleClientId } from '../utils/googleGsi.js';
@@ -2917,9 +2923,17 @@ export default function TimetablePage({
   const [settingsTab, setSettingsTab] = useState('general');
   // Schermi piccoli: 05:00–14:00 apre "Oggi", il resto della giornata "Domani".
   // Su schermi grandi si parte dall'orario settimanale.
-  const [view, setView] = useState(() => (isSmallScreen() ? autoDayView() : 'week'));
-  const userPickedView = useRef(false);
-  const chooseView = (v) => { userPickedView.current = true; setView(v); };
+  const initialStoredViewRef = useRef(readStoredTab(LAST_MAIN_VIEW_KEY, VALID_MAIN_VIEWS));
+  const [view, setView] = useState(() => initialStoredViewRef.current || (isSmallScreen() ? autoDayView() : 'week'));
+  const userPickedView = useRef(Boolean(initialStoredViewRef.current));
+  const chooseView = (v) => {
+    userPickedView.current = true;
+    writeStoredTab(LAST_MAIN_VIEW_KEY, v, VALID_MAIN_VIEWS);
+    setView(v);
+  };
+  useEffect(() => {
+    writeStoredTab(LAST_MAIN_VIEW_KEY, view, VALID_MAIN_VIEWS);
+  }, [view]);
   useEffect(() => {
     // Se l'utente non ha scelto a mano, la vista segue l'orario (cambio alle 05:00 e alle 14:00).
     const t = setInterval(() => {
@@ -4873,6 +4887,7 @@ export default function TimetablePage({
           <GradeModal
             key={`quick-grade-${quickGradeDraft ? `${quickGradeDraft.subject}-${quickGradeDraft.grade_date}-${quickGradeDraft.note}` : 'new'}`}
             initialGrade={quickGradeDraft}
+            defaultPeriod={getCurrentSchoolPeriod()}
             slots={slots}
             onClose={() => { setShowQuickGrade(false); setQuickGradeDraft(null); }}
             onSave={async (data) => {

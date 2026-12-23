@@ -12,6 +12,12 @@ import {
 import { useConfirm } from '../components/ConfirmProvider.jsx';
 import AttachmentsStrip from '../components/AttachmentsStrip.jsx';
 import { groupAttachmentsByNote } from '../utils/attachments.js';
+import {
+  LAST_COMPITI_TAB_KEY,
+  VALID_COMPITI_TABS,
+  readStoredTab,
+  writeStoredTab,
+} from '../utils/navigationState.js';
 import { CheckPop, EASE_OUT, SlidingPill, SPRING_SNAPPY } from '../components/motion.jsx';
 
 function formatTaskDate(iso) {
@@ -47,7 +53,13 @@ export default function CompitiPage({
   onPreviewAttachment,
 }) {
   const confirmDialog = useConfirm();
-  const [statusTab, setStatusTab] = useState('todo'); // 'todo' | 'done'
+  const [statusTab, setStatusTab] = useState(
+    () => readStoredTab(LAST_COMPITI_TAB_KEY, VALID_COMPITI_TABS) || 'todo'
+  ); // 'todo' | 'done'
+  const chooseStatusTab = (next) => {
+    writeStoredTab(LAST_COMPITI_TAB_KEY, next, VALID_COMPITI_TABS);
+    setStatusTab(next);
+  };
   const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'test' | 'homework'
   const [subjectFilter, setSubjectFilter] = useState('all');
   const [busyId, setBusyId] = useState(null);
@@ -397,7 +409,7 @@ export default function CompitiPage({
             <button
               key={opt.id}
               type="button"
-              onClick={() => setStatusTab(opt.id)}
+              onClick={() => chooseStatusTab(opt.id)}
               className={`relative px-3.5 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-colors tabular-nums whitespace-nowrap ${
                 statusTab === opt.id ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
               }`}

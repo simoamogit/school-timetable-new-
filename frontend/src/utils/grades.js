@@ -6,6 +6,18 @@ export const GRADE_KINDS = {
   pratico: { label: 'Pratico', icon: 'science' },
 };
 
+/**
+ * Determina il periodo scolastico corrente (sistema a quadrimestri italiano):
+ * - 1° periodo: settembre – gennaio (mesi 9–12 e 1)
+ * - 2° periodo: febbraio – agosto (mesi 2–8)
+ */
+export function getCurrentSchoolPeriod(date = new Date()) {
+  const dt = date instanceof Date ? date : new Date(date);
+  if (Number.isNaN(dt.getTime())) return 1;
+  const month = dt.getMonth(); // 0 = gen, 1 = feb, ..., 8 = set, 11 = dic
+  return (month >= 8 || month === 0) ? 1 : 2;
+}
+
 export function normalizeGradeValue(raw) {
   if (typeof raw === 'number') {
     return Number.isFinite(raw) && raw >= 0 && raw <= 10.5 ? Math.round(raw * 100) / 100 : null;
