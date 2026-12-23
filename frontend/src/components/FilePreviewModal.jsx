@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { useEffect, useRef, useState } from 'react';
 import DOMPurify from 'dompurify';
 import api from '../api/index.js';
 import {
@@ -12,13 +11,48 @@ import {
 } from '../utils/attachments.js';
 import { parsePptxBuffer, parseXlsxBuffer } from '../utils/officeParsers.js';
 import { useConfirm } from './ConfirmProvider.jsx';
-import { EASE_OUT, ModalOverlay, ModalPanel } from './motion.jsx';
+import PptxPreview from './PptxPreview.jsx';
+import XlsxPreview from './XlsxPreview.jsx';
+import { ModalOverlay, ModalPanel } from './motion.jsx';
+
+const UNSAFE_TAGS_SELECTOR = 'script, iframe, object, embed, form, input, button, base, link[rel="import"]';
+const UNSAFE_URL_RE = /^\s*(javascript|vbscript|data\s*:\s*text\/html)/i;
+
+function sanitizeDocxDom(rootEl, styleEl) {
+  if (styleEl) {
+    for (const st of styleEl.querySelectorAll('style')) {
+      const css = st.textContent || '';
+      if (/@import|expression\s*\(|javascript\s*:|url\s*\(\s*["']?\s*javascript:/i.test(css)) {
+        st.textContent = css
+          .replace(/@import[^;]*;?/gi, '')
+          .replace(/expression\s*\([^)]*\)/gi, '')
+          .replace(/url\s*\(\s*["']?\s*javascript:[^)]*\)/gi, 'none');
+      }
+    }
+  }
+  if (!rootEl) return;
+  for (const el of rootEl.querySelectorAll(UNSAFE_TAGS_SELECTOR)) {
+    el.remove();
+  }
+  for (const el of rootEl.querySelectorAll('*')) {
+    for (const attr of [...el.attributes]) {
+      const name = attr.name.toLowerCase();
+      if (name.startsWith('on')) {
+        el.removeAttribute(attr.name);
+      } else if ((name === 'href' || name === 'src' || name === 'xlink:href') && UNSAFE_URL_RE.test(attr.value)) {
+        el.removeAttribute(attr.name);
+      }
+    }
+  }
+}
 
 /**
  * Full-featured in-app preview modal for task/note attachments.
  * Supports: images (jpg, png, webp, jfif, gif, avif, bmp, svg via <img>),
- * PDF, Word (.docx via mammoth + DOMPurify), Excel (.xlsx/.csv via safe React tables),
- * PowerPoint (.pptx slide carousel via jszip + React JSX), and text (.txt/.md/.json).
+ * PDF, Word (.docx paginated with original fonts/layout via docx-preview, mammoth fallback),
+ * Excel (.xlsx/.csv styled grid with charts via XlsxPreview),
+ * PowerPoint (.pptx faithful scaled slides with charts via PptxPreview),
+ * and text (.txt/.md/.json).
  */
 export default function FilePreviewModal({ attachment, onClose, onDelete }) {
   const confirmDialog = useConfirm();
@@ -28,7 +62,15 @@ export default function FilePreviewModal({ attachment, onClose, onDelete }) {
   const [zoomed, setZoomed] = useState(false);
 
   // Parsed document states
+  const [docxBuffer, setDocxBuffer] = useState(null);
   const [docxHtml, setDocxHtml] = useState('');
+  const [docxPageCount, setDocxPageCount] = useState(0);
+  const [docxRendering, setDocxRendering] = useState(false);
+  const [docxScale, setDocxScale] = useState(1);
+  const [docxFitMode, setDocxFitMode] = useState(true);
+  const docxHostRef = useRef(null);
+  const docxStyleRef = useRef(null);
+  const docxViewportRef = useRef(null);
   const [sheets, setSheets] = useState([]);
   const [activeSheet, setActiveSheet] = useState(0);
   const [slides, setSlides] = useState([]);
@@ -43,10 +85,16 @@ export default function FilePreviewModal({ attachment, onClose, onDelete }) {
     let cancelled = false;
     let localUrl = null;
     let disposePptx = null;
+    let disposeXlsx = null;
 
     setState({ status: 'loading', error: '' });
     setZoomed(false);
+    setDocxBuffer(null);
     setDocxHtml('');
+    setDocxPageCount(0);
+    setDocxRendering(false);
+    setDocxScale(1);
+    setDocxFitMode(true);
     setSheets([]);
     setActiveSheet(0);
     setSlides([]);
@@ -69,22 +117,18 @@ export default function FilePreviewModal({ attachment, onClose, onDelete }) {
         setBlobMime(mime);
 
         if (previewKind === 'docx') {
-          const mammothMod = await import('mammoth');
-          const mammoth = mammothMod.default || mammothMod;
           const arrayBuffer = await typedBlob.arrayBuffer();
-          const result = await mammoth.convertToHtml({ arrayBuffer });
           if (cancelled) return;
-          const clean = DOMPurify.sanitize(result.value || '', {
-            USE_PROFILES: { html: true },
-            FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form', 'input', 'button', 'style'],
-            FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'style'],
-          });
-          setDocxHtml(clean);
+          setDocxBuffer(arrayBuffer);
         } else if (previewKind === 'xlsx') {
           const arrayBuffer = await typedBlob.arrayBuffer();
-          const parsedSheets = await parseXlsxBuffer(arrayBuffer);
-          if (cancelled) return;
-          setSheets(parsedSheets);
+          const parsed = await parseXlsxBuffer(arrayBuffer);
+          if (cancelled) {
+            parsed.dispose?.();
+            return;
+          }
+          disposeXlsx = parsed.dispose || null;
+          setSheets(parsed.sheets || []);
         } else if (previewKind === 'csv') {
           const raw = await typedBlob.text();
           if (cancelled) return;
@@ -115,11 +159,90 @@ export default function FilePreviewModal({ attachment, onClose, onDelete }) {
     return () => {
       cancelled = true;
       if (disposePptx) disposePptx();
+      if (disposeXlsx) disposeXlsx();
       if (localUrl) {
         try { URL.revokeObjectURL(localUrl); } catch { /* ignore */ }
       }
     };
   }, [attachment?.id, attachment?.filename, attachment?.mime_type, previewKind]);
+
+  // Render real paginated Word layout via docx-preview (fonts, margins, page breaks, headers/footers, tables)
+  useEffect(() => {
+    if (state.status !== 'ready' || previewKind !== 'docx' || !docxBuffer) return undefined;
+    const hostEl = docxHostRef.current;
+    const styleEl = docxStyleRef.current;
+    if (!hostEl || !styleEl) return undefined;
+
+    let cancelled = false;
+    setDocxRendering(true);
+    setDocxHtml('');
+    setDocxPageCount(0);
+    hostEl.innerHTML = '';
+    styleEl.innerHTML = '';
+
+    (async () => {
+      try {
+        const { renderAsync } = await import('docx-preview');
+        if (cancelled) return;
+        await renderAsync(docxBuffer, hostEl, styleEl, {
+          className: 'docx-real',
+          inWrapper: true,
+          hideWrapperOnPrint: false,
+          ignoreWidth: false,
+          ignoreHeight: false,
+          ignoreFonts: false,
+          breakPages: true,
+          ignoreLastRenderedPageBreak: false,
+          experimental: true,
+          renderHeaders: true,
+          renderFooters: true,
+          renderFootnotes: true,
+          renderEndnotes: true,
+          useBase64URL: true,
+        });
+        if (cancelled) return;
+        sanitizeDocxDom(hostEl, styleEl);
+        const pages = hostEl.querySelectorAll('section.docx-real');
+        setDocxPageCount(pages.length);
+
+        // Auto-fit wide Word pages cleanly on narrow viewports (e.g. phones)
+        const firstPage = pages[0];
+        const vp = docxViewportRef.current;
+        if (firstPage && vp) {
+          const pageW = firstPage.getBoundingClientRect().width || firstPage.offsetWidth || 794;
+          const availW = Math.max(260, vp.clientWidth - 24);
+          setDocxScale(pageW > availW ? Math.max(0.35, Number((availW / pageW).toFixed(3))) : 1);
+        } else {
+          setDocxScale(1);
+        }
+      } catch {
+        if (cancelled) return;
+        // Graceful fallback to mammoth semantic HTML if a document is non-standard
+        try {
+          const mammothMod = await import('mammoth');
+          const mammoth = mammothMod.default || mammothMod;
+          const result = await mammoth.convertToHtml({ arrayBuffer: docxBuffer });
+          if (cancelled) return;
+          const clean = DOMPurify.sanitize(result.value || '', {
+            USE_PROFILES: { html: true },
+            FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form', 'input', 'button', 'style'],
+            FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'style'],
+          });
+          hostEl.innerHTML = '';
+          styleEl.innerHTML = '';
+          setDocxHtml(clean);
+        } catch {
+          if (!cancelled) setState({ status: 'error', error: 'Impossibile aprire l\'anteprima di questo documento Word.' });
+        }
+      } finally {
+        if (!cancelled) setDocxRendering(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [state.status, previewKind, docxBuffer]);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -154,9 +277,6 @@ export default function FilePreviewModal({ attachment, onClose, onDelete }) {
     onClose?.();
   };
 
-  const currentSheet = sheets[activeSheet] || null;
-  const currentSlide = slides[activeSlide] || null;
-
   return (
     <ModalOverlay onBackdropClick={onClose} className="overlay !items-center !p-2 sm:!p-5 !z-[140]">
       <ModalPanel
@@ -176,6 +296,9 @@ export default function FilePreviewModal({ attachment, onClose, onDelete }) {
               </div>
               <div className="font-mono text-[10.5px] text-on-surface-variant tabular-nums">
                 {formatFileSize(attachment?.size_bytes)} · {getFriendlyFileLabel(attachment?.filename, blobMime || attachment?.mime_type)}
+                {previewKind === 'docx' && docxPageCount > 0 ? ` · ${docxPageCount} ${docxPageCount === 1 ? 'pagina' : 'pagine'}` : ''}
+                {previewKind === 'pptx' && slides.length > 0 ? ` · ${slides.length} slide` : ''}
+                {previewKind === 'xlsx' && sheets.length > 1 ? ` · ${sheets.length} fogli` : ''}
               </div>
             </div>
           </div>
@@ -190,6 +313,17 @@ export default function FilePreviewModal({ attachment, onClose, onDelete }) {
                 className="btn-icon w-9 h-9"
               >
                 <span className="icon text-[19px]">{zoomed ? 'fit_screen' : 'zoom_in'}</span>
+              </button>
+            )}
+            {previewKind === 'docx' && state.status === 'ready' && docxScale < 0.99 && !docxHtml && (
+              <button
+                type="button"
+                onClick={() => setDocxFitMode(m => !m)}
+                title={docxFitMode ? 'Dimensione reale' : 'Adatta pagina'}
+                aria-label={docxFitMode ? 'Dimensione reale' : 'Adatta pagina'}
+                className="btn-icon w-9 h-9"
+              >
+                <span className="icon text-[19px]">{docxFitMode ? 'zoom_in' : 'fit_screen'}</span>
               </button>
             )}
             {blobUrl && (
@@ -270,205 +404,89 @@ export default function FilePreviewModal({ attachment, onClose, onDelete }) {
           )}
 
           {state.status === 'ready' && previewKind === 'pdf' && blobUrl && (
-            <div className="flex-1 flex flex-col min-h-[68dvh]" data-testid="preview-pdf-wrap">
+            <div className="flex-1 flex flex-col min-h-[72dvh]" data-testid="preview-pdf-wrap">
               <iframe
                 src={blobUrl}
                 title={attachment.filename}
-                className="w-full flex-1 min-h-[68dvh] border-0 bg-white"
+                className="w-full flex-1 min-h-[72dvh] border-0 bg-white"
               />
-              <div className="px-4 py-2 border-t border-outline-variant bg-surface-container flex items-center justify-between gap-2 text-xs text-on-surface-variant">
-                <span>Se il PDF non appare sul tuo dispositivo, scaricalo per aprirlo nell'app dedicata.</span>
-                <button type="button" onClick={handleDownload} className="text-primary font-semibold whitespace-nowrap hover:underline">
-                  Scarica PDF
-                </button>
-              </div>
             </div>
           )}
 
           {state.status === 'ready' && previewKind === 'docx' && (
-            <div className="p-4 sm:p-8 overflow-auto flex-1" data-testid="preview-docx-wrap">
-              <div className="max-w-3xl mx-auto rounded-2xl bg-white text-[#1f2328] shadow-sm border border-outline-variant/60 p-5 sm:p-9">
-                {docxHtml ? (
+            <div
+              ref={docxViewportRef}
+              className="relative p-3 sm:p-6 overflow-auto flex-1 bg-[#e5e7eb] dark:bg-[#1b1e24]"
+              data-testid="preview-docx-wrap"
+            >
+              {/* Scoped stylesheet overrides so each Word page renders as a realistic paper sheet */}
+              <style>{`
+                .docx-real-wrapper {
+                  background: transparent !important;
+                  padding: 0 !important;
+                  display: flex !important;
+                  flex-direction: column !important;
+                  align-items: center !important;
+                  gap: 20px !important;
+                }
+                .docx-real-wrapper > section.docx-real {
+                  background: #ffffff !important;
+                  color: #111827;
+                  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.08) !important;
+                  border-radius: 2px !important;
+                  margin: 0 !important;
+                }
+                .docx-real-wrapper > section.docx-real p {
+                  margin-top: 0;
+                }
+                .docx-real-wrapper img {
+                  max-width: 100%;
+                }
+              `}</style>
+              <div ref={docxStyleRef} />
+
+              {docxRendering && (
+                <div className="flex flex-col items-center justify-center gap-3 py-16 text-on-surface-variant">
+                  <span className="icon text-[26px] animate-spin text-primary">progress_activity</span>
+                  <span className="text-sm font-medium">Preparazione pagine...</span>
+                </div>
+              )}
+
+              <div
+                ref={docxHostRef}
+                data-testid="preview-docx-pages"
+                style={
+                  docxFitMode && docxScale < 0.99 && !docxHtml
+                    ? { zoom: docxScale }
+                    : undefined
+                }
+              />
+
+              {!docxRendering && docxHtml && (
+                <div className="max-w-3xl mx-auto rounded-lg bg-white text-[#1f2328] shadow-md border border-black/10 p-6 sm:p-10">
                   <div
                     className="docx-preview text-[15px] leading-relaxed [&_h1]:text-2xl [&_h1]:font-bold [&_h1]:mb-3 [&_h2]:text-xl [&_h2]:font-bold [&_h2]:mt-5 [&_h2]:mb-2 [&_h3]:text-lg [&_h3]:font-semibold [&_h3]:mt-4 [&_h3]:mb-1.5 [&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-6 [&_ul]:mb-3 [&_ol]:list-decimal [&_ol]:pl-6 [&_ol]:mb-3 [&_table]:w-full [&_table]:border-collapse [&_table]:my-4 [&_td]:border [&_td]:border-gray-300 [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:border [&_th]:border-gray-300 [&_th]:bg-gray-100 [&_th]:px-2.5 [&_th]:py-1.5 [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-lg [&_img]:my-3"
                     dangerouslySetInnerHTML={{ __html: docxHtml }}
                   />
-                ) : (
-                  <div className="text-center text-sm text-gray-500 py-8">
-                    Il documento sembra vuoto o contiene solo elementi grafici non supportati.
-                  </div>
-                )}
-              </div>
+                </div>
+              )}
             </div>
           )}
 
           {state.status === 'ready' && (previewKind === 'xlsx' || previewKind === 'csv') && (
-            <div className="flex-1 flex flex-col min-h-0" data-testid="preview-sheet-wrap">
-              {sheets.length > 1 && (
-                <div className="flex items-center gap-1.5 px-4 py-2 border-b border-outline-variant bg-surface-container overflow-x-auto shrink-0">
-                  {sheets.map((sh, i) => (
-                    <button
-                      key={`${sh.name}-${i}`}
-                      type="button"
-                      onClick={() => setActiveSheet(i)}
-                      className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
-                        activeSheet === i
-                          ? 'bg-primary text-on-primary'
-                          : 'bg-surface-container-highest text-on-surface-variant hover:text-on-surface'
-                      }`}
-                    >
-                      {sh.name}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {currentSheet && currentSheet.rows.length > 0 ? (
-                <div className="flex-1 overflow-auto p-3 sm:p-4">
-                  <div className="inline-block min-w-full rounded-xl border border-outline-variant overflow-hidden bg-surface-container-lowest">
-                    <table className="w-full border-collapse text-xs sm:text-[13px]">
-                      <tbody>
-                        {currentSheet.rows.map((row, rIdx) => (
-                          <tr
-                            key={rIdx}
-                            className={rIdx === 0 ? 'bg-surface-container-high font-semibold text-on-surface' : 'even:bg-surface-container-low/60'}
-                          >
-                            <td className="px-2 py-1.5 border-r border-b border-outline-variant/60 font-mono text-[10px] text-on-surface-variant select-none text-center bg-surface-container/70 w-9 tabular-nums">
-                              {rIdx + 1}
-                            </td>
-                            {row.map((cell, cIdx) => (
-                              <td
-                                key={cIdx}
-                                className="px-2.5 py-1.5 border-r border-b border-outline-variant/50 text-on-surface whitespace-pre-wrap break-words max-w-[260px]"
-                              >
-                                {cell}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                  {currentSheet.truncated && (
-                    <div className="mt-2.5 text-center text-xs text-on-surface-variant">
-                      Anteprima limitata alle prime 300 righe. Scarica il file per vedere tutto.
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="flex-1 flex items-center justify-center p-10 text-sm text-on-surface-variant">
-                  Foglio vuoto.
-                </div>
-              )}
-            </div>
+            <XlsxPreview
+              sheets={sheets}
+              activeSheet={activeSheet}
+              setActiveSheet={setActiveSheet}
+            />
           )}
 
           {state.status === 'ready' && previewKind === 'pptx' && (
-            <div className="flex-1 flex flex-col p-4 sm:p-6 gap-4" data-testid="preview-pptx-wrap">
-              {slides.length === 0 ? (
-                <div className="flex-1 flex flex-col items-center justify-center gap-3 py-10 text-center text-on-surface-variant">
-                  <span className="icon text-[34px]">slideshow</span>
-                  <div className="text-sm">Nessuna slide leggibile in anteprima. Scarica il file per aprirlo.</div>
-                </div>
-              ) : (
-                <>
-                  <div className="flex-1 flex items-center justify-center min-h-[300px]">
-                    <AnimatePresence mode="wait" initial={false}>
-                      <motion.div
-                        key={activeSlide}
-                        initial={{ opacity: 0, x: 18 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        exit={{ opacity: 0, x: -18 }}
-                        transition={{ duration: 0.18, ease: EASE_OUT }}
-                        className="w-full max-w-3xl min-h-[300px] sm:min-h-[380px] rounded-2xl bg-white text-[#1f2328] border border-outline-variant/70 shadow-md p-6 sm:p-10 flex flex-col gap-4 overflow-auto"
-                      >
-                        {currentSlide?.title && (
-                          <h3 className="font-display text-xl sm:text-2xl font-bold text-[#172133] leading-tight border-b border-gray-200 pb-3">
-                            {currentSlide.title}
-                          </h3>
-                        )}
-                        {currentSlide?.blocks?.map((paras, bIdx) => (
-                          <div key={bIdx} className="space-y-1.5 text-[14.5px] sm:text-[15.5px] leading-relaxed">
-                            {paras.map((p, pIdx) => (
-                              <div
-                                key={pIdx}
-                                className="flex items-start gap-2"
-                                style={{ paddingLeft: p.level * 16 }}
-                              >
-                                {p.isBullet && <span className="text-[#2563eb] font-bold">•</span>}
-                                <span className="flex-1 break-words">{p.text}</span>
-                              </div>
-                            ))}
-                          </div>
-                        ))}
-                        {currentSlide?.tables?.map((rows, tIdx) => (
-                          <div key={tIdx} className="overflow-x-auto my-1">
-                            <table className="w-full border-collapse text-xs sm:text-[13px]">
-                              <tbody>
-                                {rows.map((row, rIdx) => (
-                                  <tr key={rIdx} className={rIdx === 0 ? 'bg-gray-100 font-semibold' : ''}>
-                                    {row.map((cell, cIdx) => (
-                                      <td key={cIdx} className="border border-gray-300 px-2.5 py-1.5 whitespace-pre-wrap">
-                                        {cell}
-                                      </td>
-                                    ))}
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        ))}
-                        {currentSlide?.images?.length > 0 && (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                            {currentSlide.images.map((img, imIdx) => (
-                              <img
-                                key={imIdx}
-                                src={img.url}
-                                alt={img.alt}
-                                className="w-full max-h-64 object-contain rounded-xl border border-gray-200 bg-gray-50"
-                              />
-                            ))}
-                          </div>
-                        )}
-                        {!currentSlide?.title && !currentSlide?.blocks?.length && !currentSlide?.tables?.length && !currentSlide?.images?.length && (
-                          <div className="flex-1 flex items-center justify-center text-sm text-gray-400">
-                            Slide vuota o solo grafica vettoriale.
-                          </div>
-                        )}
-                      </motion.div>
-                    </AnimatePresence>
-                  </div>
-
-                  {/* Slide controls */}
-                  <div className="flex items-center justify-center gap-3 shrink-0">
-                    <button
-                      type="button"
-                      disabled={activeSlide === 0}
-                      onClick={() => setActiveSlide(s => Math.max(0, s - 1))}
-                      className="btn-tonal px-3.5 py-2 text-xs min-h-[38px] disabled:opacity-40"
-                    >
-                      <span className="icon text-[17px]">chevron_left</span>
-                      Precedente
-                    </button>
-                    <span
-                      data-testid="pptx-slide-counter"
-                      className="font-mono text-xs font-bold text-on-surface-variant tabular-nums min-w-[64px] text-center"
-                    >
-                      {activeSlide + 1} / {slides.length}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={activeSlide >= slides.length - 1}
-                      onClick={() => setActiveSlide(s => Math.min(slides.length - 1, s + 1))}
-                      className="btn-tonal px-3.5 py-2 text-xs min-h-[38px] disabled:opacity-40"
-                    >
-                      Successiva
-                      <span className="icon text-[17px]">chevron_right</span>
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
+            <PptxPreview
+              slides={slides}
+              activeSlide={activeSlide}
+              setActiveSlide={setActiveSlide}
+            />
           )}
 
           {state.status === 'ready' && previewKind === 'text' && (
