@@ -11,9 +11,11 @@
     "axios": "^1.7.2",
     "docx-preview": "0.4.1",
     "dompurify": "^3.5.2",
+    "fast-formula-parser": "1.0.19",
     "framer-motion": "^15.0.3",
     "jszip": "^3.10.2",
     "mammoth": "^1.13.1",
+    "pptx-preview": "1.0.7",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

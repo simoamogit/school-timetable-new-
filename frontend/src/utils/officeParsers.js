@@ -25,6 +25,7 @@ import {
   resolveDrawingColor,
   resolveFontFamily,
 } from './ooxmlCommon.js';
+import { evaluateWorkbookFormulas, shiftFormulaReferences } from './excelFormulas.js';
 
 const MAX_SHEETS = 25;
 const MAX_ROWS = 300;
@@ -338,6 +339,8 @@ export async function parseXlsxBuffer(arrayBuffer) {
     }
 
     const sheets = [];
+    const formulaModels = [];
+
     for (const def of sheetDefs) {
       const sheetFile = getZipFileCaseInsensitive(zip, def.path);
       if (!sheetFile) continue;
@@ -360,69 +363,125 @@ export async function parseXlsxBuffer(arrayBuffer) {
       const rowNodes = getByLocalName(doc, 'row');
       const rowMap = new Map();
       const rowHeights = new Map();
+      const sharedFormulas = new Map(); // si -> { row, col, formula }
+      const modelCells = new Map();
+      const cellXfsByKey = new Map();
       let maxRowIdx = -1;
       let maxColFound = 0;
 
       for (const rNode of rowNodes) {
         const rAttr = Number(getAttr(rNode, 'r'));
         const rIdx = Number.isInteger(rAttr) && rAttr > 0 ? rAttr - 1 : maxRowIdx + 1;
-        if (rIdx >= MAX_ROWS) continue;
-        if (rIdx > maxRowIdx) maxRowIdx = rIdx;
+        if (rIdx >= 2000) continue; // cap memory while still evaluating deep ranges
+        const isVisibleRow = rIdx < MAX_ROWS;
+        if (isVisibleRow && rIdx > maxRowIdx) maxRowIdx = rIdx;
 
-        const htAttr = Number(getAttr(rNode, 'ht'));
-        if (Number.isFinite(htAttr) && htAttr > 0) {
-          rowHeights.set(rIdx, Math.max(18, Math.min(260, Math.round(htAttr * 1.333))));
+        if (isVisibleRow) {
+          const htAttr = Number(getAttr(rNode, 'ht'));
+          if (Number.isFinite(htAttr) && htAttr > 0) {
+            rowHeights.set(rIdx, Math.max(18, Math.min(260, Math.round(htAttr * 1.333))));
+          }
         }
 
-        const cells = [];
+        const cells = isVisibleRow ? [] : null;
         let autoCol = 0;
         for (const cNode of getDirectChildrenByLocalName(rNode, 'c')) {
           const ref = getAttr(cNode, 'r');
           const cIdx = ref ? colIndexFromRef(ref) : autoCol;
           const idx = cIdx >= 0 ? cIdx : autoCol;
           autoCol = idx + 1;
-          if (idx >= MAX_COLS) continue;
+          if (idx >= 100) continue;
 
           const t = getAttr(cNode, 't');
           const sIdxAttr = getAttr(cNode, 's');
           const xf = sIdxAttr !== '' ? styles.cellXfs[Number(sIdxAttr)] : null;
-          let value = '';
-          let isNumeric = false;
+          const vNode = firstDirectChild(cNode, 'v');
+          const rawV = vNode?.textContent ?? '';
 
-          if (t === 's') {
-            const vNode = firstDirectChild(cNode, 'v');
-            const sIdx = Number(vNode?.textContent);
-            value = Number.isInteger(sIdx) && sharedStrings[sIdx] !== undefined ? sharedStrings[sIdx] : '';
-          } else if (t === 'inlineStr') {
-            value = getByLocalName(cNode, 't').map(el => el.textContent || '').join('');
-          } else if (t === 'b') {
-            const vNode = firstDirectChild(cNode, 'v');
-            value = vNode?.textContent === '1' ? 'VERO' : 'FALSO';
-          } else if (t === 'str' || t === 'e') {
-            const vNode = firstDirectChild(cNode, 'v');
-            value = vNode?.textContent ?? '';
-          } else {
-            const vNode = firstDirectChild(cNode, 'v');
-            const raw = vNode?.textContent ?? '';
-            if (raw !== '' && Number.isFinite(Number(raw))) {
-              isNumeric = true;
-              const fmtCode = xf ? styles.numFmts.get(xf.numFmtId) : null;
-              value = formatExcelNumber(raw, xf?.numFmtId || 0, fmtCode);
-            } else {
-              value = raw;
+          // Extract formula (including Excel shared formula expansion)
+          let formula = '';
+          const fNode = firstDirectChild(cNode, 'f');
+          if (fNode) {
+            const fType = getAttr(fNode, 't');
+            const si = getAttr(fNode, 'si');
+            const directFormula = (fNode.textContent || '').trim();
+            if (fType === 'shared' && si !== '') {
+              if (directFormula) {
+                formula = directFormula;
+                sharedFormulas.set(si, { row: rIdx, col: idx, formula: directFormula });
+              } else if (sharedFormulas.has(si)) {
+                const master = sharedFormulas.get(si);
+                formula = shiftFormulaReferences(master.formula, rIdx - master.row, idx - master.col);
+              }
+            } else if (directFormula) {
+              formula = directFormula;
             }
           }
 
-          const style = buildCellStyle(xf, styles);
-          // Only materialize empty styled cells or non-empty cells
-          if (value !== '' || style) {
-            while (cells.length < idx) cells.push(null);
-            cells[idx] = { value, style, isNumeric };
-            if (idx + 1 > maxColFound) maxColFound = idx + 1;
+          let value = '';
+          let isNumeric = false;
+          let isBoolean = false;
+          let isString = false;
+          let modelRawValue = '';
+
+          if (t === 's') {
+            isString = true;
+            const sIdx = Number(rawV);
+            value = Number.isInteger(sIdx) && sharedStrings[sIdx] !== undefined ? sharedStrings[sIdx] : '';
+            modelRawValue = value;
+          } else if (t === 'inlineStr') {
+            isString = true;
+            value = getByLocalName(cNode, 't').map(el => el.textContent || '').join('');
+            modelRawValue = value;
+          } else if (t === 'b') {
+            isBoolean = true;
+            value = rawV === '1' ? 'VERO' : 'FALSO';
+            modelRawValue = rawV === '1';
+          } else if (t === 'str' || t === 'e') {
+            isString = t === 'str';
+            value = rawV;
+            modelRawValue = rawV;
+          } else {
+            modelRawValue = rawV;
+            if (rawV !== '' && Number.isFinite(Number(rawV))) {
+              isNumeric = true;
+              const fmtCode = xf ? styles.numFmts.get(xf.numFmtId) : null;
+              value = formatExcelNumber(rawV, xf?.numFmtId || 0, fmtCode);
+            } else {
+              value = rawV;
+            }
+          }
+
+          if (formula || modelRawValue !== '') {
+            modelCells.set(`${rIdx}:${idx}`, {
+              rawValue: modelRawValue,
+              cachedValue: rawV !== '' ? (t === 's' ? modelRawValue : rawV) : '',
+              formula,
+              isNumeric,
+              isBoolean,
+              isString,
+            });
+          }
+
+          if (isVisibleRow && idx < MAX_COLS) {
+            const style = buildCellStyle(xf, styles);
+            if (value !== '' || formula || style) {
+              while (cells.length < idx) cells.push(null);
+              cells[idx] = {
+                value,
+                style,
+                isNumeric,
+                formula: formula ? `=${formula.replace(/^=/, '')}` : null,
+              };
+              if (xf) cellXfsByKey.set(`${rIdx}:${idx}`, xf);
+              if (idx + 1 > maxColFound) maxColFound = idx + 1;
+            }
           }
         }
-        rowMap.set(rIdx, cells);
+        if (isVisibleRow) rowMap.set(rIdx, cells);
       }
+
+      formulaModels.push({ name: def.name, cells: modelCells });
 
       // Merged cells
       const mergeMap = new Map();
@@ -457,7 +516,7 @@ export async function parseXlsxBuffer(arrayBuffer) {
         const src = rowMap.get(r) || [];
         const normalized = [];
         for (let c = 0; c < colCount; c += 1) {
-          normalized.push(src[c] || { value: '', style: null, isNumeric: false });
+          normalized.push(src[c] || { value: '', style: null, isNumeric: false, formula: null });
         }
         rows.push(normalized);
         heights.push(rowHeights.get(r) || null);
@@ -477,7 +536,6 @@ export async function parseXlsxBuffer(arrayBuffer) {
         mediaState
       );
 
-      // Check if sheet is a chartsheet (chart directly attached with no grid)
       const truncated = rowNodes.length > MAX_ROWS;
       sheets.push({
         name: def.name,
@@ -489,7 +547,38 @@ export async function parseXlsxBuffer(arrayBuffer) {
         charts,
         images,
         truncated,
+        _cellXfsByKey: cellXfsByKey,
       });
+    }
+
+    // Evaluate all formulas across all sheets using fast-formula-parser
+    try {
+      const evaluated = await evaluateWorkbookFormulas(formulaModels);
+      for (const sh of sheets) {
+        const sheetRes = evaluated.get(sh.name);
+        if (sheetRes) {
+          for (const [rcKey, ev] of sheetRes.entries()) {
+            const [rStr, cStr] = rcKey.split(':');
+            const r = Number(rStr);
+            const c = Number(cStr);
+            if (!sh.rows[r] || !sh.rows[r][c]) continue;
+            const cell = sh.rows[r][c];
+            const xf = sh._cellXfsByKey.get(rcKey);
+            if (ev.isNumeric) {
+              const fmtCode = xf ? styles.numFmts.get(xf.numFmtId) : null;
+              cell.value = formatExcelNumber(ev.value, xf?.numFmtId || 0, fmtCode);
+              cell.isNumeric = true;
+            } else {
+              cell.value = String(ev.value ?? '');
+              cell.isNumeric = false;
+            }
+            if (ev.isError) cell.isError = true;
+          }
+        }
+        delete sh._cellXfsByKey;
+      }
+    } catch {
+      for (const sh of sheets) delete sh._cellXfsByKey;
     }
 
     return { sheets, dispose };

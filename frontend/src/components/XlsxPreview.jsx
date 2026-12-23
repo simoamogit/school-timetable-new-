@@ -1,11 +1,13 @@
+import { useState } from 'react';
 import { colIndexToLetter } from '../utils/ooxmlCommon.js';
 import OoxmlChartView from './OoxmlChartView.jsx';
 
 /**
  * Faithful Excel (.xlsx / .csv) sheet viewer preserving colors, borders, fonts,
- * alignments, merged cells, column widths, row heights, sheet tabs, images, and charts.
+ * alignments, merged cells, column widths, row heights, sheet tabs, formulas (fx bar), images, and charts.
  */
 export default function XlsxPreview({ sheets, activeSheet, setActiveSheet }) {
+  const [selected, setSelected] = useState(null);
   const currentSheet = sheets[activeSheet] || null;
 
   if (!currentSheet) {
@@ -32,8 +34,40 @@ export default function XlsxPreview({ sheets, activeSheet, setActiveSheet }) {
   const images = currentSheet.images || [];
   const hasGrid = rowCount > 0 && colCount > 0;
 
+  const selectedRef = selected && selected.sheet === activeSheet
+    ? `${colIndexToLetter(selected.c)}${selected.r + 1}`
+    : null;
+  const selectedCellRaw = selected && selected.sheet === activeSheet
+    ? currentSheet.rows?.[selected.r]?.[selected.c]
+    : null;
+  const selectedCellObj = selectedCellRaw && typeof selectedCellRaw === 'object'
+    ? selectedCellRaw
+    : selectedCellRaw !== undefined && selectedCellRaw !== null
+      ? { value: selectedCellRaw, formula: null }
+      : null;
+
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-[#f3f4f6] dark:bg-[#1b1e24]" data-testid="preview-sheet-wrap">
+      {/* Excel-style formula bar */}
+      {isRich && hasGrid && (
+        <div
+          data-testid="xlsx-formula-bar"
+          className="flex items-center gap-2 px-3 py-1.5 border-b border-outline-variant bg-surface-container shrink-0 text-xs"
+        >
+          <span className="font-mono font-semibold text-on-surface-variant min-w-[44px] text-center px-1.5 py-0.5 rounded bg-surface-container-highest tabular-nums">
+            {selectedRef || 'A1'}
+          </span>
+          <span className="font-serif italic font-bold text-[#16a34a] select-none px-1">fx</span>
+          <div className="flex-1 min-w-0 font-mono text-[11.5px] text-on-surface truncate px-2 py-0.5 rounded bg-surface-container-lowest border border-outline-variant/60">
+            {selectedCellObj?.formula
+              ? selectedCellObj.formula
+              : selectedCellObj?.value !== undefined && selectedCellObj?.value !== ''
+                ? String(selectedCellObj.value)
+                : 'Seleziona una cella per vedere la formula'}
+          </div>
+        </div>
+      )}
+
       {/* Main sheet scroll area */}
       <div className="flex-1 overflow-auto p-2.5 sm:p-4 space-y-4">
         {hasGrid && (
@@ -83,6 +117,7 @@ export default function XlsxPreview({ sheets, activeSheet, setActiveSheet }) {
                           ? (rawCell || { value: '', style: null, isNumeric: false })
                           : { value: rawCell ?? '', style: rIdx === 0 ? { backgroundColor: '#e2e8f0', fontWeight: 700 } : null, isNumeric: false };
 
+                        const isSelected = Boolean(selected && selected.sheet === activeSheet && selected.r === rIdx && selected.c === cIdx);
                         const style = {
                           borderRight: '1px solid #e2e8f0',
                           borderBottom: '1px solid #e2e8f0',
@@ -91,8 +126,14 @@ export default function XlsxPreview({ sheets, activeSheet, setActiveSheet }) {
                           textAlign: cellObj.isNumeric ? 'right' : 'left',
                           overflow: 'hidden',
                           wordBreak: 'break-word',
+                          cursor: isRich ? 'pointer' : undefined,
                           ...(cellObj.style || {}),
+                          ...(cellObj.isError ? { color: '#b91c1c', fontWeight: 600 } : {}),
                         };
+
+                        const tooltip = cellObj.formula
+                          ? `${cellObj.formula}${cellObj.value ? `  →  ${cellObj.value}` : ''}`
+                          : cellObj.value ? String(cellObj.value) : undefined;
 
                         return (
                           <td
@@ -100,7 +141,9 @@ export default function XlsxPreview({ sheets, activeSheet, setActiveSheet }) {
                             colSpan={merge?.colSpan > 1 ? merge.colSpan : undefined}
                             rowSpan={merge?.rowSpan > 1 ? merge.rowSpan : undefined}
                             style={style}
-                            title={cellObj.value ? String(cellObj.value) : undefined}
+                            onClick={isRich ? () => setSelected({ sheet: activeSheet, r: rIdx, c: cIdx }) : undefined}
+                            className={isSelected ? 'ring-2 ring-inset ring-[#16a34a]' : undefined}
+                            title={tooltip}
                           >
                             {cellObj.value}
                           </td>

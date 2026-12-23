@@ -11,6 +11,7 @@ import {
 } from '../utils/attachments.js';
 import { parsePptxBuffer, parseXlsxBuffer } from '../utils/officeParsers.js';
 import { useConfirm } from './ConfirmProvider.jsx';
+import PptxLibraryPreview from './PptxLibraryPreview.jsx';
 import PptxPreview from './PptxPreview.jsx';
 import XlsxPreview from './XlsxPreview.jsx';
 import { ModalOverlay, ModalPanel } from './motion.jsx';
@@ -73,6 +74,9 @@ export default function FilePreviewModal({ attachment, onClose, onDelete }) {
   const docxViewportRef = useRef(null);
   const [sheets, setSheets] = useState([]);
   const [activeSheet, setActiveSheet] = useState(0);
+  const [pptxBuffer, setPptxBuffer] = useState(null);
+  const [pptxSlideCount, setPptxSlideCount] = useState(0);
+  const [pptxUseFallback, setPptxUseFallback] = useState(false);
   const [slides, setSlides] = useState([]);
   const [activeSlide, setActiveSlide] = useState(0);
   const [textContent, setTextContent] = useState('');
@@ -97,6 +101,9 @@ export default function FilePreviewModal({ attachment, onClose, onDelete }) {
     setDocxFitMode(true);
     setSheets([]);
     setActiveSheet(0);
+    setPptxBuffer(null);
+    setPptxSlideCount(0);
+    setPptxUseFallback(false);
     setSlides([]);
     setActiveSlide(0);
     setTextContent('');
@@ -135,13 +142,8 @@ export default function FilePreviewModal({ attachment, onClose, onDelete }) {
           setSheets([{ name: attachment.filename, rows: parseCsvText(raw), truncated: false }]);
         } else if (previewKind === 'pptx') {
           const arrayBuffer = await typedBlob.arrayBuffer();
-          const parsed = await parsePptxBuffer(arrayBuffer);
-          if (cancelled) {
-            parsed.dispose();
-            return;
-          }
-          disposePptx = parsed.dispose;
-          setSlides(parsed.slides);
+          if (cancelled) return;
+          setPptxBuffer(arrayBuffer);
         } else if (previewKind === 'text') {
           const raw = await typedBlob.text();
           if (cancelled) return;
@@ -165,6 +167,31 @@ export default function FilePreviewModal({ attachment, onClose, onDelete }) {
       }
     };
   }, [attachment?.id, attachment?.filename, attachment?.mime_type, previewKind]);
+
+  // Load fallback custom PPTX parser only if pptx-preview fails on a non-standard file
+  useEffect(() => {
+    if (!pptxUseFallback || !pptxBuffer || previewKind !== 'pptx') return undefined;
+    let cancelled = false;
+    let disposeFn = null;
+    (async () => {
+      try {
+        const parsed = await parsePptxBuffer(pptxBuffer);
+        if (cancelled) {
+          parsed.dispose();
+          return;
+        }
+        disposeFn = parsed.dispose;
+        setSlides(parsed.slides);
+        setPptxSlideCount(parsed.slides.length);
+      } catch {
+        if (!cancelled) setState({ status: 'error', error: 'Impossibile aprire l\'anteprima di questa presentazione PowerPoint.' });
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (disposeFn) disposeFn();
+    };
+  }, [pptxUseFallback, pptxBuffer, previewKind]);
 
   // Render real paginated Word layout via docx-preview (fonts, margins, page breaks, headers/footers, tables)
   useEffect(() => {
@@ -247,14 +274,14 @@ export default function FilePreviewModal({ attachment, onClose, onDelete }) {
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape') onClose?.();
-      if (previewKind === 'pptx' && slides.length > 1) {
+      if (previewKind === 'pptx' && pptxUseFallback && slides.length > 1) {
         if (e.key === 'ArrowRight') setActiveSlide(s => Math.min(slides.length - 1, s + 1));
         if (e.key === 'ArrowLeft') setActiveSlide(s => Math.max(0, s - 1));
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, previewKind, slides.length]);
+  }, [onClose, previewKind, pptxUseFallback, slides.length]);
 
   const handleDownload = () => {
     if (!blobUrl || !attachment) return;
@@ -297,7 +324,7 @@ export default function FilePreviewModal({ attachment, onClose, onDelete }) {
               <div className="font-mono text-[10.5px] text-on-surface-variant tabular-nums">
                 {formatFileSize(attachment?.size_bytes)} · {getFriendlyFileLabel(attachment?.filename, blobMime || attachment?.mime_type)}
                 {previewKind === 'docx' && docxPageCount > 0 ? ` · ${docxPageCount} ${docxPageCount === 1 ? 'pagina' : 'pagine'}` : ''}
-                {previewKind === 'pptx' && slides.length > 0 ? ` · ${slides.length} slide` : ''}
+                {previewKind === 'pptx' && (pptxSlideCount || slides.length) > 0 ? ` · ${pptxSlideCount || slides.length} slide` : ''}
                 {previewKind === 'xlsx' && sheets.length > 1 ? ` · ${sheets.length} fogli` : ''}
               </div>
             </div>
@@ -481,7 +508,15 @@ export default function FilePreviewModal({ attachment, onClose, onDelete }) {
             />
           )}
 
-          {state.status === 'ready' && previewKind === 'pptx' && (
+          {state.status === 'ready' && previewKind === 'pptx' && !pptxUseFallback && pptxBuffer && (
+            <PptxLibraryPreview
+              buffer={pptxBuffer}
+              onSlideCount={setPptxSlideCount}
+              onFallback={() => setPptxUseFallback(true)}
+            />
+          )}
+
+          {state.status === 'ready' && previewKind === 'pptx' && pptxUseFallback && (
             <PptxPreview
               slides={slides}
               activeSlide={activeSlide}
