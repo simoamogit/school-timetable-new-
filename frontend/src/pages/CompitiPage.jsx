@@ -11,6 +11,7 @@ import {
 } from '../utils/tasks.js';
 import { useConfirm } from '../components/ConfirmProvider.jsx';
 import AttachmentsStrip from '../components/AttachmentsStrip.jsx';
+import CopyTasksModal from '../components/CopyTasksModal.jsx';
 import { groupAttachmentsByNote } from '../utils/attachments.js';
 import {
   LAST_COMPITI_TAB_KEY,
@@ -63,6 +64,7 @@ export default function CompitiPage({
   const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'test' | 'homework'
   const [subjectFilter, setSubjectFilter] = useState('all');
   const [busyId, setBusyId] = useState(null);
+  const [copyModalOpen, setCopyModalOpen] = useState(false);
 
   const today = todayIso();
   const tomorrow = useMemo(() => toIso(addDays(new Date(), 1)), []);
@@ -366,17 +368,30 @@ export default function CompitiPage({
           </div>
         </div>
 
-        {onQuickAdd && (
-          <button
-            type="button"
-            data-testid="compiti-add-btn"
-            onClick={() => onQuickAdd(typeFilter === 'test' ? 'test' : 'homework', subjectFilter !== 'all' ? subjectFilter : '')}
-            className="btn-primary min-h-[44px] px-5 py-2.5 text-sm whitespace-nowrap shrink-0"
-          >
-            <span className="icon text-[19px]">add</span>
-            Aggiungi
-          </button>
-        )}
+        <div className="flex items-center gap-2 shrink-0">
+          {allTasks.length > 0 && (
+            <button
+              type="button"
+              data-testid="compiti-copy-btn"
+              onClick={() => setCopyModalOpen(true)}
+              className="btn-tonal min-h-[44px] px-4 py-2.5 text-sm whitespace-nowrap shrink-0"
+            >
+              <span className="icon text-[18px]">content_copy</span>
+              Copia testo
+            </button>
+          )}
+          {onQuickAdd && (
+            <button
+              type="button"
+              data-testid="compiti-add-btn"
+              onClick={() => onQuickAdd(typeFilter === 'test' ? 'test' : 'homework', subjectFilter !== 'all' ? subjectFilter : '')}
+              className="btn-primary min-h-[44px] px-5 py-2.5 text-sm whitespace-nowrap shrink-0"
+            >
+              <span className="icon text-[19px]">add</span>
+              Aggiungi
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Overdue Attention Callout */}
@@ -543,6 +558,20 @@ export default function CompitiPage({
           </AnimatePresence>
         </div>
       )}
+
+      <CopyTasksModal
+        open={copyModalOpen}
+        onClose={() => setCopyModalOpen(false)}
+        allTasks={allTasks}
+        slots={slots}
+        attachmentsByNote={attachmentsByNote}
+        colorBySubject={colorBySubject}
+        todayIso={today}
+        tomorrowIso={tomorrow}
+        initialStatus={statusTab}
+        initialTypeFilter={typeFilter}
+        initialSubjectFilter={subjectFilter}
+      />
     </div>
   );
 }
