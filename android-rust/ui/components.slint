@@ -1,0 +1,266 @@
+import { Theme } from "theme.slint";
+
+export component PillButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: true;
+    in property <bool> danger: false;
+    in property <bool> ghost: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 44px;
+    min-width: 84px;
+    border-radius: 22px;
+    border-width: ghost ? 1px : 0px;
+    border-color: Theme.outline-variant;
+    background: !enabled ? Theme.surface-highest
+        : danger ? Theme.error-container
+        : ghost ? transparent
+        : primary ? (ta.pressed ? Theme.primary.darker(0.12) : Theme.primary)
+        : (ta.pressed ? Theme.surface-highest : Theme.secondary-container);
+
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        alignment: center;
+        Text {
+            text: label;
+            font-size: 14px;
+            font-weight: 600;
+            color: !enabled ? Theme.muted
+                : danger ? Theme.on-error-container
+                : ghost ? Theme.primary
+                : primary ? Theme.on-primary
+                : Theme.on-secondary-container;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SmallActionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> danger: false;
+    callback clicked();
+
+    height: 30px;
+    border-radius: 15px;
+    background: danger ? Theme.error-container : Theme.surface-high;
+    border-width: 1px;
+    border-color: danger ? Theme.error : Theme.outline-variant;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        alignment: center;
+        Text {
+            text: label;
+            font-size: 11px;
+            font-weight: 600;
+            color: danger ? Theme.on-error-container : Theme.on-surface;
+            vertical-alignment: center;
+        }
+    }
+
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component FilterChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: 34px;
+    border-radius: 17px;
+    border-width: 1px;
+    border-color: selected ? Theme.primary : Theme.outline-variant;
+    background: selected ? Theme.primary-container : Theme.surface-lowest;
+
+    HorizontalLayout {
+        padding-left: 13px;
+        padding-right: 13px;
+        alignment: center;
+        Text {
+            text: label;
+            font-size: 12px;
+            font-weight: selected ? 700 : 500;
+            color: selected ? Theme.on-primary-container : Theme.on-surface-variant;
+            vertical-alignment: center;
+        }
+    }
+
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component NativeInput inherits VerticalLayout {
+    in property <string> label;
+    in property <string> placeholder;
+    in-out property <string> text;
+    in property <bool> password: false;
+    in property <bool> multiline: false;
+
+    spacing: 5px;
+
+    if label != "": Text {
+        text: label;
+        font-size: 11px;
+        font-weight: 600;
+        color: Theme.on-surface-variant;
+    }
+
+    Rectangle {
+        height: multiline ? 88px : 44px;
+        border-radius: 12px;
+        border-width: input.has-focus ? 1.5px : 1px;
+        border-color: input.has-focus ? Theme.primary : Theme.outline-variant;
+        background: Theme.surface-lowest;
+
+        if text == "" && placeholder != "": Text {
+            x: 12px;
+            y: multiline ? 10px : 0px;
+            height: parent.height;
+            text: placeholder;
+            font-size: 14px;
+            color: Theme.muted;
+            vertical-alignment: multiline ? top : center;
+        }
+
+        input := TextInput {
+            x: 12px;
+            y: multiline ? 8px : 0px;
+            width: parent.width - 24px;
+            height: multiline ? parent.height - 16px : parent.height;
+            text <=> root.text;
+            font-size: 14px;
+            color: Theme.on-surface;
+            single-line: !multiline;
+            wrap: multiline ? word-wrap : no-wrap;
+            input-type: password ? InputType.password : InputType.text;
+            vertical-alignment: multiline ? top : center;
+        }
+    }
+}
+
+export component TagBadge inherits Rectangle {
+    in property <string> label;
+    in property <color> bg: Theme.surface-highest;
+    in property <color> fg: Theme.on-surface-variant;
+
+    height: 20px;
+    border-radius: 6px;
+    background: bg;
+
+    HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 7px;
+        alignment: center;
+        Text {
+            text: label;
+            font-size: 10px;
+            font-weight: 700;
+            color: fg;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component EmptyCard inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: Theme.outline-variant;
+    background: Theme.surface-low;
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 4px;
+        alignment: center;
+        Text {
+            text: title;
+            font-size: 14px;
+            font-weight: 600;
+            color: Theme.on-surface;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        if subtitle != "": Text {
+            text: subtitle;
+            font-size: 12px;
+            color: Theme.muted;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component CheckBoxRow inherits Rectangle {
+    in property <bool> checked: false;
+    in property <string> title;
+    in property <string> subtitle;
+    callback toggled();
+
+    min-height: 46px;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: checked ? Theme.primary : Theme.outline-variant;
+    background: checked ? Theme.primary-container : Theme.surface-low;
+
+    HorizontalLayout {
+        padding: 10px;
+        spacing: 10px;
+        alignment: start;
+
+        Rectangle {
+            width: 22px;
+            height: 22px;
+            border-radius: 6px;
+            border-width: 2px;
+            border-color: checked ? Theme.primary : Theme.outline;
+            background: checked ? Theme.primary : transparent;
+            y: (parent.height - self.height) / 2;
+
+            if checked: Text {
+                text: "✓";
+                font-size: 13px;
+                font-weight: 700;
+                color: Theme.on-primary;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: title;
+                font-size: 13px;
+                font-weight: 600;
+                color: checked ? Theme.on-primary-container : Theme.on-surface;
+                wrap: word-wrap;
+            }
+            if subtitle != "": Text {
+                text: subtitle;
+                font-size: 11px;
+                color: checked ? Theme.on-primary-container : Theme.muted;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    TouchArea {
+        clicked => { root.toggled(); }
+    }
+}

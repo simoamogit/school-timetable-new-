@@ -1,0 +1,1530 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import {
+    PillButton,
+    SmallActionButton,
+    FilterChip,
+    NativeInput,
+    TagBadge,
+    EmptyCard,
+    CheckBoxRow,
+} from "components.slint";
+
+export struct TodayLessonRow {
+    hour: int,
+    time_range: string,
+    subject: string,
+    room: string,
+    bg_color: color,
+    fg_color: color,
+    is_free: bool,
+    is_current: bool,
+    substitute_note: string,
+    tasks_badge: string,
+}
+
+export struct TimetableSlotRow {
+    hour: int,
+    time_range: string,
+    subject: string,
+    room: string,
+    slot_type: string,
+    bg_color: color,
+    fg_color: color,
+    color_hex: string,
+    is_empty: bool,
+}
+
+export struct TaskRow {
+    id: int,
+    day: string,
+    hour: int,
+    subject: string,
+    content: string,
+    note_date: string,
+    date_label: string,
+    kind: string,
+    done: bool,
+    attachments_label: string,
+    is_overdue: bool,
+}
+
+export struct CopyTaskRow {
+    id: int,
+    selected: bool,
+    title: string,
+    subtitle: string,
+}
+
+export struct PackingRow {
+    material_id: int,
+    subject: string,
+    item: string,
+    hours_label: string,
+    bg_color: color,
+    packed: bool,
+}
+
+export struct DiffRow {
+    kind: string, // "add" | "remove" | "keep"
+    subject: string,
+    item: string,
+}
+
+export struct MaterialRow {
+    id: int,
+    subject: string,
+    item: string,
+    scope_label: string,
+}
+
+export struct SubjectGradeRow {
+    subject: string,
+    color: color,
+    avg_label: string,
+    count_label: string,
+    needed_label: string,
+    is_passing: bool,
+    has_grades: bool,
+}
+
+export struct GradeEntryRow {
+    id: int,
+    subject: string,
+    value_label: string,
+    weight_label: string,
+    kind_label: string,
+    date_label: string,
+    period: int,
+    note: string,
+    is_passing: bool,
+}
+
+export struct AbsenceRow {
+    id: int,
+    kind_label: string,
+    date_label: string,
+    hours_label: string,
+    subject: string,
+    justified: bool,
+    note: string,
+}
+
+export struct AiChatBubble {
+    is_user: bool,
+    text: string,
+    actions_text: string,
+}
+
+export component AppWindow inherits Window {
+    title: "Orario Scolastico";
+    preferred-width: 412px;
+    preferred-height: 840px;
+    background: Theme.surface;
+
+    // --- App Shell State ---
+    in-out property <string> screen: "auth"; // "auth" | "setup" | "main"
+    in-out property <string> active_tab: "today"; // "today" | "timetable" | "tasks" | "backpack" | "grades"
+    in-out property <bool> dark_mode: true;
+    in-out property <string> username: "";
+    in-out property <string> api_url: "";
+    in-out property <bool> busy: false;
+    in-out property <bool> offline_cached: false;
+    in-out property <string> sync_label: "";
+    in-out property <string> toast_text: "";
+    in-out property <bool> toast_error: false;
+    in-out property <string> active_modal: ""; // "" | "slot" | "task" | "copy" | "grade" | "absence" | "material" | "ai" | "settings"
+
+    // --- Auth State ---
+    in-out property <bool> auth_register_mode: false;
+    in-out property <string> auth_username: "";
+    in-out property <string> auth_email: "";
+    in-out property <string> auth_password: "";
+    in-out property <string> auth_error: "";
+
+    // --- Setup Wizard State ---
+    in-out property <bool> setup_mon: true;
+    in-out property <bool> setup_tue: true;
+    in-out property <bool> setup_wed: true;
+    in-out property <bool> setup_thu: true;
+    in-out property <bool> setup_fri: true;
+    in-out property <bool> setup_sat: true;
+    in-out property <int> setup_hours: 6;
+
+    // --- Today View ---
+    in-out property <string> today_day_mode: "today"; // "today" | "tomorrow"
+    in-out property <string> today_heading: "";
+    in-out property <string> today_subheading: "";
+    in-out property <string> bell_badge: "";
+    in-out property <string> bell_title: "";
+    in-out property <string> bell_countdown: "";
+    in-out property <float> bell_progress: 0.0;
+    in-out property <bool> show_bell_card: false;
+    in-out property <[TodayLessonRow]> today_lessons: [];
+    in-out property <[TaskRow]> today_tasks: [];
+
+    // --- Timetable View ---
+    in-out property <[string]> school_days_list: [];
+    in-out property <string> selected_day: "Lunedì";
+    in-out property <[TimetableSlotRow]> timetable_slots: [];
+
+    // --- Tasks View ---
+    in-out property <string> task_filter: "todo"; // "todo" | "test" | "homework" | "done" | "all"
+    in-out property <string> task_summary_label: "";
+    in-out property <[TaskRow]> tasks_list: [];
+
+    // --- Copy for LLM Modal ---
+    in-out property <string> copy_group_by: "date"; // "date" | "subject"
+    in-out property <bool> copy_include_header: true;
+    in-out property <bool> copy_include_attachments: true;
+    in-out property <string> copy_preview_text: "";
+    in-out property <[CopyTaskRow]> copy_task_rows: [];
+
+    // --- Backpack View ---
+    in-out property <string> backpack_mode: "list"; // "list" | "diff" | "manage"
+    in-out property <string> backpack_date_label: "";
+    in-out property <string> backpack_progress_label: "";
+    in-out property <[PackingRow]> packing_list: [];
+    in-out property <[DiffRow]> diff_rows: [];
+    in-out property <[MaterialRow]> materials_list: [];
+
+    // --- Grades & Absences View ---
+    in-out property <string> grades_section: "grades"; // "grades" | "absences"
+    in-out property <int> selected_period: 1; // 0 = anno, 1 = 1° periodo, 2 = 2° periodo
+    in-out property <string> overall_avg_label: "—";
+    in-out property <bool> overall_avg_passing: true;
+    in-out property <string> grades_count_label: "";
+    in-out property <[SubjectGradeRow]> subject_grades: [];
+    in-out property <[GradeEntryRow]> grades_entries: [];
+    in-out property <string> absence_stats_label: "";
+    in-out property <string> absence_remaining_label: "";
+    in-out property <[AbsenceRow]> absences_list: [];
+
+    // --- Modals Form Fields ---
+    in-out property <string> slot_day: "Lunedì";
+    in-out property <int> slot_hour: 1;
+    in-out property <string> slot_subject: "";
+    in-out property <string> slot_room: "";
+    in-out property <string> slot_color_hex: "#DCE1FF";
+    in-out property <string> slot_type: "subject";
+
+    in-out property <int> task_edit_id: 0;
+    in-out property <string> task_form_kind: "homework";
+    in-out property <string> task_form_subject: "";
+    in-out property <string> task_form_date: "";
+    in-out property <int> task_form_hour: 1;
+    in-out property <string> task_form_content: "";
+    in-out property <string> task_form_recurrence: "none";
+
+    in-out property <string> grade_form_subject: "";
+    in-out property <string> grade_form_value: "";
+    in-out property <string> grade_form_weight: "1";
+    in-out property <string> grade_form_kind: "scritto";
+    in-out property <string> grade_form_date: "";
+    in-out property <int> grade_form_period: 1;
+    in-out property <string> grade_form_note: "";
+
+    in-out property <string> absence_form_kind: "absence";
+    in-out property <string> absence_form_date: "";
+    in-out property <string> absence_form_hours: "1";
+    in-out property <string> absence_form_subject: "";
+    in-out property <bool> absence_form_justified: false;
+    in-out property <string> absence_form_note: "";
+
+    in-out property <string> mat_form_subject: "";
+    in-out property <string> mat_form_item: "";
+    in-out property <string> mat_form_day: "";
+    in-out property <string> mat_form_hour: "";
+
+    in-out property <string> ai_input: "";
+    in-out property <bool> ai_loading: false;
+    in-out property <bool> ai_can_undo: false;
+    in-out property <[AiChatBubble]> ai_messages: [];
+
+    // --- Callbacks ---
+    callback toggle_theme();
+    callback auth_submit();
+    callback save_setup();
+    callback switch_tab(string);
+    callback switch_today_mode(string);
+    callback select_day(string);
+    callback open_slot_editor(string, int);
+    callback save_slot();
+    callback delete_slot();
+    callback set_task_filter(string);
+    callback open_new_task(string, int, string);
+    callback open_edit_task(int);
+    callback save_task();
+    callback toggle_task_done(int, bool);
+    callback postpone_task(int, string);
+    callback delete_task(int);
+    callback open_copy_modal();
+    callback toggle_copy_task(int);
+    callback copy_select_all(bool);
+    callback update_copy_options(string, bool, bool);
+    callback copy_llm_to_clipboard();
+    callback switch_backpack_mode(string);
+    callback toggle_packed(int, bool);
+    callback open_material_modal();
+    callback save_material();
+    callback delete_material(int);
+    callback switch_grades_section(string);
+    callback select_period(int);
+    callback open_grade_modal();
+    callback open_grade_from_test(int);
+    callback save_grade();
+    callback delete_grade(int);
+    callback open_absence_modal();
+    callback save_absence();
+    callback toggle_absence_justified(int, bool);
+    callback delete_absence(int);
+    callback open_ai_modal();
+    callback send_ai_message();
+    callback undo_ai_change();
+    callback open_settings_modal();
+    callback save_api_url();
+    callback refresh_all();
+    callback logout();
+    callback close_modal();
+    callback dismiss_toast();
+
+    changed dark_mode => {
+        Theme.dark = root.dark_mode;
+    }
+
+    // ==================== AUTH SCREEN ====================
+    if screen == "auth": ScrollView {
+        width: parent.width;
+        height: parent.height;
+
+        VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+            alignment: center;
+
+            Rectangle {
+                width: 68px;
+                height: 68px;
+                border-radius: 20px;
+                background: Theme.primary;
+                Text {
+                    text: "OS";
+                    font-size: 24px;
+                    font-weight: 800;
+                    color: Theme.on-primary;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                text: "Orario Scolastico";
+                font-size: 28px;
+                font-weight: 800;
+                color: Theme.on-surface;
+            }
+            Text {
+                text: "Versione Android nativa in Rust — veloce e offline-first.";
+                font-size: 13px;
+                color: Theme.on-surface-variant;
+                wrap: word-wrap;
+            }
+
+            Rectangle {
+                border-radius: 20px;
+                border-width: 1px;
+                border-color: Theme.outline-variant;
+                background: Theme.surface-container;
+
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        FilterChip {
+                            label: "Accedi";
+                            selected: !auth_register_mode;
+                            horizontal-stretch: 1;
+                            clicked => { auth_register_mode = false; auth_error = ""; }
+                        }
+                        FilterChip {
+                            label: "Registrati";
+                            selected: auth_register_mode;
+                            horizontal-stretch: 1;
+                            clicked => { auth_register_mode = true; auth_error = ""; }
+                        }
+                    }
+
+                    NativeInput {
+                        label: "URL Server API (Cloudflare Worker)";
+                        placeholder: "https://school-timetable-api.tuonome.workers.dev";
+                        text <=> root.api_url;
+                    }
+
+                    if auth_register_mode: NativeInput {
+                        label: "Username";
+                        placeholder: "Es. marco";
+                        text <=> root.auth_username;
+                    }
+
+                    NativeInput {
+                        label: "Email";
+                        placeholder: "nome@esempio.it";
+                        text <=> root.auth_email;
+                    }
+
+                    NativeInput {
+                        label: "Password";
+                        placeholder: "Minimo 6 caratteri";
+                        text <=> root.auth_password;
+                        password: true;
+                    }
+
+                    if auth_error != "": Rectangle {
+                        border-radius: 10px;
+                        background: Theme.error-container;
+                        HorizontalLayout {
+                            padding: 10px;
+                            Text {
+                                text: auth_error;
+                                font-size: 12px;
+                                font-weight: 600;
+                                color: Theme.on-error-container;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    PillButton {
+                        label: busy ? "Connessione..." : (auth_register_mode ? "Crea account" : "Accedi");
+                        primary: true;
+                        enabled: !busy;
+                        clicked => { root.auth_submit(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // ==================== SETUP WIZARD ====================
+    if screen == "setup": ScrollView {
+        width: parent.width;
+        height: parent.height;
+
+        VerticalLayout {
+            padding: 24px;
+            spacing: 14px;
+
+            Text {
+                text: "Configura l'orario";
+                font-size: 24px;
+                font-weight: 800;
+                color: Theme.on-surface;
+            }
+            Text {
+                text: "Scegli i giorni di scuola e il numero massimo di ore giornaliere.";
+                font-size: 13px;
+                color: Theme.on-surface-variant;
+                wrap: word-wrap;
+            }
+
+            CheckBoxRow { title: "Lunedì"; checked: setup_mon; toggled => { setup_mon = !setup_mon; } }
+            CheckBoxRow { title: "Martedì"; checked: setup_tue; toggled => { setup_tue = !setup_tue; } }
+            CheckBoxRow { title: "Mercoledì"; checked: setup_wed; toggled => { setup_wed = !setup_wed; } }
+            CheckBoxRow { title: "Giovedì"; checked: setup_thu; toggled => { setup_thu = !setup_thu; } }
+            CheckBoxRow { title: "Venerdì"; checked: setup_fri; toggled => { setup_fri = !setup_fri; } }
+            CheckBoxRow { title: "Sabato"; checked: setup_sat; toggled => { setup_sat = !setup_sat; } }
+
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                Text {
+                    text: "Ore al giorno: " + setup_hours;
+                    font-size: 14px;
+                    font-weight: 700;
+                    color: Theme.on-surface;
+                    vertical-alignment: center;
+                }
+                SmallActionButton { label: "−"; clicked => { if (setup_hours > 3) { setup_hours -= 1; } } }
+                SmallActionButton { label: "+"; clicked => { if (setup_hours < 10) { setup_hours += 1; } } }
+            }
+
+            PillButton {
+                label: busy ? "Salvataggio..." : "Salva e inizia";
+                primary: true;
+                enabled: !busy;
+                clicked => { root.save_setup(); }
+            }
+        }
+    }
+
+    // ==================== MAIN APP SHELL ====================
+    if screen == "main": VerticalLayout {
+        width: parent.width;
+        height: parent.height;
+
+        // Top Bar
+        Rectangle {
+            height: 58px;
+            background: Theme.surface-low;
+            border-width: 0px;
+
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 10px;
+                spacing: 8px;
+                alignment: space-between;
+
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: active_tab == "today" ? "Oggi"
+                            : active_tab == "timetable" ? "Orario"
+                            : active_tab == "tasks" ? "Compiti"
+                            : active_tab == "backpack" ? "Zaino"
+                            : "Voti & Assenze";
+                        font-size: 18px;
+                        font-weight: 800;
+                        color: Theme.on-surface;
+                    }
+                    if sync_label != "" || offline_cached: Text {
+                        text: sync_label != "" ? sync_label : "Cache offline attiva";
+                        font-size: 10px;
+                        color: offline_cached ? Theme.warning : Theme.muted;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: center;
+                    SmallActionButton { label: "AI"; clicked => { root.open_ai_modal(); } }
+                    SmallActionButton { label: dark_mode ? "☀" : "☾"; clicked => { root.toggle_theme(); } }
+                    SmallActionButton { label: "↻"; clicked => { root.refresh_all(); } }
+                    SmallActionButton { label: "⚙"; clicked => { root.open_settings_modal(); } }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.outline-variant; }
+
+        // Main Scrollable Content
+        ScrollView {
+            vertical-stretch: 1;
+
+            VerticalLayout {
+                padding: 14px;
+                spacing: 12px;
+
+                // ---------- TAB: OGGI ----------
+                if active_tab == "today": VerticalLayout {
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        FilterChip {
+                            label: "Oggi";
+                            selected: today_day_mode == "today";
+                            horizontal-stretch: 1;
+                            clicked => { root.switch_today_mode("today"); }
+                        }
+                        FilterChip {
+                            label: "Domani";
+                            selected: today_day_mode == "tomorrow";
+                            horizontal-stretch: 1;
+                            clicked => { root.switch_today_mode("tomorrow"); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 2px;
+                        Text {
+                            text: today_heading;
+                            font-size: 20px;
+                            font-weight: 800;
+                            color: Theme.on-surface;
+                        }
+                        if today_subheading != "": Text {
+                            text: today_subheading;
+                            font-size: 12px;
+                            color: Theme.muted;
+                        }
+                    }
+
+                    if show_bell_card: Rectangle {
+                        border-radius: 16px;
+                        background: Theme.primary-container;
+                        border-width: 1px;
+                        border-color: Theme.primary;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 6px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                TagBadge {
+                                    label: bell_badge;
+                                    bg: Theme.primary;
+                                    fg: Theme.on-primary;
+                                }
+                                Text {
+                                    text: bell_countdown;
+                                    font-size: 18px;
+                                    font-weight: 800;
+                                    color: Theme.on-primary-container;
+                                }
+                            }
+                            Text {
+                                text: bell_title;
+                                font-size: 14px;
+                                font-weight: 700;
+                                color: Theme.on-primary-container;
+                                wrap: word-wrap;
+                            }
+                            Rectangle {
+                                height: 6px;
+                                border-radius: 3px;
+                                background: Theme.on-primary-container.with-alpha(0.2);
+                                Rectangle {
+                                    x: 0;
+                                    y: 0;
+                                    height: 6px;
+                                    width: parent.width * Math.clamp(bell_progress, 0.0, 1.0);
+                                    border-radius: 3px;
+                                    background: Theme.primary;
+                                }
+                            }
+                        }
+                    }
+
+                    if today_lessons.length == 0: EmptyCard {
+                        title: "Nessuna lezione in programma";
+                        subtitle: "Riposati oppure aggiungi materie nella scheda Orario.";
+                    }
+
+                    for lesson in today_lessons: Rectangle {
+                        border-radius: 14px;
+                        background: lesson.is_free ? Theme.free-container : lesson.bg_color;
+                        border-width: lesson.is_current ? 2px : 1px;
+                        border-color: lesson.is_current ? Theme.primary : Theme.outline-variant;
+
+                        HorizontalLayout {
+                            padding: 12px;
+                            spacing: 12px;
+
+                            VerticalLayout {
+                                width: 58px;
+                                alignment: center;
+                                Text {
+                                    text: lesson.hour + "ª ora";
+                                    font-size: 13px;
+                                    font-weight: 800;
+                                    color: lesson.is_free ? Theme.on-free-container : lesson.fg_color;
+                                }
+                                Text {
+                                    text: lesson.time_range;
+                                    font-size: 10px;
+                                    color: lesson.is_free ? Theme.on-free-container : lesson.fg_color;
+                                }
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: lesson.subject;
+                                    font-size: 15px;
+                                    font-weight: 700;
+                                    color: lesson.is_free ? Theme.on-free-container : lesson.fg_color;
+                                    wrap: word-wrap;
+                                }
+                                if lesson.room != "": Text {
+                                    text: "Aula " + lesson.room;
+                                    font-size: 11px;
+                                    color: lesson.is_free ? Theme.on-free-container : lesson.fg_color;
+                                }
+                                if lesson.substitute_note != "": Text {
+                                    text: lesson.substitute_note;
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                    color: Theme.warning;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            if lesson.tasks_badge != "": TagBadge {
+                                label: lesson.tasks_badge;
+                                bg: Theme.error-container;
+                                fg: Theme.on-error-container;
+                                y: (parent.height - self.height) / 2;
+                            }
+                        }
+
+                        TouchArea {
+                            clicked => { root.open_new_task(root.selected_day, lesson.hour, lesson.subject); }
+                        }
+                    }
+
+                    if today_tasks.length > 0: VerticalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: "Compiti e verifiche per questo giorno";
+                            font-size: 14px;
+                            font-weight: 700;
+                            color: Theme.on-surface;
+                        }
+                        for t in today_tasks: Rectangle {
+                            border-radius: 12px;
+                            border-width: 1px;
+                            border-color: Theme.outline-variant;
+                            background: Theme.surface-container;
+
+                            HorizontalLayout {
+                                padding: 10px;
+                                spacing: 10px;
+                                SmallActionButton {
+                                    label: t.done ? "✓" : " ";
+                                    clicked => { root.toggle_task_done(t.id, !t.done); }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+                                    Text {
+                                        text: (t.kind == "test" ? "VERIFICA · " : "COMPITO · ") + t.subject;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        color: t.kind == "test" ? Theme.error : Theme.primary;
+                                    }
+                                    Text {
+                                        text: t.content;
+                                        font-size: 13px;
+                                        color: Theme.on-surface;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---------- TAB: ORARIO ----------
+                if active_tab == "timetable": VerticalLayout {
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        for d in school_days_list: FilterChip {
+                            label: d;
+                            selected: selected_day == d;
+                            clicked => { root.select_day(d); }
+                        }
+                    }
+
+                    for slot in timetable_slots: Rectangle {
+                        border-radius: 14px;
+                        background: slot.is_empty ? Theme.surface-low
+                            : slot.slot_type == "free" ? Theme.free-container
+                            : slot.bg_color;
+                        border-width: 1px;
+                        border-color: Theme.outline-variant;
+
+                        HorizontalLayout {
+                            padding: 12px;
+                            spacing: 12px;
+                            alignment: space-between;
+
+                            VerticalLayout {
+                                width: 64px;
+                                alignment: center;
+                                Text {
+                                    text: slot.hour + "ª ora";
+                                    font-size: 13px;
+                                    font-weight: 800;
+                                    color: slot.is_empty ? Theme.muted
+                                        : slot.slot_type == "free" ? Theme.on-free-container
+                                        : slot.fg_color;
+                                }
+                                Text {
+                                    text: slot.time_range;
+                                    font-size: 10px;
+                                    color: slot.is_empty ? Theme.muted
+                                        : slot.slot_type == "free" ? Theme.on-free-container
+                                        : slot.fg_color;
+                                }
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                Text {
+                                    text: slot.is_empty ? "Slot vuoto — tocca per aggiungere" : slot.subject;
+                                    font-size: 14px;
+                                    font-weight: slot.is_empty ? 500 : 700;
+                                    color: slot.is_empty ? Theme.muted
+                                        : slot.slot_type == "free" ? Theme.on-free-container
+                                        : slot.fg_color;
+                                    wrap: word-wrap;
+                                }
+                                if slot.room != "": Text {
+                                    text: "Aula " + slot.room;
+                                    font-size: 11px;
+                                    color: slot.slot_type == "free" ? Theme.on-free-container : slot.fg_color;
+                                }
+                            }
+
+                            Text {
+                                text: "›";
+                                font-size: 20px;
+                                color: slot.is_empty ? Theme.muted : slot.fg_color;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        TouchArea {
+                            clicked => { root.open_slot_editor(root.selected_day, slot.hour); }
+                        }
+                    }
+                }
+
+                // ---------- TAB: COMPITI ----------
+                if active_tab == "tasks": VerticalLayout {
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        PillButton {
+                            label: "+ Nuovo compito";
+                            primary: true;
+                            horizontal-stretch: 1;
+                            clicked => { root.open_new_task(root.selected_day, 1, ""); }
+                        }
+                        PillButton {
+                            label: "Copia per LLM";
+                            primary: false;
+                            clicked => { root.open_copy_modal(); }
+                        }
+                    }
+
+                    Text {
+                        text: task_summary_label;
+                        font-size: 12px;
+                        color: Theme.muted;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        FilterChip { label: "Da fare"; selected: task_filter == "todo"; clicked => { root.set_task_filter("todo"); } }
+                        FilterChip { label: "Verifiche"; selected: task_filter == "test"; clicked => { root.set_task_filter("test"); } }
+                        FilterChip { label: "Compiti"; selected: task_filter == "homework"; clicked => { root.set_task_filter("homework"); } }
+                        FilterChip { label: "Fatti"; selected: task_filter == "done"; clicked => { root.set_task_filter("done"); } }
+                    }
+
+                    if tasks_list.length == 0: EmptyCard {
+                        title: "Nessun elemento in questo filtro";
+                        subtitle: "Tocca '+ Nuovo compito' per aggiungere un compito o una verifica.";
+                    }
+
+                    for t in tasks_list: Rectangle {
+                        border-radius: 14px;
+                        border-width: 1px;
+                        border-color: t.is_overdue ? Theme.error : Theme.outline-variant;
+                        background: Theme.surface-container;
+
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 8px;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: space-between;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    TagBadge {
+                                        label: t.kind == "test" ? "VERIFICA" : "COMPITO";
+                                        bg: t.kind == "test" ? Theme.test-container : Theme.homework-container;
+                                        fg: t.kind == "test" ? Theme.on-test-container : Theme.on-homework-container;
+                                    }
+                                    if t.subject != "": TagBadge { label: t.subject; }
+                                    if t.is_overdue: TagBadge {
+                                        label: "IN RITARDO";
+                                        bg: Theme.error-container;
+                                        fg: Theme.on-error-container;
+                                    }
+                                }
+                                Text {
+                                    text: t.date_label;
+                                    font-size: 11px;
+                                    color: Theme.muted;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Text {
+                                text: t.content;
+                                font-size: 14px;
+                                color: t.done ? Theme.muted : Theme.on-surface;
+                                wrap: word-wrap;
+                            }
+
+                            if t.attachments_label != "": Text {
+                                text: "📎 " + t.attachments_label;
+                                font-size: 11px;
+                                color: Theme.primary;
+                                wrap: word-wrap;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 6px;
+                                SmallActionButton {
+                                    label: t.done ? "Riapri" : "✓ Fatto";
+                                    clicked => { root.toggle_task_done(t.id, !t.done); }
+                                }
+                                SmallActionButton {
+                                    label: "Modifica";
+                                    clicked => { root.open_edit_task(t.id); }
+                                }
+                                SmallActionButton {
+                                    label: "Rinvia";
+                                    clicked => { root.postpone_task(t.id, "next_lesson"); }
+                                }
+                                if t.kind == "test": SmallActionButton {
+                                    label: "Voto";
+                                    clicked => { root.open_grade_from_test(t.id); }
+                                }
+                                SmallActionButton {
+                                    label: "Elimina";
+                                    danger: true;
+                                    clicked => { root.delete_task(t.id); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---------- TAB: ZAINO ----------
+                if active_tab == "backpack": VerticalLayout {
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        FilterChip { label: "Da mettere"; selected: backpack_mode == "list"; horizontal-stretch: 1; clicked => { root.switch_backpack_mode("list"); } }
+                        FilterChip { label: "Cosa cambio"; selected: backpack_mode == "diff"; horizontal-stretch: 1; clicked => { root.switch_backpack_mode("diff"); } }
+                        FilterChip { label: "Materiali"; selected: backpack_mode == "manage"; horizontal-stretch: 1; clicked => { root.switch_backpack_mode("manage"); } }
+                    }
+
+                    if backpack_mode == "list": VerticalLayout {
+                        spacing: 10px;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text { text: backpack_date_label; font-size: 14px; font-weight: 700; color: Theme.on-surface; }
+                            Text { text: backpack_progress_label; font-size: 12px; font-weight: 700; color: Theme.primary; }
+                        }
+                        if packing_list.length == 0: EmptyCard {
+                            title: "Zaino vuoto per questa giornata";
+                            subtitle: "Aggiungi i materiali nella scheda 'Materiali'.";
+                        }
+                        for p in packing_list: CheckBoxRow {
+                            checked: p.packed;
+                            title: p.item;
+                            subtitle: p.subject + " · " + p.hours_label;
+                            toggled => { root.toggle_packed(p.material_id, !p.packed); }
+                        }
+                    }
+
+                    if backpack_mode == "diff": VerticalLayout {
+                        spacing: 8px;
+                        if diff_rows.length == 0: EmptyCard {
+                            title: "Nessuna variazione rilevata";
+                            subtitle: "Configura i materiali per vedere cosa togliere, aggiungere o lasciare.";
+                        }
+                        for dr in diff_rows: Rectangle {
+                            border-radius: 12px;
+                            background: dr.kind == "add" ? Theme.success-container
+                                : dr.kind == "remove" ? Theme.error-container
+                                : Theme.surface-container;
+                            HorizontalLayout {
+                                padding: 12px;
+                                spacing: 10px;
+                                TagBadge {
+                                    label: dr.kind == "add" ? "AGGIUNGI" : (dr.kind == "remove" ? "TOGLI" : "LASCIA");
+                                    bg: dr.kind == "add" ? Theme.success : (dr.kind == "remove" ? Theme.error : Theme.outline);
+                                    fg: Theme.surface-lowest;
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    Text {
+                                        text: dr.item;
+                                        font-size: 14px;
+                                        font-weight: 700;
+                                        color: dr.kind == "add" ? Theme.on-success-container
+                                            : dr.kind == "remove" ? Theme.on-error-container
+                                            : Theme.on-surface;
+                                    }
+                                    Text {
+                                        text: dr.subject;
+                                        font-size: 11px;
+                                        color: dr.kind == "add" ? Theme.on-success-container
+                                            : dr.kind == "remove" ? Theme.on-error-container
+                                            : Theme.muted;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if backpack_mode == "manage": VerticalLayout {
+                        spacing: 10px;
+                        PillButton {
+                            label: "+ Aggiungi materiale";
+                            primary: true;
+                            clicked => { root.open_material_modal(); }
+                        }
+                        if materials_list.length == 0: EmptyCard {
+                            title: "Nessun materiale configurato";
+                            subtitle: "Associa quaderni, libri o attrezzatura alle materie.";
+                        }
+                        for m in materials_list: Rectangle {
+                            border-radius: 12px;
+                            border-width: 1px;
+                            border-color: Theme.outline-variant;
+                            background: Theme.surface-container;
+                            HorizontalLayout {
+                                padding: 12px;
+                                spacing: 10px;
+                                alignment: space-between;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    Text { text: m.item; font-size: 14px; font-weight: 700; color: Theme.on-surface; }
+                                    Text { text: m.subject + " · " + m.scope_label; font-size: 11px; color: Theme.muted; }
+                                }
+                                SmallActionButton { label: "Elimina"; danger: true; clicked => { root.delete_material(m.id); } }
+                            }
+                        }
+                    }
+                }
+
+                // ---------- TAB: VOTI & ASSENZE ----------
+                if active_tab == "grades": VerticalLayout {
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        FilterChip { label: "Voti"; selected: grades_section == "grades"; horizontal-stretch: 1; clicked => { root.switch_grades_section("grades"); } }
+                        FilterChip { label: "Assenze"; selected: grades_section == "absences"; horizontal-stretch: 1; clicked => { root.switch_grades_section("absences"); } }
+                    }
+
+                    if grades_section == "grades": VerticalLayout {
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            FilterChip { label: "1° Periodo"; selected: selected_period == 1; horizontal-stretch: 1; clicked => { root.select_period(1); } }
+                            FilterChip { label: "2° Periodo"; selected: selected_period == 2; horizontal-stretch: 1; clicked => { root.select_period(2); } }
+                            FilterChip { label: "Anno"; selected: selected_period == 0; horizontal-stretch: 1; clicked => { root.select_period(0); } }
+                        }
+
+                        Rectangle {
+                            border-radius: 16px;
+                            background: overall_avg_passing ? Theme.success-container : Theme.error-container;
+                            HorizontalLayout {
+                                padding: 14px;
+                                alignment: space-between;
+                                VerticalLayout {
+                                    Text {
+                                        text: "Media generale";
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        color: overall_avg_passing ? Theme.on-success-container : Theme.on-error-container;
+                                    }
+                                    Text {
+                                        text: grades_count_label;
+                                        font-size: 11px;
+                                        color: overall_avg_passing ? Theme.on-success-container : Theme.on-error-container;
+                                    }
+                                }
+                                Text {
+                                    text: overall_avg_label;
+                                    font-size: 28px;
+                                    font-weight: 800;
+                                    color: overall_avg_passing ? Theme.on-success-container : Theme.on-error-container;
+                                }
+                            }
+                        }
+
+                        PillButton {
+                            label: "+ Aggiungi voto";
+                            primary: true;
+                            clicked => { root.open_grade_modal(); }
+                        }
+
+                        for sg in subject_grades: Rectangle {
+                            border-radius: 12px;
+                            border-width: 1px;
+                            border-color: Theme.outline-variant;
+                            background: Theme.surface-container;
+                            HorizontalLayout {
+                                padding: 12px;
+                                spacing: 10px;
+                                alignment: space-between;
+                                Rectangle { width: 8px; border-radius: 4px; background: sg.color; }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    Text { text: sg.subject; font-size: 14px; font-weight: 700; color: Theme.on-surface; }
+                                    Text {
+                                        text: sg.count_label + (sg.needed_label != "" ? " · " + sg.needed_label : "");
+                                        font-size: 11px;
+                                        color: Theme.muted;
+                                    }
+                                }
+                                Text {
+                                    text: sg.avg_label;
+                                    font-size: 18px;
+                                    font-weight: 800;
+                                    color: !sg.has_grades ? Theme.muted : (sg.is_passing ? Theme.success : Theme.error);
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        if grades_entries.length > 0: VerticalLayout {
+                            spacing: 6px;
+                            Text { text: "Ultimi voti"; font-size: 13px; font-weight: 700; color: Theme.on-surface; }
+                            for ge in grades_entries: Rectangle {
+                                border-radius: 12px;
+                                border-width: 1px;
+                                border-color: Theme.outline-variant;
+                                background: Theme.surface-low;
+                                HorizontalLayout {
+                                    padding: 10px;
+                                    spacing: 10px;
+                                    alignment: space-between;
+                                    Rectangle {
+                                        width: 46px;
+                                        height: 36px;
+                                        border-radius: 10px;
+                                        background: ge.is_passing ? Theme.success-container : Theme.error-container;
+                                        Text {
+                                            text: ge.value_label;
+                                            font-size: 15px;
+                                            font-weight: 800;
+                                            color: ge.is_passing ? Theme.on-success-container : Theme.on-error-container;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        Text { text: ge.subject; font-size: 13px; font-weight: 700; color: Theme.on-surface; }
+                                        Text {
+                                            text: ge.kind_label + " · " + ge.weight_label + " · " + ge.date_label;
+                                            font-size: 11px;
+                                            color: Theme.muted;
+                                        }
+                                        if ge.note != "": Text { text: ge.note; font-size: 11px; color: Theme.on-surface-variant; wrap: word-wrap; }
+                                    }
+                                    SmallActionButton { label: "×"; danger: true; clicked => { root.delete_grade(ge.id); } }
+                                }
+                            }
+                        }
+                    }
+
+                    if grades_section == "absences": VerticalLayout {
+                        spacing: 10px;
+
+                        Rectangle {
+                            border-radius: 16px;
+                            background: Theme.secondary-container;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 4px;
+                                Text { text: absence_stats_label; font-size: 14px; font-weight: 700; color: Theme.on-secondary-container; }
+                                Text { text: absence_remaining_label; font-size: 12px; color: Theme.on-secondary-container; }
+                            }
+                        }
+
+                        PillButton {
+                            label: "+ Segna assenza / ritardo";
+                            primary: true;
+                            clicked => { root.open_absence_modal(); }
+                        }
+
+                        if absences_list.length == 0: EmptyCard {
+                            title: "Nessuna assenza registrata";
+                            subtitle: "Ottimo lavoro!";
+                        }
+
+                        for ab in absences_list: Rectangle {
+                            border-radius: 12px;
+                            border-width: 1px;
+                            border-color: Theme.outline-variant;
+                            background: Theme.surface-container;
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 6px;
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text { text: ab.kind_label + " · " + ab.date_label; font-size: 13px; font-weight: 700; color: Theme.on-surface; }
+                                    TagBadge {
+                                        label: ab.justified ? "GIUSTIFICATA" : "DA GIUST.";
+                                        bg: ab.justified ? Theme.success-container : Theme.warning-container;
+                                        fg: ab.justified ? Theme.on-success-container : Theme.on-warning-container;
+                                    }
+                                }
+                                if ab.subject != "" || ab.note != "": Text {
+                                    text: ab.subject + (ab.note != "" ? " — " + ab.note : "");
+                                    font-size: 11px;
+                                    color: Theme.muted;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    SmallActionButton {
+                                        label: ab.justified ? "Segna non giust." : "Giustifica";
+                                        clicked => { root.toggle_absence_justified(ab.id, !ab.justified); }
+                                    }
+                                    SmallActionButton { label: "Elimina"; danger: true; clicked => { root.delete_absence(ab.id); } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bottom Navigation Bar
+        Rectangle { height: 1px; background: Theme.outline-variant; }
+        Rectangle {
+            height: 62px;
+            background: Theme.surface-low;
+
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                spacing: 2px;
+
+                for nav in [
+                    { id: "today", label: "Oggi" },
+                    { id: "timetable", label: "Orario" },
+                    { id: "tasks", label: "Compiti" },
+                    { id: "backpack", label: "Zaino" },
+                    { id: "grades", label: "Voti" },
+                ]: Rectangle {
+                    horizontal-stretch: 1;
+                    background: transparent;
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 3px;
+                        Rectangle {
+                            height: 28px;
+                            width: 56px;
+                            border-radius: 14px;
+                            background: root.active_tab == nav.id ? Theme.primary-container : transparent;
+                            x: (parent.width - self.width) / 2;
+
+                            Text {
+                                text: nav.label;
+                                font-size: 11px;
+                                font-weight: root.active_tab == nav.id ? 800 : 500;
+                                color: root.active_tab == nav.id ? Theme.on-primary-container : Theme.on-surface-variant;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    TouchArea {
+                        clicked => { root.switch_tab(nav.id); }
+                    }
+                }
+            }
+        }
+    }
+
+    // ==================== MODALS OVERLAY ====================
+    if active_modal != "": Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: Theme.scrim;
+
+        TouchArea { clicked => { root.close_modal(); } }
+
+        Rectangle {
+            width: parent.width - 24px;
+            max-height: parent.height - 64px;
+            x: 12px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 22px;
+            border-width: 1px;
+            border-color: Theme.outline-variant;
+            background: Theme.surface-lowest;
+
+            // Absorb clicks inside modal
+            TouchArea {}
+
+            ScrollView {
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 12px;
+
+                    // ---------- SLOT EDITOR ----------
+                    if active_modal == "slot": VerticalLayout {
+                        spacing: 10px;
+                        Text { text: slot_day + " · " + slot_hour + "ª ora"; font-size: 18px; font-weight: 800; color: Theme.on-surface; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            FilterChip { label: "Materia"; selected: slot_type == "subject"; horizontal-stretch: 1; clicked => { slot_type = "subject"; } }
+                            FilterChip { label: "Ora libera"; selected: slot_type == "free"; horizontal-stretch: 1; clicked => { slot_type = "free"; } }
+                        }
+                        if slot_type == "subject": NativeInput { label: "Materia"; placeholder: "Es. Matematica"; text <=> root.slot_subject; }
+                        if slot_type == "subject": NativeInput { label: "Aula (opzionale)"; placeholder: "Es. Lab 2"; text <=> root.slot_room; }
+                        if slot_type == "subject": HorizontalLayout {
+                            spacing: 6px;
+                            for c in [
+                                { hex: "#DCE1FF", col: #DCE1FF },
+                                { hex: "#EADDFF", col: #EADDFF },
+                                { hex: "#FFD9E4", col: #FFD9E4 },
+                                { hex: "#FFDDB8", col: #FFDDB8 },
+                                { hex: "#C8EFC0", col: #C8EFC0 },
+                                { hex: "#C2E8FF", col: #C2E8FF },
+                            ]: Rectangle {
+                                width: 32px;
+                                height: 32px;
+                                border-radius: 16px;
+                                background: c.col;
+                                border-width: slot_color_hex == c.hex ? 3px : 1px;
+                                border-color: slot_color_hex == c.hex ? Theme.primary : Theme.outline-variant;
+                                TouchArea { clicked => { root.slot_color_hex = c.hex; } }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            PillButton { label: "Salva"; primary: true; horizontal-stretch: 1; clicked => { root.save_slot(); } }
+                            PillButton { label: "Elimina"; danger: true; clicked => { root.delete_slot(); } }
+                        }
+                        PillButton { label: "Annulla"; ghost: true; clicked => { root.close_modal(); } }
+                    }
+
+                    // ---------- TASK EDITOR ----------
+                    if active_modal == "task": VerticalLayout {
+                        spacing: 10px;
+                        Text { text: task_edit_id > 0 ? "Modifica attività" : "Nuova attività"; font-size: 18px; font-weight: 800; color: Theme.on-surface; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            FilterChip { label: "Compito"; selected: task_form_kind == "homework"; horizontal-stretch: 1; clicked => { task_form_kind = "homework"; } }
+                            FilterChip { label: "Verifica"; selected: task_form_kind == "test"; horizontal-stretch: 1; clicked => { task_form_kind = "test"; } }
+                            FilterChip { label: "Nota"; selected: task_form_kind == "note"; horizontal-stretch: 1; clicked => { task_form_kind = "note"; } }
+                        }
+                        NativeInput { label: "Materia"; placeholder: "Es. Italiano"; text <=> root.task_form_subject; }
+                        NativeInput { label: "Data (AAAA-MM-GG)"; placeholder: "2026-03-20"; text <=> root.task_form_date; }
+                        NativeInput { label: "Descrizione"; placeholder: "Cosa c'è da fare..."; text <=> root.task_form_content; multiline: true; }
+                        if task_edit_id == 0: HorizontalLayout {
+                            spacing: 6px;
+                            FilterChip { label: "Mai"; selected: task_form_recurrence == "none"; clicked => { task_form_recurrence = "none"; } }
+                            FilterChip { label: "Ogni lezione"; selected: task_form_recurrence == "every_lesson"; clicked => { task_form_recurrence = "every_lesson"; } }
+                            FilterChip { label: "Settimanale"; selected: task_form_recurrence == "weekly"; clicked => { task_form_recurrence = "weekly"; } }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            PillButton { label: "Salva"; primary: true; horizontal-stretch: 1; clicked => { root.save_task(); } }
+                            PillButton { label: "Annulla"; ghost: true; clicked => { root.close_modal(); } }
+                        }
+                    }
+
+                    // ---------- COPY FOR LLM ----------
+                    if active_modal == "copy": VerticalLayout {
+                        spacing: 10px;
+                        Text { text: "Copia compiti per LLM"; font-size: 18px; font-weight: 800; color: Theme.on-surface; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            FilterChip { label: "Per data"; selected: copy_group_by == "date"; horizontal-stretch: 1; clicked => { root.update_copy_options("date", root.copy_include_header, root.copy_include_attachments); } }
+                            FilterChip { label: "Per materia"; selected: copy_group_by == "subject"; horizontal-stretch: 1; clicked => { root.update_copy_options("subject", root.copy_include_header, root.copy_include_attachments); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            SmallActionButton { label: "Seleziona tutti"; clicked => { root.copy_select_all(true); } }
+                            SmallActionButton { label: "Nessuno"; clicked => { root.copy_select_all(false); } }
+                            SmallActionButton { label: copy_include_header ? "Header: ON" : "Header: OFF"; clicked => { root.update_copy_options(root.copy_group_by, !root.copy_include_header, root.copy_include_attachments); } }
+                        }
+                        for cr in copy_task_rows: CheckBoxRow {
+                            checked: cr.selected;
+                            title: cr.title;
+                            subtitle: cr.subtitle;
+                            toggled => { root.toggle_copy_task(cr.id); }
+                        }
+                        Rectangle {
+                            border-radius: 12px;
+                            border-width: 1px;
+                            border-color: Theme.outline-variant;
+                            background: Theme.surface-low;
+                            VerticalLayout {
+                                padding: 10px;
+                                Text {
+                                    text: copy_preview_text != "" ? copy_preview_text : "Seleziona almeno un compito.";
+                                    font-size: 11px;
+                                    color: Theme.on-surface-variant;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            PillButton { label: "Copia testo"; primary: true; horizontal-stretch: 1; clicked => { root.copy_llm_to_clipboard(); } }
+                            PillButton { label: "Chiudi"; ghost: true; clicked => { root.close_modal(); } }
+                        }
+                    }
+
+                    // ---------- GRADE EDITOR ----------
+                    if active_modal == "grade": VerticalLayout {
+                        spacing: 10px;
+                        Text { text: "Nuovo voto"; font-size: 18px; font-weight: 800; color: Theme.on-surface; }
+                        NativeInput { label: "Materia"; placeholder: "Es. Matematica"; text <=> root.grade_form_subject; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            NativeInput { label: "Voto (es. 7+, 6½, 8-)"; placeholder: "7.5"; text <=> root.grade_form_value; horizontal-stretch: 1; }
+                            NativeInput { label: "Peso"; placeholder: "1"; text <=> root.grade_form_weight; horizontal-stretch: 1; }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            FilterChip { label: "Scritto"; selected: grade_form_kind == "scritto"; horizontal-stretch: 1; clicked => { grade_form_kind = "scritto"; } }
+                            FilterChip { label: "Orale"; selected: grade_form_kind == "orale"; horizontal-stretch: 1; clicked => { grade_form_kind = "orale"; } }
+                            FilterChip { label: "Pratico"; selected: grade_form_kind == "pratico"; horizontal-stretch: 1; clicked => { grade_form_kind = "pratico"; } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            FilterChip { label: "1° Periodo"; selected: grade_form_period == 1; horizontal-stretch: 1; clicked => { grade_form_period = 1; } }
+                            FilterChip { label: "2° Periodo"; selected: grade_form_period == 2; horizontal-stretch: 1; clicked => { grade_form_period = 2; } }
+                        }
+                        NativeInput { label: "Data (AAAA-MM-GG)"; placeholder: "2026-03-20"; text <=> root.grade_form_date; }
+                        NativeInput { label: "Nota (opzionale)"; placeholder: "Argomento verifica"; text <=> root.grade_form_note; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            PillButton { label: "Salva voto"; primary: true; horizontal-stretch: 1; clicked => { root.save_grade(); } }
+                            PillButton { label: "Annulla"; ghost: true; clicked => { root.close_modal(); } }
+                        }
+                    }
+
+                    // ---------- ABSENCE EDITOR ----------
+                    if active_modal == "absence": VerticalLayout {
+                        spacing: 10px;
+                        Text { text: "Nuova assenza / ritardo"; font-size: 18px; font-weight: 800; color: Theme.on-surface; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            FilterChip { label: "Assenza"; selected: absence_form_kind == "absence"; horizontal-stretch: 1; clicked => { absence_form_kind = "absence"; } }
+                            FilterChip { label: "Ritardo"; selected: absence_form_kind == "late"; horizontal-stretch: 1; clicked => { absence_form_kind = "late"; } }
+                            FilterChip { label: "Uscita"; selected: absence_form_kind == "early_exit"; horizontal-stretch: 1; clicked => { absence_form_kind = "early_exit"; } }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            NativeInput { label: "Data (AAAA-MM-GG)"; placeholder: "2026-03-20"; text <=> root.absence_form_date; horizontal-stretch: 1; }
+                            NativeInput { label: "Ore"; placeholder: "1"; text <=> root.absence_form_hours; width: 90px; }
+                        }
+                        NativeInput { label: "Nota"; placeholder: "Motivo"; text <=> root.absence_form_note; }
+                        CheckBoxRow { title: "Già giustificata"; checked: absence_form_justified; toggled => { absence_form_justified = !absence_form_justified; } }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            PillButton { label: "Salva"; primary: true; horizontal-stretch: 1; clicked => { root.save_absence(); } }
+                            PillButton { label: "Annulla"; ghost: true; clicked => { root.close_modal(); } }
+                        }
+                    }
+
+                    // ---------- MATERIAL EDITOR ----------
+                    if active_modal == "material": VerticalLayout {
+                        spacing: 10px;
+                        Text { text: "Nuovo materiale"; font-size: 18px; font-weight: 800; color: Theme.on-surface; }
+                        NativeInput { label: "Materia"; placeholder: "Es. Arte"; text <=> root.mat_form_subject; }
+                        NativeInput { label: "Materiale"; placeholder: "Es. Album da disegno"; text <=> root.mat_form_item; }
+                        NativeInput { label: "Giorno specifico (opzionale)"; placeholder: "Lunedì (vuoto = sempre)"; text <=> root.mat_form_day; }
+                        NativeInput { label: "Ora specifica (opzionale)"; placeholder: "1..10"; text <=> root.mat_form_hour; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            PillButton { label: "Salva"; primary: true; horizontal-stretch: 1; clicked => { root.save_material(); } }
+                            PillButton { label: "Annulla"; ghost: true; clicked => { root.close_modal(); } }
+                        }
+                    }
+
+                    // ---------- AI ASSISTANT ----------
+                    if active_modal == "ai": VerticalLayout {
+                        spacing: 10px;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text { text: "Assistente AI"; font-size: 18px; font-weight: 800; color: Theme.on-surface; }
+                            if ai_can_undo: SmallActionButton { label: "Annulla modifica"; clicked => { root.undo_ai_change(); } }
+                        }
+                        if ai_messages.length == 0: EmptyCard {
+                            title: "Chiedimi qualsiasi cosa";
+                            subtitle: "Es. \"Aggiungi compito di matematica per domani\" o \"Qual è la mia media?\"";
+                        }
+                        for msg in ai_messages: Rectangle {
+                            border-radius: 12px;
+                            background: msg.is_user ? Theme.primary-container : Theme.surface-container;
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 4px;
+                                Text {
+                                    text: msg.text;
+                                    font-size: 13px;
+                                    color: msg.is_user ? Theme.on-primary-container : Theme.on-surface;
+                                    wrap: word-wrap;
+                                }
+                                if msg.actions_text != "": Text {
+                                    text: msg.actions_text;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    color: Theme.primary;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                        NativeInput { label: "Messaggio"; placeholder: "Scrivi una richiesta..."; text <=> root.ai_input; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            PillButton { label: ai_loading ? "Invio..." : "Invia"; primary: true; enabled: !ai_loading; horizontal-stretch: 1; clicked => { root.send_ai_message(); } }
+                            PillButton { label: "Chiudi"; ghost: true; clicked => { root.close_modal(); } }
+                        }
+                    }
+
+                    // ---------- SETTINGS ----------
+                    if active_modal == "settings": VerticalLayout {
+                        spacing: 12px;
+                        Text { text: "Impostazioni"; font-size: 18px; font-weight: 800; color: Theme.on-surface; }
+                        Text { text: "Account: " + username; font-size: 13px; color: Theme.on-surface-variant; }
+                        NativeInput { label: "URL Server API (Cloudflare Worker)"; placeholder: "https://..."; text <=> root.api_url; }
+                        PillButton { label: "Salva URL e sincronizza"; primary: true; clicked => { root.save_api_url(); } }
+                        PillButton { label: dark_mode ? "Passa al tema chiaro" : "Passa al tema scuro"; primary: false; clicked => { root.toggle_theme(); } }
+                        PillButton { label: "Esci dall'account"; danger: true; clicked => { root.logout(); } }
+                        PillButton { label: "Chiudi"; ghost: true; clicked => { root.close_modal(); } }
+                    }
+                }
+            }
+        }
+    }
+
+    // ==================== TOAST BANNER ====================
+    if toast_text != "": Rectangle {
+        x: 16px;
+        y: parent.height - 122px;
+        width: parent.width - 32px;
+        min-height: 44px;
+        border-radius: 12px;
+        background: toast_error ? Theme.error-container : Theme.surface-highest;
+        border-width: 1px;
+        border-color: toast_error ? Theme.error : Theme.primary;
+
+        HorizontalLayout {
+            padding: 12px;
+            alignment: space-between;
+            Text {
+                text: toast_text;
+                font-size: 13px;
+                font-weight: 600;
+                color: toast_error ? Theme.on-error-container : Theme.on-surface;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+            SmallActionButton { label: "OK"; clicked => { root.dismiss_toast(); } }
+        }
+    }
+}

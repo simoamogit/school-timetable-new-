@@ -1,0 +1,74 @@
+name: Build Android Rust APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      all_abis:
+        description: "Compila anche armeabi-v7a e x86_64 (più lento, compatibile anche con emulatori/vecchi telefoni)"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+  push:
+    paths:
+      - "android-rust/**"
+      - ".github/workflows/build-android-rust.yml"
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK 27.2.12479018 & build-tools 35
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Setup Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Setup Rust stable & Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Cache Cargo registry & build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: android-rust -> target
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Build APK
+        run: |
+          chmod +x android-rust/scripts/build-android-debian.sh
+          if [ "${{ github.event.inputs.all_abis }}" = "true" ]; then
+            ./android-rust/scripts/build-android-debian.sh --release --all-abis
+          else
+            ./android-rust/scripts/build-android-debian.sh --release --arm64
+          fi
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrarioScolastico-Rust-APK
+          path: android-rust/android/app/build/outputs/apk/release/*.apk
+          retention-days: 30
