@@ -23,7 +23,7 @@ val skipCargoBuild = (project.findProperty("skipCargoBuild") as String?)?.toBool
 android {
     namespace = "it.orarioscolastico.app"
     compileSdk = 35
-    ndkVersion = (project.findProperty("ndkVersion") as String?) ?: "27.2.12479018"
+    ndkVersion = (project.findProperty("ndkVersion") as String?) ?: "30.0.16248370"
 
     defaultConfig {
         applicationId = "it.orarioscolastico.app"

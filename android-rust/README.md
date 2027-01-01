@@ -117,14 +117,15 @@ cat <<'EOF' >> ~/.bashrc
 # Android SDK / NDK per build Rust
 export ANDROID_HOME="$HOME/Android/Sdk"
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
-export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
 export PATH="$HOME/.cargo/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
 EOF
 
 source ~/.bashrc
 ```
 
-Accetta le licenze e installa SDK 35, Build Tools 35.0.0 e NDK 27.2.12479018:
+Accetta le licenze e installa SDK 35, Build Tools 35.0.0 e NDK r30 (`30.0.16248370`, richiesto da Slint 1.19 per i binari Skia precompilati):
 
 ```bash
 yes | sdkmanager --licenses
@@ -132,7 +133,7 @@ sdkmanager \
   "platform-tools" \
   "platforms;android-35" \
   "build-tools;35.0.0" \
-  "ndk;27.2.12479018"
+  "ndk;30.0.16248370"
 ```
 
 ### 3.4. Installa Gradle 8.10.2
@@ -192,7 +193,7 @@ winget install --id Rustlang.Rustup -e
 
 1. Apri **Android Studio → More Actions → SDK Manager** e installa:
    - **SDK Platforms**: `Android 15.0 (API 35)`
-   - **SDK Tools**: `Android SDK Build-Tools 35`, `NDK (Side by side) 27.2.12479018`, `Android SDK Platform-Tools`
+   - **SDK Tools**: `Android SDK Build-Tools 35`, `NDK (Side by side) 30.0.16248370`, `Android SDK Platform-Tools`
 2. Riavvia PowerShell e installa i target Rust + `cargo-ndk`:
 
 ```powershell
@@ -205,7 +206,8 @@ cargo install cargo-ndk --locked
 
 ```powershell
 $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
-$env:ANDROID_NDK_HOME = "$env:ANDROID_HOME\ndk\27.2.12479018"
+$env:ANDROID_NDK_HOME = "$env:ANDROID_HOME\ndk\30.0.16248370"
+$env:ANDROID_NDK_ROOT = $env:ANDROID_NDK_HOME
 $env:PATH = "$env:ANDROID_HOME\platform-tools;$env:PATH"
 
 cd android-rust
@@ -357,7 +359,9 @@ L'app scrive ora log di avvio ed eventuali `PANIC:` sotto il tag `OrarioScolasti
 
 - **`adb: unauthorized`** → Revoca autorizzazioni debug USB sul telefono, scollega/ricollega il cavo e conferma il popup a schermo sbloccato.
 - **`INSTALL_FAILED_UPDATE_INCOMPATIBLE`** → Disinstalla l'eventuale versione precedente con firma diversa prima di installare il nuovo APK.
-- **`ANDROID_NDK_HOME non trovato`** → Verifica che `$ANDROID_HOME/ndk/27.2.12479018` esista (o esporta la versione NDK installata).
+- **`No Android platforms found`** → Installa la piattaforma Android con `sdkmanager "platforms;android-35" "build-tools;35.0.0"` e verifica che esista `$ANDROID_HOME/platforms/android-35/android.jar`.
+- **Crash immediato all'avvio con NDK 27/28/29** → Slint 1.19 scarica binari Skia precompilati per **NDK r30+**. Installa `ndk;30.0.16248370` e aggiorna `ANDROID_NDK_HOME` (oppure usa `FORCE_SKIA_BUILD=1`, molto più lento).
+- **`ANDROID_NDK_HOME non trovato`** → Verifica che `$ANDROID_HOME/ndk/30.0.16248370` esista (o esporta la versione NDK installata).
 - **`cargo-ndk` non trova il linker** → Controlla `rustup target list --installed` e che `ANDROID_NDK_HOME` punti alla cartella radice dell'NDK.
 - **Errore di rete dal telefono** → Apri `https://<tuo-worker>/api/health` dal browser del telefono per verificare che il Worker risponda; in release HTTP in chiaro è bloccato (usa `https://`).
 - **Backend locale HTTP in LAN (solo sviluppo)** → Aggiungi l'IP locale in `android-rust/android/app/src/main/res/xml/network_security_config.xml`.

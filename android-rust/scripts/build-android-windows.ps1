@@ -49,12 +49,33 @@ if (-not $env:ANDROID_NDK_HOME) {
 }
 
 if (-not $env:ANDROID_NDK_HOME -or -not (Test-Path $env:ANDROID_NDK_HOME)) {
-    throw "ANDROID_NDK_HOME non trovato. Installa NDK da Android Studio -> SDK Manager -> SDK Tools."
+    throw "ANDROID_NDK_HOME non trovato. Installa NDK r30 (30.0.16248370) da Android Studio -> SDK Manager -> SDK Tools."
 }
+$env:ANDROID_NDK_ROOT = $env:ANDROID_NDK_HOME
 
 $NdkVersionName = Split-Path -Leaf $env:ANDROID_NDK_HOME
+$NdkMajor = 0
+if ([int]::TryParse(($NdkVersionName -split '\.')[0], [ref]$NdkMajor) -and $NdkMajor -lt 30 -and $env:FORCE_SKIA_BUILD -ne "1" -and $env:ALLOW_OLD_NDK -ne "1") {
+    throw "Rilevato NDK $NdkVersionName (< r30). Slint 1.19 richiede NDK r30+ (30.0.16248370) per evitare crash immediati all'avvio con Skia precompilato. In alternativa imposta `$env:FORCE_SKIA_BUILD='1'."
+}
+
+$AndroidJarPath = Join-Path $env:ANDROID_HOME "platforms\android-35\android.jar"
+if (-not (Test-Path $AndroidJarPath)) {
+    $PlatformsDir = Join-Path $env:ANDROID_HOME "platforms"
+    $FoundJar = if (Test-Path $PlatformsDir) {
+        Get-ChildItem -Path $PlatformsDir -Filter "android.jar" -Recurse -Depth 2 -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1
+    } else { $null }
+    if ($FoundJar) {
+        $AndroidJarPath = $FoundJar.FullName
+    } else {
+        throw "Nessuna piattaforma Android (android.jar) trovata in $PlatformsDir. Installa Android 15 (API 35) da SDK Manager."
+    }
+}
+$env:ANDROID_JAR = $AndroidJarPath
+
 Write-Host "    ANDROID_HOME     = $env:ANDROID_HOME"
 Write-Host "    ANDROID_NDK_HOME = $env:ANDROID_NDK_HOME ($NdkVersionName)"
+Write-Host "    ANDROID_JAR      = $env:ANDROID_JAR"
 Write-Host "    ABI              = $Abis"
 Write-Host "    Modalita         = $BuildType"
 

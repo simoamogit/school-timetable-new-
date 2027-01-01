@@ -70,13 +70,40 @@ if [[ -z "${ANDROID_NDK_HOME:-}" ]]; then
 fi
 
 if [[ -z "${ANDROID_NDK_HOME:-}" || ! -d "${ANDROID_NDK_HOME}" ]]; then
-    echo "ERRORE: ANDROID_NDK_HOME non trovato. Installa NDK con sdkmanager (es. ndk;27.2.12479018)." >&2
+    echo "ERRORE: ANDROID_NDK_HOME non trovato. Installa NDK r30 con: sdkmanager --install \"ndk;30.0.16248370\"" >&2
+    exit 1
+fi
+export ANDROID_NDK_ROOT="${ANDROID_NDK_HOME}"
+
+NDK_VERSION_NAME="$(basename "${ANDROID_NDK_HOME}")"
+NDK_MAJOR="${NDK_VERSION_NAME%%.*}"
+if [[ "${NDK_MAJOR}" =~ ^[0-9]+$ ]] && (( NDK_MAJOR < 30 )) && [[ "${FORCE_SKIA_BUILD:-0}" != "1" ]] && [[ "${ALLOW_OLD_NDK:-0}" != "1" ]]; then
+    echo "ERRORE: Rilevato NDK ${NDK_VERSION_NAME} (< r30)." >&2
+    echo "        Slint 1.19 usa binari Skia precompilati per NDK r30+: con NDK ${NDK_MAJOR} l'APK compila ma crasha subito all'avvio." >&2
+    echo "        Soluzione consigliata:" >&2
+    echo "          sdkmanager --install \"ndk;30.0.16248370\"" >&2
+    echo "          export ANDROID_NDK_HOME=\"${ANDROID_HOME}/ndk/30.0.16248370\"" >&2
+    echo "        (E aggiorna anche ANDROID_NDK_HOME nel tuo ~/.bashrc se punta ancora a 27.2.12479018.)" >&2
+    echo "        Alternativa lenta con NDK vecchio: FORCE_SKIA_BUILD=1 ./android-rust/scripts/build-android-debian.sh" >&2
     exit 1
 fi
 
-NDK_VERSION_NAME="$(basename "${ANDROID_NDK_HOME}")"
+ANDROID_JAR_PATH=""
+if [[ -f "${ANDROID_HOME}/platforms/android-35/android.jar" ]]; then
+    ANDROID_JAR_PATH="${ANDROID_HOME}/platforms/android-35/android.jar"
+elif [[ -d "${ANDROID_HOME}/platforms" ]]; then
+    ANDROID_JAR_PATH="$(find "${ANDROID_HOME}/platforms" -maxdepth 2 -name android.jar | sort -V | tail -n 1 || true)"
+fi
+if [[ -z "${ANDROID_JAR_PATH}" ]]; then
+    echo "ERRORE: Nessuna piattaforma Android (android.jar) trovata in ${ANDROID_HOME}/platforms." >&2
+    echo "        Installala con: sdkmanager \"platforms;android-35\" \"build-tools;35.0.0\"" >&2
+    exit 1
+fi
+export ANDROID_JAR="${ANDROID_JAR_PATH}"
+
 echo "    ANDROID_HOME     = ${ANDROID_HOME}"
 echo "    ANDROID_NDK_HOME = ${ANDROID_NDK_HOME} (versione ${NDK_VERSION_NAME})"
+echo "    ANDROID_JAR      = ${ANDROID_JAR}"
 echo "    ABI              = ${ABIS}"
 echo "    Modalità         = ${BUILD_TYPE}"
 
