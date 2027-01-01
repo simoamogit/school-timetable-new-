@@ -937,8 +937,6 @@ export component AppWindow inherits Window {
 
                         for lesson in today_lessons: Rectangle {
                             height: lesson.min_height_px * 1px;
-                            min-height: lesson.min_height_px * 1px;
-                            preferred-height: lesson.min_height_px * 1px;
                             background: transparent;
 
                             VerticalLayout {
@@ -1383,10 +1381,11 @@ export component AppWindow inherits Window {
                                 color: Theme.on-surface;
                             }
                         }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            y: parent.height - self.height;
-                            PillButton {
+                        VerticalLayout {
+                            alignment: end;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                PillButton {
                                 label: "Copia";
                                 icon-path: Icons.copy;
                                 tonal: true;
@@ -1400,6 +1399,7 @@ export component AppWindow inherits Window {
                                 primary: true;
                                 btn-height: 38px;
                                 clicked => { root.open_new_task(root.selected_day, 1, ""); }
+                            }
                             }
                         }
                     }
