@@ -121,6 +121,7 @@ pub fn wire_app(ui: &AppWindow) {
                 s.session.theme = next.to_string();
                 s.bundle.settings.theme = next.to_string();
                 save_session(&s.session);
+                s.sync_today_view(&ui);
                 s.api.clone()
             };
             RT.spawn(async move {
@@ -711,6 +712,37 @@ pub fn wire_app(ui: &AppWindow) {
                 }
                 s.sync_backpack_view(&ui);
                 s.api.clone()
+            };
+            RT.spawn(async move {
+                let _ = api.set_material_packed(mat_id as i64, &target_iso, packed).await;
+            });
+        });
+    }
+    {
+        let ui_w = ui.as_weak();
+        let st = state.clone();
+        ui.on_toggle_today_packed(move |mat_id, packed| {
+            let Some(ui) = ui_w.upgrade() else { return };
+            let (target_iso, api) = {
+                let mut s = st.lock().unwrap();
+                let (date_iso, _, _) = s.active_today_target();
+                if let Some(p) = s
+                    .bundle
+                    .packed_items
+                    .iter_mut()
+                    .find(|x| x.material_id == mat_id as i64 && x.pack_date == date_iso)
+                {
+                    p.packed = packed;
+                } else {
+                    s.bundle.packed_items.push(crate::core::models::PackedItem {
+                        material_id: mat_id as i64,
+                        pack_date: date_iso.clone(),
+                        packed,
+                    });
+                }
+                s.sync_today_view(&ui);
+                s.sync_backpack_view(&ui);
+                (date_iso, s.api.clone())
             };
             RT.spawn(async move {
                 let _ = api.set_material_packed(mat_id as i64, &target_iso, packed).await;

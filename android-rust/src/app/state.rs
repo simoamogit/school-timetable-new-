@@ -1,22 +1,23 @@
 use crate::core::api::ApiClient;
 use crate::core::bell::{format_countdown, get_bell_entry_for_hour, get_live_bell_status_at, LiveBellStatus};
 use crate::core::dates::{
-    add_days, auto_day_view, day_name_it, format_day_month, format_readable_it, to_iso,
-    today_iso, today_local, tomorrow_iso,
+    add_days, auto_day_view, day_name_it, format_day_long_month_it, format_day_month,
+    format_long_date_it, format_readable_it, to_iso, today_iso, today_local, tomorrow_iso,
 };
 use crate::core::grades::{
     compute_weighted_average, current_school_period, format_average, format_grade_display,
     summarize_absences, summarize_grades_by_subject,
 };
-use crate::core::materials::{build_backpack_diff, build_packing_list};
+use crate::core::materials::{build_backpack_diff, build_packing_list, get_materials_for_slot};
 use crate::core::models::{
     is_light_color, parse_hex_color, AiMessage, SessionConfig, TimetableBundle,
 };
 use crate::core::task_export::format_tasks_for_llm;
 use crate::core::tasks::{get_note_subject, is_task, sort_tasks_by_urgency, summarize_tasks};
 use crate::{
-    AbsenceRow, AiChatBubble, AppWindow, CopyTaskRow, DiffRow, GradeEntryRow, MaterialRow,
-    PackingRow, SubjectGradeRow, TaskRow, TimetableSlotRow, TodayLessonRow,
+    AbsenceRow, AiChatBubble, AppWindow, CopyTaskRow, DiffRow, GradeEntryRow, LessonMaterialChip,
+    LessonMaterialRow, LessonNoteChip, MaterialRow, PackingRow, SubjectGradeRow, TaskRow,
+    TimetableSlotRow, TodayLessonRow,
 };
 use chrono::{Local, Timelike};
 use slint::{Color, ModelRc, SharedString, VecModel};
@@ -36,6 +37,47 @@ fn fg_for(hex: &str) -> Color {
     } else {
         Color::from_rgb_u8(0xF4, 0xEF, 0xF4)
     }
+}
+
+fn mix_color(fg_hex: &str, bg_hex: &str, weight: f32) -> Color {
+    let (fr, fg, fb) = parse_hex_color(fg_hex);
+    let (br, bg, bb) = parse_hex_color(bg_hex);
+    let w = weight.clamp(0.0, 1.0);
+    let r = (fr as f32 * w + br as f32 * (1.0 - w)).round() as u8;
+    let g = (fg as f32 * w + bg as f32 * (1.0 - w)).round() as u8;
+    let b = (fb as f32 * w + bb as f32 * (1.0 - w)).round() as u8;
+    Color::from_rgb_u8(r, g, b)
+}
+
+fn wrap_material_chips(chips: Vec<LessonMaterialChip>, max_row_px: f32) -> Vec<LessonMaterialRow> {
+    if chips.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = Vec::new();
+    let mut current: Vec<LessonMaterialChip> = Vec::new();
+    let mut used = 0.0f32;
+    let gap = 6.0f32;
+
+    for chip in chips {
+        let est_w = (44.0 + chip.item.chars().count() as f32 * 6.8).min(max_row_px);
+        let needed = if current.is_empty() { est_w } else { gap + est_w };
+        if !current.is_empty() && used + needed > max_row_px {
+            rows.push(LessonMaterialRow {
+                chips: ModelRc::new(VecModel::from(std::mem::take(&mut current))),
+            });
+            used = est_w;
+        } else {
+            used += needed;
+        }
+        current.push(chip);
+    }
+
+    if !current.is_empty() {
+        rows.push(LessonMaterialRow {
+            chips: ModelRc::new(VecModel::from(current)),
+        });
+    }
+    rows
 }
 
 pub struct AppState {
@@ -254,7 +296,7 @@ impl AppState {
         let eyebrow = format!(
             "{} · {}",
             if is_today { "OGGI" } else { "DOMANI" },
-            format_readable_it(&date_iso).to_uppercase()
+            format_long_date_it(&date_iso).to_uppercase()
         );
         ui.set_today_eyebrow(eyebrow.into());
         ui.set_today_day_name(day_name.clone().into());
@@ -274,6 +316,31 @@ impl AppState {
             .school_days
             .iter()
             .any(|d| d == &day_name);
+        ui.set_today_is_school_day(is_school);
+
+        if let Some(v) = vac {
+            let vac_hex = if v.color.trim().is_empty() {
+                "#EFB8C8"
+            } else {
+                v.color.trim()
+            };
+            let base_hex = if self.session.theme != "light" {
+                "#100C15"
+            } else {
+                "#FFFFFF"
+            };
+            ui.set_today_has_vacation(true);
+            ui.set_today_vacation_name(v.name.clone().into());
+            ui.set_today_vacation_until(
+                format!("fino al {}", format_day_long_month_it(&v.end_date)).into(),
+            );
+            ui.set_today_vacation_color(slint_color(vac_hex));
+            ui.set_today_vacation_bg(mix_color(vac_hex, base_hex, 0.14));
+        } else {
+            ui.set_today_has_vacation(false);
+            ui.set_today_vacation_name("".into());
+            ui.set_today_vacation_until("".into());
+        }
 
         let subheading = if let Some(v) = vac {
             format!("Vacanza: {}", v.name)
@@ -307,7 +374,8 @@ impl AppState {
         };
 
         let mut lessons = Vec::new();
-        if is_school && vac.is_none() {
+        // Match DayView.jsx: keep showing lessons even during vacation (only hide on non-school days)
+        if is_school {
             let max_h = self.bundle.settings.hours_per_day.clamp(1, 10);
             for h in 1..=max_h {
                 if self.bundle.settings.hidden_hours.contains(&h) {
@@ -343,22 +411,62 @@ impl AppState {
                     })
                     .unwrap_or_default();
 
-                let count = self
+                let is_free = slot.slot_type == "free";
+                let mat_chips: Vec<LessonMaterialChip> = if !is_free && sub.is_none() && !slot.subject.trim().is_empty() {
+                    get_materials_for_slot(&slot.subject, &day_name, h, &self.bundle.materials)
+                        .into_iter()
+                        .map(|m| {
+                            let packed = self
+                                .bundle
+                                .packed_items
+                                .iter()
+                                .any(|p| p.material_id == m.id && p.pack_date == date_iso && p.packed);
+                            LessonMaterialChip {
+                                material_id: m.id as i32,
+                                item: m.item.clone().into(),
+                                packed,
+                            }
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let has_mats = !mat_chips.is_empty();
+                let material_rows = wrap_material_chips(mat_chips, 286.0);
+
+                let mut hour_notes: Vec<&crate::core::models::NoteItem> = self
                     .bundle
                     .notes
                     .iter()
                     .filter(|n| {
-                        is_task(n)
-                            && !n.done
-                            && n.note_date.as_deref() == Some(date_iso.as_str())
+                        n.day == day_name
                             && n.hour == h
+                            && n.note_date
+                                .as_deref()
+                                .map(|d| d.is_empty() || d == date_iso.as_str())
+                                .unwrap_or(true)
                     })
-                    .count();
+                    .collect();
+                hour_notes.sort_by_key(|n| (!is_task(n), n.done));
+                let note_chips: Vec<LessonNoteChip> = hour_notes
+                    .iter()
+                    .map(|n| LessonNoteChip {
+                        id: n.id as i32,
+                        kind: n.kind.clone().into(),
+                        content: n.content.clone().into(),
+                        done: n.done,
+                        is_task: is_task(n),
+                    })
+                    .collect();
 
-                let is_free = slot.slot_type == "free";
+                let count = hour_notes.iter().filter(|n| is_task(n) && !n.done).count();
+                let has_expand = has_mats || !note_chips.is_empty() || sub.is_some();
+
                 lessons.push(TodayLessonRow {
                     hour: h,
-                    time_range: format!("{}-{}", bell.start, bell.end).into(),
+                    start_time: bell.start.clone().into(),
+                    end_time: bell.end.clone().into(),
+                    time_range: format!("{} - {}", bell.start, bell.end).into(),
                     subject: (if is_free {
                         "Ora libera"
                     } else {
@@ -370,12 +478,15 @@ impl AppState {
                     fg_color: fg_for(&slot.color),
                     is_free,
                     is_current: current_hour == Some(h),
+                    has_expand,
                     substitute_note: sub_note.into(),
                     tasks_badge: if count > 0 {
                         format!("{}", count).into()
                     } else {
                         "".into()
                     },
+                    material_rows: ModelRc::new(VecModel::from(material_rows)),
+                    notes: ModelRc::new(VecModel::from(note_chips)),
                 });
             }
         }

@@ -24,6 +24,21 @@ pub const SHORT_MONTHS_IT: &[&str] = &[
     "gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic",
 ];
 
+pub const LONG_MONTHS_IT: &[&str] = &[
+    "gennaio",
+    "febbraio",
+    "marzo",
+    "aprile",
+    "maggio",
+    "giugno",
+    "luglio",
+    "agosto",
+    "settembre",
+    "ottobre",
+    "novembre",
+    "dicembre",
+];
+
 pub const SHORT_DAYS_IT: &[&str] = &["Dom", "Lun", "Mar", "Mer", "Gio", "Ven", "Sab"];
 
 pub fn today_local() -> NaiveDate {
@@ -97,6 +112,26 @@ pub fn format_full_it(iso: &str) -> String {
 pub fn format_day_month(iso: &str) -> String {
     match from_iso(iso) {
         Some(dt) => format!("{:02}/{:02}", dt.day(), dt.month()),
+        None => iso.to_string(),
+    }
+}
+
+pub fn format_long_date_it(iso: &str) -> String {
+    match from_iso(iso) {
+        Some(dt) => {
+            let m = LONG_MONTHS_IT[(dt.month() - 1) as usize];
+            format!("{:02} {} {}", dt.day(), m, dt.year())
+        }
+        None => iso.to_string(),
+    }
+}
+
+pub fn format_day_long_month_it(iso: &str) -> String {
+    match from_iso(iso) {
+        Some(dt) => {
+            let m = LONG_MONTHS_IT[(dt.month() - 1) as usize];
+            format!("{:02} {}", dt.day(), m)
+        }
         None => iso.to_string(),
     }
 }

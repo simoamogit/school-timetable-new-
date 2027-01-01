@@ -18,8 +18,28 @@ import {
     DayTile,
 } from "components.slint";
 
+export struct LessonMaterialChip {
+    material_id: int,
+    item: string,
+    packed: bool,
+}
+
+export struct LessonMaterialRow {
+    chips: [LessonMaterialChip],
+}
+
+export struct LessonNoteChip {
+    id: int,
+    kind: string,
+    content: string,
+    done: bool,
+    is_task: bool,
+}
+
 export struct TodayLessonRow {
     hour: int,
+    start_time: string,
+    end_time: string,
     time_range: string,
     subject: string,
     room: string,
@@ -27,8 +47,11 @@ export struct TodayLessonRow {
     fg_color: color,
     is_free: bool,
     is_current: bool,
+    has_expand: bool,
     substitute_note: string,
     tasks_badge: string,
+    material_rows: [LessonMaterialRow],
+    notes: [LessonNoteChip],
 }
 
 export struct TimetableSlotRow {
@@ -169,6 +192,12 @@ export component AppWindow inherits Window {
     in-out property <string> today_day_name: "";
     in-out property <string> today_heading: "";
     in-out property <string> today_subheading: "";
+    in-out property <bool> today_is_school_day: true;
+    in-out property <bool> today_has_vacation: false;
+    in-out property <string> today_vacation_name: "";
+    in-out property <string> today_vacation_until: "";
+    in-out property <color> today_vacation_color: #EFB8C8;
+    in-out property <color> today_vacation_bg: #2B2433;
     in-out property <string> bell_kind: "idle"; // "lesson" | "break" | "idle"
     in-out property <string> bell_badge: "";
     in-out property <string> bell_title: "";
@@ -292,6 +321,7 @@ export component AppWindow inherits Window {
     callback copy_llm_to_clipboard();
     callback switch_backpack_mode(string);
     callback toggle_packed(int, bool);
+    callback toggle_today_packed(int, bool);
     callback open_material_modal();
     callback save_material();
     callback delete_material(int);
@@ -752,43 +782,391 @@ export component AppWindow inherits Window {
                 // ---------- TAB: OGGI (matches DayView.jsx) ----------
                 if active_tab == "today": VerticalLayout {
                     spacing: 14px;
+                    padding-bottom: 64px;
 
-                    // Header row + segmented Oggi / Domani
+                    // Header row: eyebrow + day name left, compact Oggi/Domani switch right
                     HorizontalLayout {
                         spacing: 10px;
                         alignment: space-between;
+
                         VerticalLayout {
                             horizontal-stretch: 1;
+                            alignment: end;
                             spacing: 2px;
-                            SectionEyebrow { text: today_eyebrow != "" ? today_eyebrow : "VISTA GIORNALIERA"; }
+                            SectionEyebrow {
+                                text: today_eyebrow != "" ? today_eyebrow : "VISTA GIORNALIERA";
+                                font-size: 11px;
+                                letter-spacing: 1.2px;
+                            }
                             Text {
                                 text: today_day_name != "" ? today_day_name : today_heading;
-                                font-size: 26px;
+                                font-size: 28px;
                                 font-weight: 800;
                                 color: Theme.on-surface;
                             }
-                            if today_subheading != "" && today_subheading != today_day_name: Text {
+                            if !today_has_vacation && today_subheading != "" && today_subheading != today_day_name: Text {
                                 text: today_subheading;
                                 font-size: 12px;
                                 color: Theme.muted;
                             }
                         }
+
+                        // Compact right-aligned Oggi / Domani pill switch
+                        VerticalLayout {
+                            alignment: end;
+                            Rectangle {
+                                height: 40px;
+                                border-radius: 20px;
+                                background: Theme.surface-highest;
+
+                                HorizontalLayout {
+                                    padding: 3px;
+                                    spacing: 2px;
+
+                                    Rectangle {
+                                        width: 62px;
+                                        height: 34px;
+                                        border-radius: 17px;
+                                        background: today_day_mode == "today" ? Theme.surface-lowest : transparent;
+                                        animate background { duration: 140ms; }
+                                        Text {
+                                            text: "Oggi";
+                                            font-size: 12.5px;
+                                            font-weight: 600;
+                                            color: today_day_mode == "today" ? Theme.primary : Theme.on-surface-variant;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        TouchArea { clicked => { root.switch_today_mode("today"); } }
+                                    }
+
+                                    Rectangle {
+                                        width: 72px;
+                                        height: 34px;
+                                        border-radius: 17px;
+                                        background: today_day_mode == "tomorrow" ? Theme.surface-lowest : transparent;
+                                        animate background { duration: 140ms; }
+                                        Text {
+                                            text: "Domani";
+                                            font-size: 12.5px;
+                                            font-weight: 600;
+                                            color: today_day_mode == "tomorrow" ? Theme.primary : Theme.on-surface-variant;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        TouchArea { clicked => { root.switch_today_mode("tomorrow"); } }
+                                    }
+                                }
+                            }
+                        }
                     }
 
-                    SegmentedTrack {
-                        SegmentedItem {
-                            label: "Oggi";
-                            selected: today_day_mode == "today";
-                            clicked => { root.switch_today_mode("today"); }
-                        }
-                        SegmentedItem {
-                            label: "Domani";
-                            selected: today_day_mode == "tomorrow";
-                            clicked => { root.switch_today_mode("tomorrow"); }
+                    // Vacation banner matching DayView.jsx (lessons remain visible underneath!)
+                    if today_has_vacation: Rectangle {
+                        border-radius: 16px;
+                        border-width: 1px;
+                        border-color: Theme.outline-variant.with-alpha(0.65);
+                        background: today_vacation_bg;
+
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 14px;
+
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 38px;
+                                    height: 38px;
+                                    border-radius: 19px;
+                                    background: today_vacation_color.with-alpha(0.18);
+                                    VecIcon {
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                        path-data: Icons.beach;
+                                        icon-size: 22px;
+                                        tint: today_vacation_color;
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text {
+                                    text: "VACANZA IN CORSO";
+                                    font-size: 10px;
+                                    font-weight: 700;
+                                    letter-spacing: 1.0px;
+                                    color: today_vacation_color;
+                                }
+                                Text {
+                                    text: today_vacation_name;
+                                    font-size: 16px;
+                                    font-weight: 700;
+                                    color: today_vacation_color;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: today_vacation_until;
+                                    font-size: 11.5px;
+                                    color: Theme.on-surface-variant;
+                                }
+                            }
                         }
                     }
 
-                    // Live Bell Countdown Banner (matches DayView.jsx bellBanner)
+                    if !today_is_school_day: EmptyCard {
+                        icon-path: Icons.today;
+                        title: today_day_mode == "today" ? "Oggi non si va a scuola" : "Domani non si va a scuola";
+                        subtitle: (today_day_name != "" ? today_day_name : "Questo giorno") + " non è tra i giorni scolastici configurati.";
+                    }
+
+                    if today_is_school_day && today_lessons.length == 0: EmptyCard {
+                        icon-path: Icons.today;
+                        title: "Nessuna lezione in programma";
+                        subtitle: "Riposati oppure aggiungi materie nella scheda Orario.";
+                    }
+
+                    // Lesson rows matching DayView.jsx: 44px stacked hour/time + solid pastel rounded-2xl card
+                    if today_is_school_day: VerticalLayout {
+                        spacing: 10px;
+
+                        for lesson in today_lessons: HorizontalLayout {
+                            spacing: 10px;
+
+                            VerticalLayout {
+                                width: 44px;
+                                padding-top: 12px;
+                                alignment: start;
+                                spacing: 2px;
+                                Text {
+                                    text: lesson.hour;
+                                    font-size: 16px;
+                                    font-weight: 700;
+                                    color: lesson.is_current ? Theme.primary : Theme.on-surface-variant;
+                                    horizontal-alignment: center;
+                                }
+                                Text {
+                                    text: lesson.start_time;
+                                    font-size: 10.5px;
+                                    font-weight: 600;
+                                    color: lesson.is_current ? Theme.primary : Theme.on-surface-variant;
+                                    horizontal-alignment: center;
+                                }
+                                Text {
+                                    text: lesson.end_time;
+                                    font-size: 9.5px;
+                                    color: Theme.muted;
+                                    horizontal-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-height: 68px;
+                                border-radius: 16px;
+                                border-width: lesson.is_current ? 2px : 0px;
+                                border-color: Theme.primary;
+                                background: lesson.is_free ? Theme.free-container
+                                    : lesson.substitute_note != "" ? Theme.warning-container
+                                    : lesson.bg_color;
+                                opacity: today_has_vacation ? 0.92 : 1.0;
+
+                                TouchArea {
+                                    clicked => {
+                                        root.open_new_task(
+                                            root.today_day_name != "" ? root.today_day_name : root.selected_day,
+                                            lesson.hour,
+                                            lesson.is_free ? "" : lesson.subject
+                                        );
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    padding-left: 16px;
+                                    padding-right: 14px;
+                                    padding-top: 13px;
+                                    padding-bottom: 13px;
+                                    spacing: 6px;
+
+                                    // Top content row: Subject + Room left, ORA / Expand icon right
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        alignment: space-between;
+
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 3px;
+
+                                            HorizontalLayout {
+                                                spacing: 6px;
+                                                alignment: start;
+                                                Text {
+                                                    text: lesson.is_free ? "ORA LIBERA" : lesson.subject;
+                                                    font-size: 15.5px;
+                                                    font-weight: 700;
+                                                    color: lesson.is_free ? Theme.on-free-container
+                                                        : lesson.substitute_note != "" ? Theme.on-warning-container
+                                                        : lesson.fg_color;
+                                                    wrap: word-wrap;
+                                                }
+                                                if lesson.is_current: VerticalLayout {
+                                                    alignment: center;
+                                                    TagBadge {
+                                                        label: "ORA";
+                                                        bg: Theme.primary;
+                                                        fg: Theme.on-primary;
+                                                    }
+                                                }
+                                            }
+
+                                            Text {
+                                                text: lesson.time_range
+                                                    + (lesson.room != "" ? " · " + lesson.room : "")
+                                                    + (lesson.substitute_note != "" ? " · " + lesson.substitute_note : "");
+                                                font-size: 11.5px;
+                                                color: (lesson.is_free ? Theme.on-free-container
+                                                    : lesson.substitute_note != "" ? Theme.on-warning-container
+                                                    : lesson.fg_color).with-alpha(0.78);
+                                                wrap: word-wrap;
+                                            }
+                                        }
+
+                                        if lesson.has_expand: VerticalLayout {
+                                            alignment: start;
+                                            padding-top: 1px;
+                                            VecIcon {
+                                                path-data: Icons.open-in-full;
+                                                icon-size: 17px;
+                                                tint: (lesson.is_free ? Theme.on-free-container
+                                                    : lesson.substitute_note != "" ? Theme.on-warning-container
+                                                    : lesson.fg_color).with-alpha(0.72);
+                                            }
+                                        }
+                                    }
+
+                                    // Material chips wrapped in rows (exact DayView.jsx dark pill chips)
+                                    if lesson.material_rows.length > 0: VerticalLayout {
+                                        spacing: 5px;
+                                        padding-top: 2px;
+
+                                        for mrow in lesson.material_rows: HorizontalLayout {
+                                            spacing: 6px;
+                                            alignment: start;
+
+                                            for mat in mrow.chips: Rectangle {
+                                                height: 28px;
+                                                border-radius: 14px;
+                                                background: mat.packed ? Theme.success-container : Theme.surface-lowest;
+
+                                                HorizontalLayout {
+                                                    padding-left: 10px;
+                                                    padding-right: 11px;
+                                                    spacing: 5px;
+                                                    alignment: center;
+
+                                                    VerticalLayout {
+                                                        alignment: center;
+                                                        VecIcon {
+                                                            path-data: mat.packed ? Icons.check : Icons.backpack;
+                                                            icon-size: 13px;
+                                                            tint: mat.packed ? Theme.on-success-container : Theme.on-surface;
+                                                        }
+                                                    }
+
+                                                    Text {
+                                                        text: mat.item;
+                                                        font-size: 11.5px;
+                                                        font-weight: 600;
+                                                        color: mat.packed ? Theme.on-success-container : Theme.on-surface;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+
+                                                TouchArea {
+                                                    clicked => { root.toggle_today_packed(mat.material_id, !mat.packed); }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Inline notes / tasks inside lesson card (matching DayView.jsx)
+                                    if lesson.notes.length > 0: VerticalLayout {
+                                        spacing: 5px;
+                                        padding-top: 2px;
+
+                                        for nt in lesson.notes: Rectangle {
+                                            border-radius: 10px;
+                                            background: nt.is_task
+                                                ? (nt.kind == "test" ? Theme.test-container : Theme.homework-container)
+                                                : Theme.surface-lowest;
+                                            opacity: (nt.is_task && nt.done) ? 0.65 : 1.0;
+
+                                            HorizontalLayout {
+                                                padding-left: 10px;
+                                                padding-right: 10px;
+                                                padding-top: 7px;
+                                                padding-bottom: 7px;
+                                                spacing: 8px;
+
+                                                if nt.is_task: VerticalLayout {
+                                                    alignment: center;
+                                                    Rectangle {
+                                                        width: 20px;
+                                                        height: 20px;
+                                                        border-radius: 6px;
+                                                        border-width: 2px;
+                                                        border-color: nt.kind == "test" ? Theme.on-test-container : Theme.on-homework-container;
+                                                        background: nt.done
+                                                            ? (nt.kind == "test" ? Theme.on-test-container : Theme.on-homework-container)
+                                                            : transparent;
+
+                                                        if nt.done: VecIcon {
+                                                            x: (parent.width - self.width) / 2;
+                                                            y: (parent.height - self.height) / 2;
+                                                            path-data: Icons.check;
+                                                            icon-size: 13px;
+                                                            tint: Theme.surface-lowest;
+                                                        }
+
+                                                        TouchArea {
+                                                            clicked => { root.toggle_task_done(nt.id, !nt.done); }
+                                                        }
+                                                    }
+                                                }
+
+                                                if nt.is_task: VerticalLayout {
+                                                    alignment: center;
+                                                    TagBadge {
+                                                        label: nt.kind == "test" ? "VERIFICA" : "COMPITO";
+                                                        bg: (nt.kind == "test" ? Theme.on-test-container : Theme.on-homework-container).with-alpha(0.16);
+                                                        fg: nt.kind == "test" ? Theme.on-test-container : Theme.on-homework-container;
+                                                    }
+                                                }
+
+                                                Text {
+                                                    horizontal-stretch: 1;
+                                                    text: nt.content;
+                                                    font-size: 12px;
+                                                    font-weight: 500;
+                                                    color: nt.is_task
+                                                        ? (nt.kind == "test" ? Theme.on-test-container : Theme.on-homework-container)
+                                                        : Theme.on-surface-variant;
+                                                    wrap: word-wrap;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Live Bell Countdown Banner (matching DayView.jsx mobile position: below lessons)
                     if show_bell_card: Rectangle {
                         border-radius: 18px;
                         border-width: 1px;
@@ -847,194 +1225,6 @@ export component AppWindow inherits Window {
                                 track-color: bell_kind == "lesson"
                                     ? Theme.on-primary-container.with-alpha(0.18)
                                     : Theme.on-tertiary-container.with-alpha(0.18);
-                            }
-                        }
-                    }
-
-                    if today_lessons.length == 0: EmptyCard {
-                        icon-path: Icons.today;
-                        title: "Nessuna lezione in programma";
-                        subtitle: "Riposati oppure aggiungi materie nella scheda Orario.";
-                    }
-
-                    // Lesson rows matching TodayView/DayView: 44px left hour column + pastel card
-                    for lesson in today_lessons: HorizontalLayout {
-                        spacing: 10px;
-
-                        VerticalLayout {
-                            width: 42px;
-                            padding-top: 12px;
-                            alignment: start;
-                            spacing: 2px;
-                            Text {
-                                text: lesson.hour;
-                                font-size: 17px;
-                                font-weight: 800;
-                                color: lesson.is_current ? Theme.primary : Theme.muted;
-                                horizontal-alignment: center;
-                            }
-                            Text {
-                                text: lesson.time_range;
-                                font-size: 9px;
-                                font-weight: 600;
-                                color: Theme.muted;
-                                horizontal-alignment: center;
-                            }
-                        }
-
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            min-height: 60px;
-                            border-radius: 16px;
-                            border-width: lesson.is_current ? 2px : 0px;
-                            border-color: Theme.primary;
-                            background: lesson.is_free ? Theme.free-container
-                                : lesson.substitute_note != "" ? Theme.warning-container
-                                : lesson.bg_color;
-                            clip: true;
-
-                            // Subtle 4px left accent strip
-                            Rectangle {
-                                x: 0px;
-                                y: 0px;
-                                width: 4px;
-                                height: parent.height;
-                                background: lesson.is_free ? Theme.free
-                                    : lesson.substitute_note != "" ? Theme.warning
-                                    : lesson.fg_color.with-alpha(0.28);
-                            }
-
-                            HorizontalLayout {
-                                padding-left: 16px;
-                                padding-right: 12px;
-                                padding-top: 12px;
-                                padding-bottom: 12px;
-                                spacing: 8px;
-                                alignment: space-between;
-
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    alignment: center;
-                                    spacing: 2px;
-
-                                    HorizontalLayout {
-                                        spacing: 6px;
-                                        alignment: start;
-                                        Text {
-                                            text: lesson.subject;
-                                            font-size: 15px;
-                                            font-weight: 700;
-                                            color: lesson.is_free ? Theme.on-free-container
-                                                : lesson.substitute_note != "" ? Theme.on-warning-container
-                                                : lesson.fg_color;
-                                            wrap: word-wrap;
-                                        }
-                                        if lesson.is_current: TagBadge {
-                                            label: "ORA";
-                                            bg: Theme.primary;
-                                            fg: Theme.on-primary;
-                                            y: (parent.height - self.height) / 2;
-                                        }
-                                    }
-
-                                    if lesson.room != "": Text {
-                                        text: "Aula " + lesson.room;
-                                        font-size: 11.5px;
-                                        color: (lesson.is_free ? Theme.on-free-container : lesson.fg_color).with-alpha(0.8);
-                                    }
-                                    if lesson.substitute_note != "": Text {
-                                        text: lesson.substitute_note;
-                                        font-size: 11.5px;
-                                        font-weight: 700;
-                                        color: Theme.on-warning-container;
-                                        wrap: word-wrap;
-                                    }
-                                }
-
-                                if lesson.tasks_badge != "": Rectangle {
-                                    width: 24px;
-                                    height: 24px;
-                                    border-radius: 12px;
-                                    background: Theme.error-container;
-                                    y: (parent.height - self.height) / 2;
-                                    Text {
-                                        text: lesson.tasks_badge;
-                                        font-size: 11px;
-                                        font-weight: 800;
-                                        color: Theme.on-error-container;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
-
-                            TouchArea {
-                                clicked => {
-                                    root.open_new_task(
-                                        root.today_day_name != "" ? root.today_day_name : root.selected_day,
-                                        lesson.hour,
-                                        lesson.is_free ? "" : lesson.subject
-                                    );
-                                }
-                            }
-                        }
-                    }
-
-                    // Tasks due this day
-                    if today_tasks.length > 0: VerticalLayout {
-                        spacing: 8px;
-                        padding-top: 4px;
-                        SectionEyebrow { text: "COMPITI E VERIFICHE DEL GIORNO"; color: Theme.on-surface-variant; }
-                        for t in today_tasks: Rectangle {
-                            border-radius: 16px;
-                            background: t.kind == "test" ? Theme.test-container : Theme.homework-container;
-                            opacity: t.done ? 0.65 : 1.0;
-
-                            HorizontalLayout {
-                                padding: 12px;
-                                spacing: 10px;
-
-                                // Circular checkbox
-                                Rectangle {
-                                    width: 24px;
-                                    height: 24px;
-                                    border-radius: 12px;
-                                    border-width: 2px;
-                                    border-color: t.kind == "test" ? Theme.on-test-container : Theme.on-homework-container;
-                                    background: t.done
-                                        ? (t.kind == "test" ? Theme.test : Theme.homework)
-                                        : transparent;
-                                    y: (parent.height - self.height) / 2;
-
-                                    if t.done: VecIcon {
-                                        x: (parent.width - self.width) / 2;
-                                        y: (parent.height - self.height) / 2;
-                                        path-data: Icons.check;
-                                        icon-size: 14px;
-                                        tint: Theme.surface-lowest;
-                                    }
-
-                                    TouchArea { clicked => { root.toggle_task_done(t.id, !t.done); } }
-                                }
-
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    spacing: 2px;
-                                    Text {
-                                        text: (t.kind == "test" ? "VERIFICA" : "COMPITO") + (t.subject != "" ? " · " + t.subject : "");
-                                        font-size: 10px;
-                                        font-weight: 700;
-                                        letter-spacing: 0.5px;
-                                        color: t.kind == "test" ? Theme.on-test-container : Theme.on-homework-container;
-                                    }
-                                    Text {
-                                        text: t.content;
-                                        font-size: 14px;
-                                        font-weight: 500;
-                                        color: t.kind == "test" ? Theme.on-test-container : Theme.on-homework-container;
-                                        wrap: word-wrap;
-                                    }
-                                }
                             }
                         }
                     }
@@ -1869,6 +2059,37 @@ export component AppWindow inherits Window {
                         clicked => { root.switch_tab(nav.id); }
                     }
                 }
+            }
+        }
+    }
+
+    // ==================== FLOATING ACTION BUTTON (matches web app lilac FAB) ====================
+    if screen == "main" && active_modal == "" && active_tab == "today": Rectangle {
+        x: parent.width - 68px;
+        y: parent.height - 70px - 68px;
+        width: 52px;
+        height: 52px;
+        border-radius: 16px;
+        background: fab-ta.pressed ? Theme.primary.darker(0.12) : Theme.primary;
+        drop-shadow-blur: 14px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: #00000055;
+
+        VecIcon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            path-data: Icons.add;
+            icon-size: 24px;
+            tint: Theme.on-primary;
+        }
+
+        fab-ta := TouchArea {
+            clicked => {
+                root.open_new_task(
+                    root.today_day_name != "" ? root.today_day_name : root.selected_day,
+                    1,
+                    ""
+                );
             }
         }
     }
