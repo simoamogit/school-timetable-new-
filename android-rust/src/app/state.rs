@@ -20,11 +20,10 @@ use crate::{
 };
 use chrono::{Local, Timelike};
 use slint::{Color, ModelRc, SharedString, VecModel};
-use std::cell::RefCell;
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
-pub type SharedState = Rc<RefCell<AppState>>;
+pub type SharedState = Arc<Mutex<AppState>>;
 
 fn slint_color(hex: &str) -> Color {
     let (r, g, b) = parse_hex_color(hex);

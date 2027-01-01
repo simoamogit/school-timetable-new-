@@ -8,8 +8,7 @@ use crate::core::tasks::{compute_reschedule_target, generate_recurring_dates, ge
 use crate::AppWindow;
 use once_cell::sync::Lazy;
 use slint::{ComponentHandle, Timer, TimerMode};
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::runtime::Runtime;
 
@@ -27,8 +26,10 @@ fn show_toast(ui: &AppWindow, msg: &str, is_error: bool) {
 }
 
 fn spawn_refresh(ui_weak: slint::Weak<AppWindow>, state: SharedState) {
-    let api = state.borrow().api.clone();
-    let username = state.borrow().session.username.clone().unwrap_or_default();
+    let (api, username) = {
+        let st = state.lock().unwrap();
+        (st.api.clone(), st.session.username.clone().unwrap_or_default())
+    };
     if let Some(ui) = ui_weak.upgrade() {
         ui.set_sync_label("Sincronizzazione...".into());
     }
@@ -40,7 +41,7 @@ fn spawn_refresh(ui_weak: slint::Weak<AppWindow>, state: SharedState) {
             match res {
                 Ok(bundle) => {
                     save_cached_bundle(&username, &bundle);
-                    let mut st = state.borrow_mut();
+                    let mut st = state.lock().unwrap();
                     st.bundle = bundle;
                     st.offline_cached = false;
                     st.session.setup_complete = st.bundle.settings.setup_complete;
@@ -55,7 +56,7 @@ fn spawn_refresh(ui_weak: slint::Weak<AppWindow>, state: SharedState) {
                     ui.set_sync_label("".into());
                 }
                 Err(e) => {
-                    let mut st = state.borrow_mut();
+                    let mut st = state.lock().unwrap();
                     st.offline_cached = true;
                     ui.set_offline_cached(true);
                     ui.set_sync_label("Offline".into());
@@ -74,20 +75,20 @@ pub fn wire_app(ui: &AppWindow) {
         .and_then(load_cached_bundle);
     let has_cache = cached.is_some();
     let bundle = cached.unwrap_or_default();
-    let state: SharedState = Rc::new(RefCell::new(AppState::new(session.clone(), bundle, has_cache)));
+    let state: SharedState = Arc::new(Mutex::new(AppState::new(session.clone(), bundle, has_cache)));
 
     // Initial screen from local cache for instant startup
     ui.set_api_url(session.api_url.clone().into());
     ui.set_dark_mode(session.theme != "light");
     if session.token.is_some() {
-        if has_cache && state.borrow().bundle.settings.setup_complete {
+        if has_cache && state.lock().unwrap().bundle.settings.setup_complete {
             ui.set_screen("main".into());
         } else if session.setup_complete {
             ui.set_screen("main".into());
         } else {
             ui.set_screen("setup".into());
         }
-        state.borrow().sync_all_views(ui);
+        state.lock().unwrap().sync_all_views(ui);
         spawn_refresh(ui.as_weak(), state.clone());
     } else {
         ui.set_screen("auth".into());
@@ -101,7 +102,7 @@ pub fn wire_app(ui: &AppWindow) {
         timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
             if let Some(ui) = ui_w.upgrade() {
                 if ui.get_screen().as_str() == "main" && ui.get_active_tab().as_str() == "today" {
-                    st.borrow().sync_bell_only(&ui);
+                    st.lock().unwrap().sync_bell_only(&ui);
                 }
             }
         });
@@ -116,7 +117,7 @@ pub fn wire_app(ui: &AppWindow) {
             let next = if ui.get_dark_mode() { "light" } else { "dark" };
             ui.set_dark_mode(next == "dark");
             let api = {
-                let mut s = st.borrow_mut();
+                let mut s = st.lock().unwrap();
                 s.session.theme = next.to_string();
                 s.bundle.settings.theme = next.to_string();
                 save_session(&s.session);
@@ -152,7 +153,7 @@ pub fn wire_app(ui: &AppWindow) {
             ui.set_auth_error("".into());
             ui.set_busy(true);
             let mut api = {
-                let mut s = st.borrow_mut();
+                let mut s = st.lock().unwrap();
                 s.session.api_url = api_url.trim().to_string();
                 s.api.set_base_url(&api_url);
                 save_session(&s.session);
@@ -173,7 +174,7 @@ pub fn wire_app(ui: &AppWindow) {
                     ui.set_busy(false);
                     match res {
                         Ok(auth) => {
-                            let mut s = st2.borrow_mut();
+                            let mut s = st2.lock().unwrap();
                             s.session.token = Some(auth.token.clone());
                             s.session.username = Some(auth.username.clone());
                             s.session.setup_complete = auth.setup_complete;
@@ -218,7 +219,7 @@ pub fn wire_app(ui: &AppWindow) {
             }
             let hours = ui.get_setup_hours().clamp(3, 10);
             ui.set_busy(true);
-            let api = st.borrow().api.clone();
+            let api = st.lock().unwrap().api.clone();
             let ui_w2 = ui_w.clone();
             let st2 = st.clone();
             RT.spawn(async move {
@@ -229,7 +230,7 @@ pub fn wire_app(ui: &AppWindow) {
                     match res {
                         Ok(()) => {
                             {
-                                let mut s = st2.borrow_mut();
+                                let mut s = st2.lock().unwrap();
                                 s.bundle.settings.school_days = days.clone();
                                 s.bundle.settings.hours_per_day = hours;
                                 s.bundle.settings.setup_complete = true;
@@ -265,8 +266,8 @@ pub fn wire_app(ui: &AppWindow) {
         let st = state.clone();
         ui.on_switch_today_mode(move |mode| {
             if let Some(ui) = ui_w.upgrade() {
-                st.borrow_mut().today_mode = mode.to_string();
-                st.borrow().sync_today_view(&ui);
+                st.lock().unwrap().today_mode = mode.to_string();
+                st.lock().unwrap().sync_today_view(&ui);
             }
         });
     }
@@ -275,9 +276,9 @@ pub fn wire_app(ui: &AppWindow) {
         let st = state.clone();
         ui.on_select_day(move |day| {
             if let Some(ui) = ui_w.upgrade() {
-                st.borrow_mut().selected_day = day.to_string();
+                st.lock().unwrap().selected_day = day.to_string();
                 ui.set_selected_day(day);
-                st.borrow().sync_timetable_view(&ui);
+                st.lock().unwrap().sync_timetable_view(&ui);
             }
         });
     }
@@ -288,7 +289,7 @@ pub fn wire_app(ui: &AppWindow) {
         let st = state.clone();
         ui.on_open_slot_editor(move |day, hour| {
             let Some(ui) = ui_w.upgrade() else { return };
-            let s = st.borrow();
+            let s = st.lock().unwrap();
             ui.set_slot_day(day.clone());
             ui.set_slot_hour(hour);
             if let Some(slot) = s.bundle.slots.iter().find(|sl| sl.day == day.as_str() && sl.hour == hour) {
@@ -320,7 +321,7 @@ pub fn wire_app(ui: &AppWindow) {
                 show_toast(&ui, "Inserisci il nome della materia.", true);
                 return;
             }
-            let api = st.borrow().api.clone();
+            let api = st.lock().unwrap().api.clone();
             let ui_w2 = ui_w.clone();
             let st2 = st.clone();
             ui.set_active_modal("".into());
@@ -346,7 +347,7 @@ pub fn wire_app(ui: &AppWindow) {
             let Some(ui) = ui_w.upgrade() else { return };
             let day = ui.get_slot_day().to_string();
             let hour = ui.get_slot_hour();
-            let api = st.borrow().api.clone();
+            let api = st.lock().unwrap().api.clone();
             let ui_w2 = ui_w.clone();
             let st2 = st.clone();
             ui.set_active_modal("".into());
@@ -372,8 +373,8 @@ pub fn wire_app(ui: &AppWindow) {
         let st = state.clone();
         ui.on_set_task_filter(move |f| {
             if let Some(ui) = ui_w.upgrade() {
-                st.borrow_mut().task_filter = f.to_string();
-                st.borrow().sync_tasks_view(&ui);
+                st.lock().unwrap().task_filter = f.to_string();
+                st.lock().unwrap().sync_tasks_view(&ui);
             }
         });
     }
@@ -396,7 +397,7 @@ pub fn wire_app(ui: &AppWindow) {
         let st = state.clone();
         ui.on_open_edit_task(move |id| {
             let Some(ui) = ui_w.upgrade() else { return };
-            let s = st.borrow();
+            let s = st.lock().unwrap();
             if let Some(t) = s.bundle.notes.iter().find(|n| n.id == id as i64) {
                 ui.set_task_edit_id(id);
                 ui.set_task_form_kind(t.kind.clone().into());
@@ -426,7 +427,7 @@ pub fn wire_app(ui: &AppWindow) {
                 return;
             }
             let (api, slots, hidden, school_days) = {
-                let s = st.borrow();
+                let s = st.lock().unwrap();
                 (
                     s.api.clone(),
                     s.bundle.slots.clone(),
@@ -503,7 +504,7 @@ pub fn wire_app(ui: &AppWindow) {
         ui.on_toggle_task_done(move |id, done| {
             let Some(ui) = ui_w.upgrade() else { return };
             let api = {
-                let mut s = st.borrow_mut();
+                let mut s = st.lock().unwrap();
                 if let Some(n) = s.bundle.notes.iter_mut().find(|x| x.id == id as i64) {
                     n.done = done;
                 }
@@ -531,7 +532,7 @@ pub fn wire_app(ui: &AppWindow) {
         ui.on_postpone_task(move |id, mode| {
             let Some(ui) = ui_w.upgrade() else { return };
             let (api, target, content, kind) = {
-                let s = st.borrow();
+                let s = st.lock().unwrap();
                 let Some(t) = s.bundle.notes.iter().find(|n| n.id == id as i64) else { return };
                 let Some(tgt) = compute_reschedule_target(
                     t,
@@ -575,7 +576,7 @@ pub fn wire_app(ui: &AppWindow) {
         let st = state.clone();
         ui.on_delete_task(move |id| {
             let Some(ui) = ui_w.upgrade() else { return };
-            let api = st.borrow().api.clone();
+            let api = st.lock().unwrap().api.clone();
             let ui_w2 = ui_w.clone();
             let st2 = st.clone();
             RT.spawn(async move {
@@ -601,7 +602,7 @@ pub fn wire_app(ui: &AppWindow) {
         ui.on_open_copy_modal(move || {
             let Some(ui) = ui_w.upgrade() else { return };
             {
-                let mut s = st.borrow_mut();
+                let mut s = st.lock().unwrap();
                 s.copy_selected_ids = s
                     .bundle
                     .notes
@@ -619,7 +620,7 @@ pub fn wire_app(ui: &AppWindow) {
         let st = state.clone();
         ui.on_toggle_copy_task(move |id| {
             let Some(ui) = ui_w.upgrade() else { return };
-            let mut s = st.borrow_mut();
+            let mut s = st.lock().unwrap();
             let key = id as i64;
             if !s.copy_selected_ids.remove(&key) {
                 s.copy_selected_ids.insert(key);
@@ -632,7 +633,7 @@ pub fn wire_app(ui: &AppWindow) {
         let st = state.clone();
         ui.on_copy_select_all(move |select_all| {
             let Some(ui) = ui_w.upgrade() else { return };
-            let mut s = st.borrow_mut();
+            let mut s = st.lock().unwrap();
             if select_all {
                 s.copy_selected_ids = s
                     .bundle
@@ -652,7 +653,7 @@ pub fn wire_app(ui: &AppWindow) {
         let st = state.clone();
         ui.on_update_copy_options(move |group_by, inc_header, inc_att| {
             let Some(ui) = ui_w.upgrade() else { return };
-            let mut s = st.borrow_mut();
+            let mut s = st.lock().unwrap();
             s.copy_group_by = group_by.to_string();
             s.copy_include_header = inc_header;
             s.copy_include_attachments = inc_att;
@@ -681,7 +682,7 @@ pub fn wire_app(ui: &AppWindow) {
         let st = state.clone();
         ui.on_switch_backpack_mode(move |m| {
             if let Some(ui) = ui_w.upgrade() {
-                st.borrow_mut().backpack_mode = m.to_string();
+                st.lock().unwrap().backpack_mode = m.to_string();
                 ui.set_backpack_mode(m);
             }
         });
@@ -693,7 +694,7 @@ pub fn wire_app(ui: &AppWindow) {
             let Some(ui) = ui_w.upgrade() else { return };
             let target_iso = to_iso(add_days(today_local(), 1));
             let api = {
-                let mut s = st.borrow_mut();
+                let mut s = st.lock().unwrap();
                 if let Some(p) = s
                     .bundle
                     .packed_items
@@ -740,7 +741,7 @@ pub fn wire_app(ui: &AppWindow) {
                 show_toast(&ui, "Inserisci materia e materiale.", true);
                 return;
             }
-            let api = st.borrow().api.clone();
+            let api = st.lock().unwrap().api.clone();
             let ui_w2 = ui_w.clone();
             let st2 = st.clone();
             ui.set_active_modal("".into());
@@ -765,7 +766,7 @@ pub fn wire_app(ui: &AppWindow) {
         let st = state.clone();
         ui.on_delete_material(move |id| {
             let Some(ui) = ui_w.upgrade() else { return };
-            let api = st.borrow().api.clone();
+            let api = st.lock().unwrap().api.clone();
             let ui_w2 = ui_w.clone();
             let st2 = st.clone();
             RT.spawn(async move {
@@ -790,7 +791,7 @@ pub fn wire_app(ui: &AppWindow) {
         let st = state.clone();
         ui.on_switch_grades_section(move |sec| {
             if let Some(ui) = ui_w.upgrade() {
-                st.borrow_mut().grades_section = sec.to_string();
+                st.lock().unwrap().grades_section = sec.to_string();
                 ui.set_grades_section(sec);
             }
         });
@@ -800,9 +801,9 @@ pub fn wire_app(ui: &AppWindow) {
         let st = state.clone();
         ui.on_select_period(move |p| {
             if let Some(ui) = ui_w.upgrade() {
-                st.borrow_mut().selected_period = p;
+                st.lock().unwrap().selected_period = p;
                 ui.set_selected_period(p);
-                st.borrow().sync_grades_view(&ui);
+                st.lock().unwrap().sync_grades_view(&ui);
             }
         });
     }
@@ -825,7 +826,7 @@ pub fn wire_app(ui: &AppWindow) {
         let st = state.clone();
         ui.on_open_grade_from_test(move |task_id| {
             let Some(ui) = ui_w.upgrade() else { return };
-            let s = st.borrow();
+            let s = st.lock().unwrap();
             if let Some(t) = s.bundle.notes.iter().find(|n| n.id == task_id as i64) {
                 ui.set_grade_form_subject(get_note_subject(t, &s.bundle.slots).into());
                 ui.set_grade_form_value("".into());
@@ -864,7 +865,7 @@ pub fn wire_app(ui: &AppWindow) {
                 show_toast(&ui, "Inserisci la materia.", true);
                 return;
             }
-            let api = st.borrow().api.clone();
+            let api = st.lock().unwrap().api.clone();
             let ui_w2 = ui_w.clone();
             let st2 = st.clone();
             ui.set_active_modal("".into());
@@ -889,7 +890,7 @@ pub fn wire_app(ui: &AppWindow) {
         let st = state.clone();
         ui.on_delete_grade(move |id| {
             let Some(ui) = ui_w.upgrade() else { return };
-            let api = st.borrow().api.clone();
+            let api = st.lock().unwrap().api.clone();
             let ui_w2 = ui_w.clone();
             let st2 = st.clone();
             RT.spawn(async move {
@@ -931,7 +932,7 @@ pub fn wire_app(ui: &AppWindow) {
             let subj = ui.get_absence_form_subject().trim().to_string();
             let justified = ui.get_absence_form_justified();
             let note = ui.get_absence_form_note().trim().to_string();
-            let api = st.borrow().api.clone();
+            let api = st.lock().unwrap().api.clone();
             let ui_w2 = ui_w.clone();
             let st2 = st.clone();
             ui.set_active_modal("".into());
@@ -957,7 +958,7 @@ pub fn wire_app(ui: &AppWindow) {
         ui.on_toggle_absence_justified(move |id, justified| {
             let Some(ui) = ui_w.upgrade() else { return };
             let (api, item) = {
-                let mut s = st.borrow_mut();
+                let mut s = st.lock().unwrap();
                 let found = s.bundle.absences.iter_mut().find(|a| a.id == id as i64).map(|a| {
                     a.justified = justified;
                     a.clone()
@@ -979,7 +980,7 @@ pub fn wire_app(ui: &AppWindow) {
         let st = state.clone();
         ui.on_delete_absence(move |id| {
             let Some(ui) = ui_w.upgrade() else { return };
-            let api = st.borrow().api.clone();
+            let api = st.lock().unwrap().api.clone();
             let ui_w2 = ui_w.clone();
             let st2 = st.clone();
             RT.spawn(async move {
@@ -1004,7 +1005,7 @@ pub fn wire_app(ui: &AppWindow) {
         let st = state.clone();
         ui.on_open_ai_modal(move || {
             let Some(ui) = ui_w.upgrade() else { return };
-            st.borrow().sync_ai_view(&ui);
+            st.lock().unwrap().sync_ai_view(&ui);
             ui.set_active_modal("ai".into());
         });
     }
@@ -1020,7 +1021,7 @@ pub fn wire_app(ui: &AppWindow) {
             ui.set_ai_input("".into());
             ui.set_ai_loading(true);
             let (api, history) = {
-                let mut s = st.borrow_mut();
+                let mut s = st.lock().unwrap();
                 let prev = s.ai_history.clone();
                 s.ai_history.push(AiMessage { role: "user".into(), text: msg.clone() });
                 s.ai_actions.push(String::new());
@@ -1034,7 +1035,7 @@ pub fn wire_app(ui: &AppWindow) {
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = ui_w2.upgrade() else { return };
                     ui.set_ai_loading(false);
-                    let mut s = st2.borrow_mut();
+                    let mut s = st2.lock().unwrap();
                     match res {
                         Ok(resp) => {
                             s.ai_history.push(AiMessage { role: "assistant".into(), text: resp.reply });
@@ -1067,7 +1068,7 @@ pub fn wire_app(ui: &AppWindow) {
         ui.on_undo_ai_change(move || {
             let Some(ui) = ui_w.upgrade() else { return };
             let (api, snap_opt) = {
-                let s = st.borrow();
+                let s = st.lock().unwrap();
                 (s.api.clone(), s.ai_undo_snapshot.clone())
             };
             let Some(snap) = snap_opt else { return };
@@ -1081,7 +1082,7 @@ pub fn wire_app(ui: &AppWindow) {
                     ui.set_ai_loading(false);
                     match res {
                         Ok(bundle) => {
-                            let mut s = st2.borrow_mut();
+                            let mut s = st2.lock().unwrap();
                             s.bundle = bundle;
                             s.ai_undo_snapshot = None;
                             if let Some(u) = s.session.username.clone() {
@@ -1117,7 +1118,7 @@ pub fn wire_app(ui: &AppWindow) {
                 return;
             }
             {
-                let mut s = st.borrow_mut();
+                let mut s = st.lock().unwrap();
                 s.session.api_url = url.clone();
                 s.api.set_base_url(&url);
                 save_session(&s.session);
@@ -1138,7 +1139,7 @@ pub fn wire_app(ui: &AppWindow) {
         let st = state.clone();
         ui.on_logout(move || {
             let Some(ui) = ui_w.upgrade() else { return };
-            let mut s = st.borrow_mut();
+            let mut s = st.lock().unwrap();
             if let Some(u) = s.session.username.clone() {
                 clear_cached_bundle(&u);
             }
