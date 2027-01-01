@@ -97,7 +97,21 @@ impl AppState {
     }
 
     pub fn sync_all_views(&self, ui: &AppWindow) {
-        ui.set_username(self.session.username.clone().unwrap_or_default().into());
+        let uname = self.session.username.clone().unwrap_or_default();
+        ui.set_username(uname.clone().into());
+        let initial = uname
+            .trim()
+            .chars()
+            .next()
+            .map(|c| c.to_uppercase().to_string())
+            .unwrap_or_else(|| "?".to_string());
+        ui.set_user_initial(initial.into());
+        let av_hex = if self.bundle.settings.avatar_color.trim().is_empty() {
+            "#6200A9"
+        } else {
+            self.bundle.settings.avatar_color.trim()
+        };
+        ui.set_avatar_color(slint_color(av_hex));
         ui.set_api_url(self.session.api_url.clone().into());
         ui.set_dark_mode(self.session.theme != "light");
         ui.set_offline_cached(self.offline_cached);
@@ -162,6 +176,7 @@ impl AppState {
                 remaining_sec,
             }) => {
                 ui.set_show_bell_card(true);
+                ui.set_bell_kind("idle".into());
                 ui.set_bell_badge("PRIMA DELL'INIZIO".into());
                 ui.set_bell_title(
                     format!("{}ª ora inizia alle {}", next_hour, next_bell_time).into(),
@@ -184,6 +199,7 @@ impl AppState {
                     .map(|s| s.subject.as_str())
                     .unwrap_or("Lezione in corso");
                 ui.set_show_bell_card(true);
+                ui.set_bell_kind("lesson".into());
                 ui.set_bell_badge(format!("{}ª ORA IN CORSO", current_hour).into());
                 ui.set_bell_title(format!("{} ({} – {})", subj, start, end).into());
                 ui.set_bell_countdown(format_countdown(remaining_sec).into());
@@ -198,6 +214,7 @@ impl AppState {
                 progress,
             }) => {
                 ui.set_show_bell_card(true);
+                ui.set_bell_kind("break".into());
                 ui.set_bell_badge(
                     (if is_long_break {
                         "INTERVALLO"
@@ -214,6 +231,7 @@ impl AppState {
             }
             Some(LiveBellStatus::AfterSchool { last_bell_time }) => {
                 ui.set_show_bell_card(true);
+                ui.set_bell_kind("idle".into());
                 ui.set_bell_badge("FINE LEZIONI".into());
                 ui.set_bell_title(format!("Ultima campanella alle {}", last_bell_time).into());
                 ui.set_bell_countdown("Fine".into());
@@ -221,6 +239,7 @@ impl AppState {
             }
             Some(LiveBellStatus::NoLessons) => {
                 ui.set_show_bell_card(true);
+                ui.set_bell_kind("idle".into());
                 ui.set_bell_badge("NESSUNA LEZIONE".into());
                 ui.set_bell_title("Tutte le ore odierne risultano sospese.".into());
                 ui.set_bell_countdown("—".into());
@@ -232,6 +251,13 @@ impl AppState {
 
     pub fn sync_today_view(&self, ui: &AppWindow) {
         let (date_iso, day_name, is_today) = self.active_today_target();
+        let eyebrow = format!(
+            "{} · {}",
+            if is_today { "OGGI" } else { "DOMANI" },
+            format_readable_it(&date_iso).to_uppercase()
+        );
+        ui.set_today_eyebrow(eyebrow.into());
+        ui.set_today_day_name(day_name.clone().into());
         let heading = format!(
             "{} — {}",
             if is_today { "Oggi" } else { "Domani" },
@@ -435,12 +461,27 @@ impl AppState {
             .map(|a| a.filename.as_str())
             .collect();
         let is_overdue = !n.done && !date_str.is_empty() && date_str.as_str() < t_iso;
+        let subject_color_hex = self
+            .bundle
+            .slots
+            .iter()
+            .find(|s| {
+                if !subj.is_empty() && !s.subject.is_empty() {
+                    s.subject.eq_ignore_ascii_case(&subj)
+                } else {
+                    s.day == n.day && s.hour == n.hour
+                }
+            })
+            .map(|s| s.color.as_str())
+            .filter(|c| !c.trim().is_empty())
+            .unwrap_or("#DCE1FF");
 
         TaskRow {
             id: n.id as i32,
             day: n.day.clone().into(),
             hour: n.hour,
             subject: subj.into(),
+            subject_color: slint_color(subject_color_hex),
             content: n.content.clone().into(),
             note_date: date_str.into(),
             date_label: date_label.into(),
@@ -455,6 +496,12 @@ impl AppState {
         let t_iso = today_iso();
         let tm_iso = tomorrow_iso();
         let summary = summarize_tasks(&self.bundle.notes, &t_iso, &tm_iso);
+        let urgent_count = summary.overdue_count + summary.due_today_count + summary.due_tomorrow_count;
+        ui.set_tasks_urgent_count(urgent_count as i32);
+        ui.set_tasks_overdue_count(summary.overdue_count as i32);
+        ui.set_tasks_todo_count(summary.todo_count as i32);
+        ui.set_tasks_tests_count(summary.tests_count as i32);
+        ui.set_tasks_done_count(summary.done_count as i32);
         ui.set_task_summary_label(
             format!(
                 "{} da fare ({} compiti, {} verifiche) · {} completati",
@@ -549,8 +596,16 @@ impl AppState {
         );
 
         let packed_count = list.items.iter().filter(|i| i.packed).count();
+        let total_items = list.items.len();
+        let progress = if total_items == 0 {
+            0.0
+        } else {
+            (packed_count as f32 / total_items as f32).clamp(0.0, 1.0)
+        };
         ui.set_backpack_date_label(format!("Domani ({})", format_readable_it(&target_iso)).into());
-        ui.set_backpack_progress_label(format!("{}/{} pronti", packed_count, list.items.len()).into());
+        ui.set_backpack_progress_label(format!("{}/{} pronti", packed_count, total_items).into());
+        ui.set_backpack_progress(progress);
+        ui.set_backpack_all_packed(total_items > 0 && packed_count >= total_items);
 
         let pack_rows: Vec<PackingRow> = list
             .items
@@ -622,6 +677,12 @@ impl AppState {
             .cloned()
             .collect();
 
+        let period_label = match self.selected_period {
+            1 => "1° Periodo",
+            2 => "2° Periodo",
+            _ => "Intero anno",
+        };
+        ui.set_grades_period_label(period_label.into());
         let stats = compute_weighted_average(&filtered_grades);
         ui.set_overall_avg_label(format_average(stats.average).into());
         ui.set_overall_avg_passing(stats.average.map(|a| a >= 6.0).unwrap_or(true));
@@ -629,6 +690,11 @@ impl AppState {
 
         let summaries =
             summarize_grades_by_subject(&self.bundle.grades, &self.bundle.slots, self.selected_period);
+        let failing_count = summaries
+            .iter()
+            .filter(|s| s.count > 0 && s.average.unwrap_or(6.0) < 6.0)
+            .count();
+        ui.set_grades_failing_count(failing_count as i32);
         let sg_rows: Vec<SubjectGradeRow> = summaries
             .into_iter()
             .map(|s| {
@@ -675,6 +741,9 @@ impl AppState {
         ui.set_grades_entries(ModelRc::new(VecModel::from(entry_rows)));
 
         let ab_sum = summarize_absences(&self.bundle.absences, self.bundle.settings.max_absences);
+        ui.set_absence_days_short(format!("{}", ab_sum.total_absence_days).into());
+        ui.set_absence_remaining_short(format!("{} gg", ab_sum.remaining_days).into());
+        ui.set_absence_percent_used((ab_sum.percent_used as f32 / 100.0).clamp(0.0, 1.0));
         ui.set_absence_stats_label(
             format!(
                 "{} assenze ({}h) · {} ritardi · {} uscite",

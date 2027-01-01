@@ -1,35 +1,59 @@
 import { Theme } from "theme.slint";
+import { VecIcon, Icons } from "icons.slint";
 
 export component PillButton inherits Rectangle {
     in property <string> label;
+    in property <string> icon-path: "";
     in property <bool> primary: true;
     in property <bool> danger: false;
+    in property <bool> tonal: false;
     in property <bool> ghost: false;
     in property <bool> enabled: true;
+    in property <length> btn-height: 44px;
     callback clicked();
 
-    height: 44px;
-    min-width: 84px;
-    border-radius: 22px;
+    height: btn-height;
+    min-width: 72px;
+    border-radius: btn-height / 2;
     border-width: ghost ? 1px : 0px;
     border-color: Theme.outline-variant;
     background: !enabled ? Theme.surface-highest
-        : danger ? Theme.error-container
-        : ghost ? transparent
+        : danger ? (ta.pressed ? Theme.error-container.darker(0.1) : Theme.error-container)
+        : ghost ? (ta.pressed ? Theme.surface-high : transparent)
+        : tonal ? (ta.pressed ? Theme.surface-highest : Theme.secondary-container)
         : primary ? (ta.pressed ? Theme.primary.darker(0.12) : Theme.primary)
         : (ta.pressed ? Theme.surface-highest : Theme.secondary-container);
 
+    animate background { duration: 120ms; }
+
     HorizontalLayout {
-        padding-left: 18px;
-        padding-right: 18px;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 7px;
         alignment: center;
+
+        if icon-path != "": VerticalLayout {
+            alignment: center;
+            VecIcon {
+                path-data: icon-path;
+                icon-size: 17px;
+                tint: !enabled ? Theme.muted
+                    : danger ? Theme.on-error-container
+                    : ghost ? Theme.primary
+                    : tonal ? Theme.on-secondary-container
+                    : primary ? Theme.on-primary
+                    : Theme.on-secondary-container;
+            }
+        }
+
         Text {
             text: label;
-            font-size: 14px;
+            font-size: 13.5px;
             font-weight: 600;
             color: !enabled ? Theme.muted
                 : danger ? Theme.on-error-container
                 : ghost ? Theme.primary
+                : tonal ? Theme.on-secondary-container
                 : primary ? Theme.on-primary
                 : Theme.on-secondary-container;
             vertical-alignment: center;
@@ -43,27 +67,132 @@ export component PillButton inherits Rectangle {
     }
 }
 
+export component IconButton inherits Rectangle {
+    in property <string> icon-path;
+    in property <color> tint: Theme.on-surface-variant;
+    in property <color> bg: transparent;
+    in property <length> size: 38px;
+    in property <length> icon-size: 20px;
+    in property <bool> outlined: false;
+    callback clicked();
+
+    width: size;
+    height: size;
+    border-radius: size / 2;
+    border-width: outlined ? 1px : 0px;
+    border-color: Theme.divider;
+    background: ta.pressed ? Theme.surface-highest : bg;
+
+    animate background { duration: 100ms; }
+
+    VecIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        path-data: root.icon-path;
+        icon-size: root.icon-size;
+        tint: root.tint;
+    }
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
 export component SmallActionButton inherits Rectangle {
     in property <string> label;
+    in property <string> icon-path: "";
     in property <bool> danger: false;
+    in property <bool> tonal: false;
     callback clicked();
 
     height: 30px;
     border-radius: 15px;
-    background: danger ? Theme.error-container : Theme.surface-high;
-    border-width: 1px;
-    border-color: danger ? Theme.error : Theme.outline-variant;
+    background: danger ? (ta.pressed ? Theme.error-container.darker(0.1) : Theme.error-container)
+        : tonal ? (ta.pressed ? Theme.primary-container.darker(0.1) : Theme.primary-container)
+        : (ta.pressed ? Theme.surface-highest : Theme.surface-high);
+    border-width: 0px;
+
+    animate background { duration: 100ms; }
 
     HorizontalLayout {
         padding-left: 10px;
         padding-right: 10px;
+        spacing: 4px;
         alignment: center;
+
+        if icon-path != "": VerticalLayout {
+            alignment: center;
+            VecIcon {
+                path-data: icon-path;
+                icon-size: 14px;
+                tint: danger ? Theme.on-error-container
+                    : tonal ? Theme.on-primary-container
+                    : Theme.on-surface;
+            }
+        }
+
+        if label != "": Text {
+            text: label;
+            font-size: 11.5px;
+            font-weight: 600;
+            color: danger ? Theme.on-error-container
+                : tonal ? Theme.on-primary-container
+                : Theme.on-surface;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SegmentedTrack inherits Rectangle {
+    height: 44px;
+    border-radius: 22px;
+    background: Theme.surface-highest;
+    HorizontalLayout {
+        padding: 4px;
+        spacing: 3px;
+        @children
+    }
+}
+
+export component SegmentedItem inherits Rectangle {
+    in property <string> label;
+    in property <string> icon-path: "";
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: 36px;
+    border-radius: 18px;
+    background: selected ? Theme.surface-lowest : transparent;
+    horizontal-stretch: 1;
+
+    animate background { duration: 140ms; }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 5px;
+        alignment: center;
+
+        if icon-path != "": VerticalLayout {
+            alignment: center;
+            VecIcon {
+                path-data: icon-path;
+                icon-size: 15px;
+                tint: selected ? Theme.primary : Theme.on-surface-variant;
+            }
+        }
+
         Text {
             text: label;
-            font-size: 11px;
-            font-weight: 600;
-            color: danger ? Theme.on-error-container : Theme.on-surface;
+            font-size: 12.5px;
+            font-weight: selected ? 700 : 500;
+            color: selected ? Theme.primary : Theme.on-surface-variant;
             vertical-alignment: center;
+            horizontal-alignment: center;
         }
     }
 
@@ -80,8 +209,10 @@ export component FilterChip inherits Rectangle {
     height: 34px;
     border-radius: 17px;
     border-width: 1px;
-    border-color: selected ? Theme.primary : Theme.outline-variant;
+    border-color: selected ? Theme.primary : Theme.divider;
     background: selected ? Theme.primary-container : Theme.surface-lowest;
+
+    animate background { duration: 120ms; }
 
     HorizontalLayout {
         padding-left: 13px;
@@ -93,6 +224,7 @@ export component FilterChip inherits Rectangle {
             font-weight: selected ? 700 : 500;
             color: selected ? Theme.on-primary-container : Theme.on-surface-variant;
             vertical-alignment: center;
+            horizontal-alignment: center;
         }
     }
 
@@ -113,32 +245,35 @@ export component NativeInput inherits VerticalLayout {
     if label != "": Text {
         text: label;
         font-size: 11px;
-        font-weight: 600;
+        font-weight: 700;
         color: Theme.on-surface-variant;
+        letter-spacing: 0.4px;
     }
 
     Rectangle {
-        height: multiline ? 88px : 44px;
-        border-radius: 12px;
+        height: multiline ? 90px : 46px;
+        border-radius: 14px;
         border-width: input.has-focus ? 1.5px : 1px;
         border-color: input.has-focus ? Theme.primary : Theme.outline-variant;
         background: Theme.surface-lowest;
 
         if text == "" && placeholder != "": Text {
-            x: 12px;
-            y: multiline ? 10px : 0px;
-            height: parent.height;
+            x: 14px;
+            y: multiline ? 12px : 0px;
+            height: multiline ? parent.height - 24px : parent.height;
+            width: parent.width - 28px;
             text: placeholder;
             font-size: 14px;
             color: Theme.muted;
             vertical-alignment: multiline ? top : center;
+            wrap: word-wrap;
         }
 
         input := TextInput {
-            x: 12px;
-            y: multiline ? 8px : 0px;
-            width: parent.width - 24px;
-            height: multiline ? parent.height - 16px : parent.height;
+            x: 14px;
+            y: multiline ? 10px : 0px;
+            width: parent.width - 28px;
+            height: multiline ? parent.height - 20px : parent.height;
             text <=> root.text;
             font-size: 14px;
             color: Theme.on-surface;
@@ -154,19 +289,21 @@ export component TagBadge inherits Rectangle {
     in property <string> label;
     in property <color> bg: Theme.surface-highest;
     in property <color> fg: Theme.on-surface-variant;
+    in property <bool> pill: true;
 
     height: 20px;
-    border-radius: 6px;
+    border-radius: pill ? 10px : 6px;
     background: bg;
 
     HorizontalLayout {
-        padding-left: 7px;
-        padding-right: 7px;
+        padding-left: 8px;
+        padding-right: 8px;
         alignment: center;
         Text {
             text: label;
-            font-size: 10px;
+            font-size: 9.5px;
             font-weight: 700;
+            letter-spacing: 0.4px;
             color: fg;
             vertical-alignment: center;
         }
@@ -174,29 +311,46 @@ export component TagBadge inherits Rectangle {
 }
 
 export component EmptyCard inherits Rectangle {
+    in property <string> icon-path: "";
     in property <string> title;
     in property <string> subtitle;
 
-    border-radius: 16px;
+    border-radius: 20px;
     border-width: 1px;
-    border-color: Theme.outline-variant;
+    border-color: Theme.divider;
     background: Theme.surface-low;
 
     VerticalLayout {
-        padding: 20px;
-        spacing: 4px;
+        padding: 24px;
+        spacing: 8px;
         alignment: center;
+
+        if icon-path != "": Rectangle {
+            width: 44px;
+            height: 44px;
+            border-radius: 22px;
+            background: Theme.surface-container;
+            x: (parent.width - self.width) / 2;
+            VecIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                path-data: root.icon-path;
+                icon-size: 22px;
+                tint: Theme.primary;
+            }
+        }
+
         Text {
             text: title;
-            font-size: 14px;
-            font-weight: 600;
+            font-size: 14.5px;
+            font-weight: 700;
             color: Theme.on-surface;
             horizontal-alignment: center;
             wrap: word-wrap;
         }
         if subtitle != "": Text {
             text: subtitle;
-            font-size: 12px;
+            font-size: 12.5px;
             color: Theme.muted;
             horizontal-alignment: center;
             wrap: word-wrap;
@@ -208,35 +362,40 @@ export component CheckBoxRow inherits Rectangle {
     in property <bool> checked: false;
     in property <string> title;
     in property <string> subtitle;
+    in property <bool> has-dot: false;
+    in property <color> dot-color: Theme.primary;
     callback toggled();
 
-    min-height: 46px;
-    border-radius: 12px;
+    min-height: 52px;
+    border-radius: 16px;
     border-width: 1px;
-    border-color: checked ? Theme.primary : Theme.outline-variant;
-    background: checked ? Theme.primary-container : Theme.surface-low;
+    border-color: checked ? Theme.primary.with-alpha(0.35) : Theme.divider;
+    background: checked ? Theme.primary-container.with-alpha(0.65) : Theme.surface-lowest;
 
     HorizontalLayout {
-        padding: 10px;
-        spacing: 10px;
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 12px;
         alignment: start;
 
+        // Circular M3 checkbox matching web app .task-check
         Rectangle {
-            width: 22px;
-            height: 22px;
-            border-radius: 6px;
+            width: 24px;
+            height: 24px;
+            border-radius: 12px;
             border-width: 2px;
             border-color: checked ? Theme.primary : Theme.outline;
             background: checked ? Theme.primary : transparent;
             y: (parent.height - self.height) / 2;
 
-            if checked: Text {
-                text: "✓";
-                font-size: 13px;
-                font-weight: 700;
-                color: Theme.on-primary;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            if checked: VecIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                path-data: Icons.check;
+                icon-size: 15px;
+                tint: Theme.on-primary;
             }
         }
 
@@ -246,21 +405,145 @@ export component CheckBoxRow inherits Rectangle {
             spacing: 2px;
             Text {
                 text: title;
-                font-size: 13px;
+                font-size: 14px;
                 font-weight: 600;
                 color: checked ? Theme.on-primary-container : Theme.on-surface;
                 wrap: word-wrap;
             }
-            if subtitle != "": Text {
-                text: subtitle;
-                font-size: 11px;
-                color: checked ? Theme.on-primary-container : Theme.muted;
-                wrap: word-wrap;
+            if subtitle != "": HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                if has-dot: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: dot-color;
+                    }
+                }
+                Text {
+                    text: subtitle;
+                    font-size: 11.5px;
+                    color: checked ? Theme.on-primary-container : Theme.muted;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
             }
         }
     }
 
     TouchArea {
         clicked => { root.toggled(); }
+    }
+}
+
+export component KpiCard inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <string> sub: "";
+    in property <string> icon-path: "";
+    in property <color> value-color: Theme.primary;
+
+    border-radius: 18px;
+    border-width: 1px;
+    border-color: Theme.divider;
+    background: Theme.surface-lowest;
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 6px;
+        HorizontalLayout {
+            alignment: space-between;
+            Text {
+                text: label;
+                font-size: 11.5px;
+                font-weight: 600;
+                color: Theme.on-surface-variant;
+                vertical-alignment: center;
+            }
+            if icon-path != "": VecIcon {
+                path-data: icon-path;
+                icon-size: 17px;
+                tint: value-color.with-alpha(0.85);
+            }
+        }
+        Text {
+            text: value;
+            font-size: 26px;
+            font-weight: 800;
+            color: value-color;
+        }
+        if sub != "": Text {
+            text: sub;
+            font-size: 11px;
+            color: Theme.muted;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component ProgressBar inherits Rectangle {
+    in property <float> progress: 0.0;
+    in property <color> track-color: Theme.on-primary-container.with-alpha(0.18);
+    in property <color> fill-color: Theme.primary;
+    in property <length> bar-height: 6px;
+
+    height: bar-height;
+    border-radius: bar-height / 2;
+    background: track-color;
+    clip: true;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        height: bar-height;
+        width: parent.width * max(0.0, min(1.0, root.progress));
+        border-radius: bar-height / 2;
+        background: root.fill-color;
+        animate width { duration: 280ms; }
+    }
+}
+
+export component SectionEyebrow inherits Text {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 1.0px;
+    color: Theme.primary;
+}
+
+export component DayTile inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 44px;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: active ? Theme.primary : Theme.outline-variant;
+    background: active ? Theme.primary-container : Theme.surface-low;
+
+    HorizontalLayout {
+        spacing: 4px;
+        alignment: center;
+        if active: VerticalLayout {
+            alignment: center;
+            VecIcon {
+                path-data: Icons.check;
+                icon-size: 15px;
+                tint: Theme.on-primary-container;
+            }
+        }
+        Text {
+            text: label;
+            font-size: 13px;
+            font-weight: active ? 700 : 500;
+            color: active ? Theme.on-primary-container : Theme.on-surface-variant;
+            vertical-alignment: center;
+        }
+    }
+
+    TouchArea {
+        clicked => { root.clicked(); }
     }
 }
