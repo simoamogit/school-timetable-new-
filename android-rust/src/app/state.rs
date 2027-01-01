@@ -462,6 +462,27 @@ impl AppState {
                 let count = hour_notes.iter().filter(|n| is_task(n) && !n.done).count();
                 let has_expand = has_mats || !note_chips.is_empty() || sub.is_some();
 
+                let base_h = 70;
+                let sub_h = if !sub_note.is_empty() { 18 } else { 0 };
+                let mats_h = if material_rows.is_empty() {
+                    0
+                } else {
+                    6 + (material_rows.len() as i32 * 34)
+                };
+                let notes_h = if note_chips.is_empty() {
+                    0
+                } else {
+                    let body: i32 = note_chips
+                        .iter()
+                        .map(|n| {
+                            let lines = ((n.content.chars().count() as f32 / 34.0).ceil() as i32).max(1);
+                            18 + lines * 16
+                        })
+                        .sum();
+                    8 + body + (note_chips.len() as i32 - 1) * 5
+                };
+                let min_height_px = base_h + sub_h + mats_h + notes_h;
+
                 lessons.push(TodayLessonRow {
                     hour: h,
                     start_time: bell.start.clone().into(),
@@ -485,6 +506,7 @@ impl AppState {
                     } else {
                         "".into()
                     },
+                    min_height_px,
                     material_rows: ModelRc::new(VecModel::from(material_rows)),
                     notes: ModelRc::new(VecModel::from(note_chips)),
                 });

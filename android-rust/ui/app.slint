@@ -50,6 +50,7 @@ export struct TodayLessonRow {
     has_expand: bool,
     substitute_note: string,
     tasks_badge: string,
+    min_height_px: int,
     material_rows: [LessonMaterialRow],
     notes: [LessonNoteChip],
 }
@@ -934,10 +935,15 @@ export component AppWindow inherits Window {
                     if today_is_school_day: VerticalLayout {
                         spacing: 10px;
 
-                        for lesson in today_lessons: HorizontalLayout {
-                            spacing: 10px;
+                        for lesson in today_lessons: Rectangle {
+                            height: lesson.min_height_px * 1px;
+                            min-height: lesson.min_height_px * 1px;
+                            preferred-height: lesson.min_height_px * 1px;
+                            background: transparent;
 
                             VerticalLayout {
+                                x: 0px;
+                                y: 0px;
                                 width: 44px;
                                 padding-top: 12px;
                                 alignment: start;
@@ -965,15 +971,17 @@ export component AppWindow inherits Window {
                             }
 
                             Rectangle {
-                                horizontal-stretch: 1;
-                                min-height: 68px;
+                                x: 54px;
+                                y: 0px;
+                                width: parent.width - 54px;
+                                height: parent.height;
                                 border-radius: 16px;
                                 border-width: lesson.is_current ? 2px : 0px;
                                 border-color: Theme.primary;
                                 background: lesson.is_free ? Theme.free-container
                                     : lesson.substitute_note != "" ? Theme.warning-container
                                     : lesson.bg_color;
-                                opacity: today_has_vacation ? 0.92 : 1.0;
+                                clip: true;
 
                                 TouchArea {
                                     clicked => {
@@ -985,7 +993,10 @@ export component AppWindow inherits Window {
                                     }
                                 }
 
-                                VerticalLayout {
+                                card-body := VerticalLayout {
+                                    x: 0px;
+                                    y: 0px;
+                                    width: parent.width;
                                     padding-left: 16px;
                                     padding-right: 14px;
                                     padding-top: 13px;
@@ -1054,6 +1065,7 @@ export component AppWindow inherits Window {
                                         padding-top: 2px;
 
                                         for mrow in lesson.material_rows: HorizontalLayout {
+                                            height: 28px;
                                             spacing: 6px;
                                             alignment: start;
 
@@ -1981,83 +1993,77 @@ export component AppWindow inherits Window {
 
         // M3 Bottom Navigation Bar with vector icons, pill indicator & urgent tasks badge!
         Rectangle { height: 1px; background: Theme.divider; }
-        Rectangle {
+        nav-bar := Rectangle {
             height: 70px;
             background: Theme.surface-low;
 
-            HorizontalLayout {
-                padding-left: 4px;
-                padding-right: 4px;
-                padding-top: 6px;
-                padding-bottom: 6px;
-                spacing: 0px;
+            for nav[idx] in [
+                { id: "today", label: "Oggi", icon: Icons.today },
+                { id: "timetable", label: "Orario", icon: Icons.week },
+                { id: "tasks", label: "Compiti", icon: Icons.tasks },
+                { id: "backpack", label: "Zaino", icon: Icons.backpack },
+                { id: "grades", label: "Statistiche", icon: Icons.chart },
+            ]: Rectangle {
+                x: idx * (nav-bar.width / 5);
+                y: 0px;
+                width: nav-bar.width / 5;
+                height: nav-bar.height;
+                background: transparent;
 
-                for nav in [
-                    { id: "today", label: "Oggi", icon: Icons.today },
-                    { id: "timetable", label: "Orario", icon: Icons.week },
-                    { id: "tasks", label: "Compiti", icon: Icons.tasks },
-                    { id: "backpack", label: "Zaino", icon: Icons.backpack },
-                    { id: "grades", label: "Statistiche", icon: Icons.chart },
-                ]: Rectangle {
-                    horizontal-stretch: 1;
-                    background: transparent;
+                Rectangle {
+                    x: (parent.width - self.width) / 2;
+                    y: 12px;
+                    width: 56px;
+                    height: 30px;
+                    border-radius: 15px;
+                    background: root.active_tab == nav.id ? Theme.secondary-container : transparent;
 
-                    VerticalLayout {
-                        alignment: center;
-                        spacing: 4px;
-
-                        Rectangle {
-                            width: 56px;
-                            height: 30px;
-                            border-radius: 15px;
-                            background: root.active_tab == nav.id ? Theme.secondary-container : transparent;
-                            x: (parent.width - self.width) / 2;
-
-                            VecIcon {
-                                x: (parent.width - self.width) / 2;
-                                y: (parent.height - self.height) / 2;
-                                path-data: nav.icon;
-                                icon-size: 20px;
-                                tint: root.active_tab == nav.id
-                                    ? Theme.on-secondary-container
-                                    : Theme.on-surface-variant;
-                            }
-
-                            // Badge on Compiti icon (matches web nav-badge-tasks)
-                            if nav.id == "tasks" && root.tasks_urgent_count > 0: Rectangle {
-                                x: parent.width - 18px;
-                                y: -2px;
-                                min-width: 18px;
-                                height: 16px;
-                                border-radius: 8px;
-                                background: root.tasks_overdue_count > 0 ? Theme.error : Theme.primary;
-                                HorizontalLayout {
-                                    padding-left: 4px;
-                                    padding-right: 4px;
-                                    alignment: center;
-                                    Text {
-                                        text: root.tasks_urgent_count > 99 ? "99+" : root.tasks_urgent_count;
-                                        font-size: 9px;
-                                        font-weight: 800;
-                                        color: root.tasks_overdue_count > 0 ? Theme.on-error : Theme.on-primary;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
-                        }
-
-                        Text {
-                            text: nav.label;
-                            font-size: 10.5px;
-                            font-weight: root.active_tab == nav.id ? 700 : 500;
-                            color: root.active_tab == nav.id ? Theme.on-surface : Theme.on-surface-variant;
-                            horizontal-alignment: center;
-                        }
+                    VecIcon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        path-data: nav.icon;
+                        icon-size: 20px;
+                        tint: root.active_tab == nav.id
+                            ? Theme.on-secondary-container
+                            : Theme.on-surface-variant;
                     }
 
-                    TouchArea {
-                        clicked => { root.switch_tab(nav.id); }
+                    // Badge on Compiti icon (matches web nav-badge-tasks)
+                    if nav.id == "tasks" && root.tasks_urgent_count > 0: Rectangle {
+                        x: parent.width - 18px;
+                        y: -2px;
+                        min-width: 18px;
+                        height: 16px;
+                        border-radius: 8px;
+                        background: root.tasks_overdue_count > 0 ? Theme.error : Theme.primary;
+                        HorizontalLayout {
+                            padding-left: 4px;
+                            padding-right: 4px;
+                            alignment: center;
+                            Text {
+                                text: root.tasks_urgent_count > 99 ? "99+" : root.tasks_urgent_count;
+                                font-size: 9px;
+                                font-weight: 800;
+                                color: root.tasks_overdue_count > 0 ? Theme.on-error : Theme.on-primary;
+                                vertical-alignment: center;
+                            }
+                        }
                     }
+                }
+
+                Text {
+                    x: 0px;
+                    y: 46px;
+                    width: parent.width;
+                    text: nav.label;
+                    font-size: 10.5px;
+                    font-weight: root.active_tab == nav.id ? 700 : 500;
+                    color: root.active_tab == nav.id ? Theme.on-surface : Theme.on-surface-variant;
+                    horizontal-alignment: center;
+                }
+
+                TouchArea {
+                    clicked => { root.switch_tab(nav.id); }
                 }
             }
         }
