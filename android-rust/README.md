@@ -20,7 +20,7 @@ Copia nativa per Android della webapp **Orario Scolastico**, scritta in **Rust**
 5. [Firma APK Release con keystore personale](#5-firma-apk-release-con-keystore-personale)
 6. [Installazione sul telefono Android (USB e senza USB)](#6-installazione-sul-telefono-android)
 7. [Prima configurazione nell'app (URL Worker e login)](#7-prima-configurazione-nellapp)
-8. [Anteprima desktop Linux e test](#8-anteprima-desktop-linux-e-test)
+8. [Test rapido su PC prima di buildare l'APK (consigliato)](#8-test-rapido-su-pc-prima-di-buildare-lapk)
 9. [Risoluzione problemi](#9-risoluzione-problemi)
 
 ---
@@ -279,34 +279,85 @@ https://school-timetable-api.<tuo-subdominio>.workers.dev
 
 ---
 
-## 8. Anteprima desktop Linux e test
+## 8. Test rapido su PC prima di buildare l'APK
 
-Su Debian/Ubuntu con dipendenze grafiche:
+Sì: puoi aprire **la stessa identica app Rust** direttamente sul PC in una finestra formato smartphone (`412×840`), **senza** Android SDK, NDK, Gradle né emulatore. È il modo più semplice e leggero perché usa il renderer software di Slint (`renderer-software`, già attivo di default).
 
-```bash
-sudo apt install -y libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libfontconfig1-dev
-cargo run --manifest-path android-rust/Cargo.toml --bin orario-desktop
-```
+### Su Debian / Ubuntu
 
-Test unitari Rust (senza finestre X11/Wayland):
+1. Installa una sola volta le librerie minime per la finestra desktop:
 
 ```bash
-RUST_FONTCONFIG_DLOPEN=1 cargo test --manifest-path android-rust/Cargo.toml --no-default-features --features headless-test
+sudo apt update
+sudo apt install -y \
+  build-essential \
+  pkg-config \
+  libxkbcommon-dev \
+  libwayland-dev \
+  libx11-dev \
+  libxcb1-dev \
+  libfontconfig1-dev
 ```
+
+2. Avvia l'app direttamente dal PC:
+
+```bash
+cd android-rust
+cargo run
+```
+
+> Suggerimento: per testare con dati puliti senza toccare la cache normale, usa una cartella temporanea:
+> ```bash
+> ORARIO_DATA_DIR=/tmp/orario-test cargo run
+> ```
+
+### Su Windows 10 / 11
+
+Non servono librerie grafiche extra (basta Rust installato con `rustup`):
+
+```powershell
+cd android-rust
+cargo run
+```
+
+### Controlli rapidi durante le modifiche
+
+- Verifica veloce di sintassi/tipi (senza aprire la finestra):
+  ```bash
+  cargo check --manifest-path android-rust/Cargo.toml
+  ```
+- Test unitari Rust (senza X11/Wayland):
+  ```bash
+  RUST_FONTCONFIG_DLOPEN=1 cargo test --manifest-path android-rust/Cargo.toml --no-default-features --features headless-test
+  ```
+
+> **Nota**: il test sul PC verifica subito UI, login, API, cache, voti, compiti, zaino e assistente AI. Non può però individuare problemi esclusivi di Android (driver OpenGL ES del telefono, ABI errata o `UnsatisfiedLinkError`), per cui resta utile controllare `adb logcat` (vedi sotto) se l'APK si chiude sul telefono.
 
 ---
 
 ## 9. Risoluzione problemi
+
+### L'app si apre e si chiude immediatamente sul telefono
+
+Collega il telefono via USB (con Debug USB attivo), pulisci il log, apri l'app sul telefono e lancia:
+
+```bash
+adb logcat -c
+adb logcat -s OrarioScolastico:* AndroidRuntime:E DEBUG:F libc:F
+```
+
+L'app scrive ora log di avvio ed eventuali `PANIC:` sotto il tag `OrarioScolastico`. Cause più frequenti:
+
+- **`couldn't find "liborario_scolastico_android.so"` / `UnsatisfiedLinkError`** → L'APK non contiene l'ABI del tuo telefono (es. hai un telefono 32-bit o emulatore `x86_64`). Ricompila con `--all-abis`.
+- **`PANIC:` nel log** → Riporta esattamente file e riga del panic Rust da correggere.
+- **Crash durante `Avvio UI...` / `EGL` / `OpenGL`** → Problema del renderer OpenGL ES (`femtovg`) con i driver GPU del telefono.
+- **ROM hardening (es. GrapheneOS)** → Verifica che non sia bloccato il *Dynamic Code Loading via memory* (usato da Slint per la tastiera virtuale Android).
+
+### Altri problemi comuni
 
 - **`adb: unauthorized`** → Revoca autorizzazioni debug USB sul telefono, scollega/ricollega il cavo e conferma il popup a schermo sbloccato.
 - **`INSTALL_FAILED_UPDATE_INCOMPATIBLE`** → Disinstalla l'eventuale versione precedente con firma diversa prima di installare il nuovo APK.
 - **`ANDROID_NDK_HOME non trovato`** → Verifica che `$ANDROID_HOME/ndk/27.2.12479018` esista (o esporta la versione NDK installata).
 - **`cargo-ndk` non trova il linker** → Controlla `rustup target list --installed` e che `ANDROID_NDK_HOME` punti alla cartella radice dell'NDK.
 - **Errore di rete dal telefono** → Apri `https://<tuo-worker>/api/health` dal browser del telefono per verificare che il Worker risponda; in release HTTP in chiaro è bloccato (usa `https://`).
-- **Log live su telefono** →
-
-```bash
-adb logcat -s OrarioScolastico:I AndroidRuntime:E
-```
-
 - **Backend locale HTTP in LAN (solo sviluppo)** → Aggiungi l'IP locale in `android-rust/android/app/src/main/res/xml/network_security_config.xml`.

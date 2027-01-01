@@ -1,12 +1,22 @@
 use crate::core::models::{SessionConfig, TimetableBundle};
+use once_cell::sync::OnceCell;
 use std::fs;
 use std::path::PathBuf;
+
+static ANDROID_DATA_DIR: OnceCell<PathBuf> = OnceCell::new();
+
+pub fn set_data_dir(path: PathBuf) {
+    let _ = ANDROID_DATA_DIR.set(path);
+}
 
 pub fn data_dir() -> PathBuf {
     if let Ok(custom) = std::env::var("ORARIO_DATA_DIR") {
         if !custom.trim().is_empty() {
             return PathBuf::from(custom);
         }
+    }
+    if let Some(dir) = ANDROID_DATA_DIR.get() {
+        return dir.clone();
     }
     #[cfg(target_os = "android")]
     {
